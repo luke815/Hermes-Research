@@ -175,3 +175,21 @@ Rule: cell sma_50|raw|below|10|ret_1|pit_cross_section|none|daily. Same cut, pan
 
 35. xs_oi_on_down_days_pct_252_below_10_rel_1. Train t-stat 3.0129 on 893 independent dates.
 Rule: cell oi_on_down_days|pct_252|below|10|rel_1|pit_cross_section|none|daily. The percentile is the measure's own trailing rank, lagged one bar. Horizon 1 day. Same pass rule.
+
+## Added 2026-11-29, weekly round, before any number
+
+The weekly job tests up to three candidates. Items 28 to 32 are already scored and closed. Items 33 to 35 are closed neighbours of those (ema_50 of ema_21, sma_50 of sma_20, and oi_on_down_days already has a family verdict), so they are not retried. These three are the strongest measures left in results/sweeps/2026-11-19_xs_vec.csv, one cell per measure, after dropping every measure that already has a verdict or is a closed neighbour. None is scored in this section. The train figures are read from that file and are the reason the cell was queued, not a result.
+
+36. xs_tsi_xs_rank_above_80_rel_3. Train t-stat 2.9523 on 339 independent dates, read from results/sweeps/2026-11-19_xs_vec.csv.
+Hypothesis: the cross-sectional reading of tsi at this extreme precedes a higher forward return on the point-in-time universe, and the edge keeps its sign out of sample. The train spread in that file is 0.005657.
+Rule: cell tsi|xs_rank|above|80|rel_3|pit_cross_section|none|daily, scored on data/panel_xs_laevitas, the 234 names the train row was scored on, net of the thin-tier round trip, feature lagged one bar. rel_3 equals ret_3 inside a same-day rank, because subtracting BTC's return from every name on one date cancels in the spread, and the spread scored is that one.
+Horizon: 3 days, non-overlapping. Pass: the spread keeps its sign in validation and in test, the non-overlapping t-stat reaches 2 in both, and each holds at least 40 independent dates. Below 40 is insufficient. A sign flip is rejected. Expected independent n: the train count is 339 on 234 names; the held-out halves are shorter.
+
+37. xs_rsi_14_xs_rank_above_90_rel_1. Train t-stat 2.8500 on 1042 independent dates, read from results/sweeps/2026-11-19_xs_vec.csv.
+Hypothesis: the cross-sectional reading of rsi_14 at this extreme precedes a higher forward return on the point-in-time universe, and the edge keeps its sign out of sample. The train spread in that file is 0.002732.
+Rule: cell rsi_14|xs_rank|above|90|rel_1|pit_cross_section|none|daily. Same panel, cost and lag as item 36. rel_1 equals ret_1 inside a same-day rank, and the spread scored is that one.
+Horizon: 1 day, non-overlapping. Same pass rule. Expected independent n: the train count is 1042 on 234 names; the held-out halves are shorter.
+
+38. xs_macd_pct_252_above_95_ret_1. Train t-stat 2.6336 on 582 independent dates, read from results/sweeps/2026-11-19_xs_vec.csv.
+Hypothesis: the cross-sectional reading of macd at this extreme precedes a higher forward return on the point-in-time universe, and the edge keeps its sign out of sample. The train spread in that file is 0.003691.
+Rule: cell macd|pct_252|above|95|ret_1|pit_cross_section|none|daily. The percentile is the measure's own trailing rank over 252 bars, lagged one bar, cut at 95. Same panel and cost as item 36. Horizon 1 day. Same pass rule. Expected independent n: the train count is 582 on 234 names; the held-out halves are shorter.
