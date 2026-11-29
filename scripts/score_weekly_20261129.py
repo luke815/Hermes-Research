@@ -256,9 +256,9 @@ def main():
     names = names_from_cache()
     close = load_close(names)
     spans = spans_for(close.columns)
-    panel = pd.read_csv(os.path.join(ROOT, PANEL), parse_dates=["date"])
-    panel["date"] = pd.to_datetime(panel["date"], utc=True)
-    panel = panel.set_index("date").sort_index()
+    panel = pd.read_csv(os.path.join(ROOT, PANEL), index_col=0, parse_dates=True)
+    panel.index = pd.to_datetime(panel.index, utc=True)
+    panel = panel.sort_index()
     btc_name = "binance_BTCUSDT" if "binance_BTCUSDT" in close.columns else close.columns[0]
     results = []
     for spec in CELLS:
