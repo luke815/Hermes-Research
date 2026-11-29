@@ -116,10 +116,23 @@ Scored 2026-11-23: results/2026-11-23_g31_sma20.json, written by scripts/score_g
 
 - G32. closed, not evidence: A2-A4 open. Done 2026-11-25. done_check 7bc24214d1. xs_force_13_z_30_below_20_rel_1. Pre-registered 2026-11-22 in research/generated.md, item 32. Not yet scored. Cross-sectional, on data/panel_xs_laevitas. Done when a committed script scores the pre-registered cell on data/panel_xs_laevitas for the cache's names, three periods, non-overlapping t-stat, net of the thin-tier round trip; the results file is written by that script through write_result and carries a verdict; a price change after day t leaves the signal at t unchanged.
 Scored 2026-11-25: results/2026-11-25_g32_force.json, written by scripts/score_g32.py. 234 names, panel end 2026-11-20, lookahead passed. Train spread -0.0021731317077237785 on 826 independent dates, t -3.2405489608677. Validation spread -0.0020893426815859623 on 462 independent dates, t -2.0500994911024386. Test spread -0.0020371259446768466 on 271 independent dates, t -1.7977156523035225. The sign holds in both held-out periods. The test t-stat does not reach 2. rel_1 equals ret_1 inside a same-day rank, and the spread is that one. Verdict 2026-11-25: rejected.
-7. xs_ema_50_raw_below_10_ret_1. Pre-registered 2026-11-22 in research/generated.md, item 33. Not yet scored. Cross-sectional, on data/panel_xs_laevitas.
-8. xs_sma_50_raw_below_10_ret_1. Pre-registered 2026-11-22 in research/generated.md, item 34. Not yet scored. Cross-sectional, on data/panel_xs_laevitas.
-9. xs_oi_on_down_days_pct_252_below_10_rel_1. Pre-registered 2026-11-22 in research/generated.md, item 35. Not yet scored. Cross-sectional, on data/panel_xs_laevitas.
+7. xs_ema_50_raw_below_10_ret_1. Not retried: closed neighbour of G29 (ema_21, same change lookback and an adjacent window). Item 33.
+8. xs_sma_50_raw_below_10_ret_1. Not retried: closed neighbour of G31 (sma_20, same change lookback and an adjacent window). Item 34.
+9. xs_oi_on_down_days_pct_252_below_10_rel_1. Not retried: the open-interest-on-down-days family already has a verdict. Item 35.
 10. stablecoin_supply_30d_bottom. Stablecoin supply 30-day change at its trailing 90th percentile, against the amended bottom event. Needs a DefiLlama pull first. A pull is forbidden in a research run, so this waits.
+
+Refilled after the 2026-11-29 weekly round rejected all three. The train figures below are the reason the cell was queued, read from results/sweeps/2026-11-19_xs_vec.csv, not a result. Items 33 to 35 are closed neighbours and are not in this list.
+
+1. xs_kst_raw_below_5_ret_10. Pre-registered in research/generated.md item 39. Train t-stat -2.7580 on 100 independent dates.
+2. xs_pi_cycle_persistence_above_95_ret_10. Pre-registered in research/generated.md item 40. Train t-stat -2.7185 on 70 independent dates.
+3. xs_trix_acceleration_above_95_ret_3. Pre-registered in research/generated.md item 41. Train t-stat 2.6355 on 335 independent dates.
+4. xs_dpo_20_pct_252_below_10_ret_1. Pre-registered in research/generated.md item 42. Train t-stat 2.4927 on 556 independent dates.
+5. xs_macd_signal_xs_rank_below_20_ret_10. Pre-registered in research/generated.md item 43. Train t-stat 2.4817 on 101 independent dates.
+6. W36 tsi xs_rank above 80 rel_3. Scored 2026-11-29 and rejected: the test spread flips the train sign. results/2026-11-29_regime-weekly-research.json.
+7. W37 rsi_14 xs_rank above 90 rel_1. Scored 2026-11-29 and rejected: the test spread flips the train sign. results/2026-11-29_regime-weekly-research.json.
+8. W38 macd pct_252 above 95 ret_1. Scored 2026-11-29 and rejected: it restates btc_trend_stretch at 0.8709, and no held-out t-stat reaches 2. results/2026-11-29_regime-weekly-research.json.
+9. BTC 1-day and 3-day horizons for the four live factors. Rescored 2026-11-16 and rejected. results/2026-11-16_btc_short_horizon.json.
+10. stablecoin_supply_30d_bottom. Needs a DefiLlama pull. A research run does not pull, so this waits.
 
 ## Queue
 

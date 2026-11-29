@@ -1,0 +1,200 @@
+{
+ "prereg_commit": "e10a66b3c844ab35e3c82f83c5834d25c3ee7f14",
+ "prereg": "research/generated.md items 36 to 38",
+ "names": 234,
+ "panel_end": "2026-11-20",
+ "btc_name": "binance_BTCUSDT",
+ "cost_note": "thin-tier round trip of 30 bps, no funding carry, matching scripts/sweep_xs.py net_returns; the panel has no USD open interest",
+ "get_market_positioning_history": "not called",
+ "candidates": [
+  {
+   "item": "W36",
+   "name": "w36_tsi",
+   "cell": "tsi|xs_rank|above|80|rel_3|pit_cross_section|none|daily",
+   "transform": "xs_rank",
+   "horizon": 3,
+   "target_note": "rel_3 equals ret_3 inside a same-day rank: subtracting BTC's return from every name on one date cancels in the spread",
+   "correlation": {
+    "btc_ret_30": 0.5029727763191421,
+    "btc_vol_z90": -0.06784077415118037,
+    "btc_trend_stretch": 0.509994383555152,
+    "eth_funding_z30": 0.14360661431213897
+   },
+   "largest_abs_correlation": 0.509994383555152,
+   "largest_with": "btc_trend_stretch",
+   "halves": {
+    "first": 0.0037838996520924615,
+    "second": 0.0024049906179819803,
+    "n_first": 311,
+    "n_second": 311,
+    "same_sign": true
+   },
+   "train_sign": 1,
+   "verdict": "rejected",
+   "reason": "a held-out period flips the train sign",
+   "lookahead_holds": true,
+   "periods": {
+    "train": {
+     "spread_independent": 0.00399898699812437,
+     "n_independent": 340,
+     "t": 2.0097417384458622,
+     "n_overlap": 1020
+    },
+    "validation": {
+     "spread_independent": 0.003797460831936609,
+     "n_independent": 183,
+     "t": 1.4935579375711483,
+     "n_overlap": 548
+    },
+    "test": {
+     "spread_independent": -0.0018770513686267348,
+     "n_independent": 99,
+     "t": -0.7250586771251784,
+     "n_overlap": 295
+    }
+   }
+  },
+  {
+   "item": "W37",
+   "name": "w37_rsi_14",
+   "cell": "rsi_14|xs_rank|above|90|rel_1|pit_cross_section|none|daily",
+   "transform": "xs_rank",
+   "horizon": 1,
+   "target_note": "rel_1 equals ret_1 inside a same-day rank: subtracting BTC's return from every name on one date cancels in the spread",
+   "correlation": {
+    "btc_ret_30": 0.4501683249393808,
+    "btc_vol_z90": -0.04798067804832798,
+    "btc_trend_stretch": 0.48823420720598254,
+    "eth_funding_z30": 0.14612211003809236
+   },
+   "largest_abs_correlation": 0.48823420720598254,
+   "largest_with": "btc_trend_stretch",
+   "halves": {
+    "first": 0.002513147108728205,
+    "second": 0.0010273630968598035,
+    "n_first": 943,
+    "n_second": 943,
+    "same_sign": true
+   },
+   "train_sign": 1,
+   "verdict": "rejected",
+   "reason": "a held-out period flips the train sign",
+   "lookahead_holds": true,
+   "periods": {
+    "train": {
+     "spread_independent": 0.002720657039101234,
+     "n_independent": 1043,
+     "t": 2.8410604508245463,
+     "n_overlap": 1043
+    },
+    "validation": {
+     "spread_independent": 0.0016780743764592512,
+     "n_independent": 548,
+     "t": 1.4110828697622058,
+     "n_overlap": 548
+    },
+    "test": {
+     "spread_independent": -0.001418742122755135,
+     "n_independent": 295,
+     "t": -1.1806124030367036,
+     "n_overlap": 295
+    }
+   }
+  },
+  {
+   "item": "W38",
+   "name": "w38_macd",
+   "cell": "macd|pct_252|above|95|ret_1|pit_cross_section|none|daily",
+   "transform": "pct_252",
+   "horizon": 1,
+   "target_note": "ret_1 is the absolute forward return, as registered",
+   "correlation": {
+    "btc_ret_30": 0.8430199824910262,
+    "btc_vol_z90": -0.10095717515871092,
+    "btc_trend_stretch": 0.8709180062855664,
+    "eth_funding_z30": 0.22937312536789797
+   },
+   "largest_abs_correlation": 0.8709180062855664,
+   "largest_with": "btc_trend_stretch",
+   "halves": {
+    "first": 0.0037215733623136077,
+    "second": 0.0015839432198327444,
+    "n_first": 549,
+    "n_second": 550,
+    "same_sign": true
+   },
+   "train_sign": 1,
+   "verdict": "rejected",
+   "reason": "a held-out non-overlapping t-stat does not reach 2",
+   "lookahead_holds": true,
+   "periods": {
+    "train": {
+     "spread_independent": 0.003690878397016373,
+     "n_independent": 582,
+     "t": 2.6336173895561448,
+     "n_overlap": 582
+    },
+    "validation": {
+     "spread_independent": 0.0018099961223788424,
+     "n_independent": 284,
+     "t": 0.6539579817739535,
+     "n_overlap": 284
+    },
+    "test": {
+     "spread_independent": 0.0010823279871204267,
+     "n_independent": 233,
+     "t": 0.4346613352204828,
+     "n_overlap": 233
+    }
+   }
+  }
+ ],
+ "admitted": [],
+ "provenance": {
+  "script": "scripts/score_weekly_20261129.py",
+  "script_blob": "0d19be9cf6a0a62f137991af42d9bc94c964fcc5",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "python3",
+   "scripts/score_weekly_20261129.py"
+  ],
+  "commit": "e50a02bf5b831bf7050e00cef4a253935d3250c5",
+  "written_at": "2026-11-29T16:07:12Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel_xs_cache/indicators_91ee884150ff50aa_4953200eab4e_v3.csv",
+    "kind": "file",
+    "bytes": 80624562,
+    "mtime_ns": 1795167733198699920
+   },
+   {
+    "path": "data/panel_xs_laevitas",
+    "kind": "dir",
+    "files": 5538,
+    "bytes": 195559713,
+    "listing_sha256": "6b1e83b42c8ff75671d546aebdf7a3693e1a5c4d91a019d93d805423aa638d0b",
+    "content_sha256": "aed277784735db57653d2d2c79818bd504c25fbe7f08aca0e3b9f24d5f7ca7f0",
+    "content_partial": false
+   },
+   {
+    "path": "data/panel.csv",
+    "kind": "file",
+    "bytes": 414958,
+    "mtime_ns": 1795930628891746642,
+    "sha256": "89963c8f912d9a11b80031d44958a76bb0a02bffddfaac3401acf90d23a83878"
+   },
+   {
+    "path": "research/generated.md",
+    "kind": "file",
+    "bytes": 34984,
+    "mtime_ns": 1795968229231598615,
+    "sha256": "5085a148c877e738a40816474d514499739b19a328d57b8986911edfa938ff7a"
+   }
+  ],
+  "payload_sha256": "9b5d7f862d150d2d44fdd4dc37efdddbd2960fdaf4a894f5e43b485ad41cd5f0"
+ }
+}

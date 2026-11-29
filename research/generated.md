@@ -193,3 +193,22 @@ Horizon: 1 day, non-overlapping. Same pass rule. Expected independent n: the tra
 38. xs_macd_pct_252_above_95_ret_1. Train t-stat 2.6336 on 582 independent dates, read from results/sweeps/2026-11-19_xs_vec.csv.
 Hypothesis: the cross-sectional reading of macd at this extreme precedes a higher forward return on the point-in-time universe, and the edge keeps its sign out of sample. The train spread in that file is 0.003691.
 Rule: cell macd|pct_252|above|95|ret_1|pit_cross_section|none|daily. The percentile is the measure's own trailing rank over 252 bars, lagged one bar, cut at 95. Same panel and cost as item 36. Horizon 1 day. Same pass rule. Expected independent n: the train count is 582 on 234 names; the held-out halves are shorter.
+
+## Next five, drafted after the 2026-11-29 weekly round
+
+The weekly round scored items 36 to 38 and rejected all three. These five are the measures left in results/sweeps/2026-11-19_xs_vec.csv with a train t-stat above 2 and at least 40 independent dates, one cell per measure, after dropping every measure that already has a verdict or is a closed neighbour of one. None is scored here. The train figures are read from that file and are the reason the cell was queued, not a result. The file holds no further measure past these five.
+
+39. xs_kst_raw_below_5_ret_10. Train t-stat -2.7580 on 100 independent dates.
+Rule: cell kst|raw|below|5|ret_10|pit_cross_section|none|daily, scored on data/panel_xs_laevitas, the 234 names the train row was scored on, net of the thin-tier round trip, feature lagged one bar. A raw level is cut at that date's cross-sectional percentile. Horizon 10 days, non-overlapping. Pass: the spread keeps its sign in validation and in test, the non-overlapping t-stat reaches 2 in both, and each holds at least 40 independent dates. Below 40 is insufficient. A sign flip is rejected.
+
+40. xs_pi_cycle_persistence_above_95_ret_10. Train t-stat -2.7185 on 70 independent dates.
+Rule: cell pi_cycle|persistence|above|95|ret_10|pit_cross_section|none|daily. Same panel, cost and lag as item 39. Horizon 10 days. Same pass rule.
+
+41. xs_trix_acceleration_above_95_ret_3. Train t-stat 2.6355 on 335 independent dates.
+Rule: cell trix|acceleration|above|95|ret_3|pit_cross_section|none|daily. Same panel, cost and lag as item 39. Horizon 3 days. Same pass rule.
+
+42. xs_dpo_20_pct_252_below_10_ret_1. Train t-stat 2.4927 on 556 independent dates.
+Rule: cell dpo_20|pct_252|below|10|ret_1|pit_cross_section|none|daily. The percentile is the measure's own trailing rank, lagged one bar. Horizon 1 day. Same pass rule.
+
+43. xs_macd_signal_xs_rank_below_20_ret_10. Train t-stat 2.4817 on 101 independent dates.
+Rule: cell macd_signal|xs_rank|below|20|ret_10|pit_cross_section|none|daily. Same panel, cost and lag as item 39. Horizon 10 days. Same pass rule.

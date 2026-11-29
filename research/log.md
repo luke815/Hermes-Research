@@ -1289,3 +1289,49 @@ W25 keeps its sign in both halves and in all three periods, but no period's t-st
 W26 keeps its sign across the two halves and flips it in validation, -0.0174% on 521 independent dates against a train spread of 0.3350%.
 W27 keeps its sign across the two halves and flips it in test, -0.2401% on 293 independent dates against a train spread of 0.4778%.
 
+## 2026-11-25 daily refresh row count
+
+Panel rows before the rebuild: 2497, ending 2026-11-21. After: 2500, ending 2026-11-24. Change +3, not +1. Dates added: 2026-11-22, 2026-11-23, 2026-11-24. Dates removed: none. The last refresh ended 2026-11-21 and this job did not run on 2026-11-22, 2026-11-23 or 2026-11-24, so three completed days were missing rather than one. The loader drops a day missing price or funding; all three had both. 2026-11-22 has no basis bar: the vendor returned no oi_weighted_basis row for BTC or ETH that date. The panel does not drop a day for missing basis. Skew and risk reversal were not pulled: both returned a bare server error, the retry after 90 seconds found the server unreachable, and no third call was made. The panel does not use those series, so the rows were kept. verify_panel.py PASS, panel_end 2026-11-24, age 1d. results/2026-11-25_regime-daily-refresh.json.
+
+## 2026-11-26 daily refresh row count
+
+Panel rows before the rebuild: 2500, ending 2026-11-24. After: 2501, ending 2026-11-25. Change +1. Date added: 2026-11-25. Dates removed: none. The loader drops a day missing price or funding; 2026-11-25 had both. No source failed. Funding and liquidations each returned 429 once; Retry-After was honoured and the bars were saved. verify_panel.py PASS, panel_end 2026-11-25, age 1d. results/2026-11-26_regime-daily-refresh.json.
+
+## 2026-11-28 daily refresh row count
+
+Panel rows before the rebuild: 2501, ending 2026-11-25. After: 2503, ending 2026-11-27. Change +2, not +1. Dates added: 2026-11-26, 2026-11-27. Dates removed: none. The last refresh ended 2026-11-25 and this job did not run on 2026-11-27, so two completed days were missing rather than one. The loader drops a day missing price or funding; both had both. No source failed. Open interest and long/short ratio each returned 429 once; Retry-After was honoured and the bars were saved. verify_panel.py PASS, panel_end 2026-11-27, age 1d. results/2026-11-28_regime-daily-refresh.json.
+
+## 2026-11-29, verdict: weekly round
+
+Pre-registered as research/generated.md items 36 to 38, commit e10a66b, before any number was computed. Scored by scripts/score_weekly_20261129.py, committed as e50a02b before it ran. Three candidates, no more. No pull. get_market_positioning_history was not called. The panel read is data/panel_xs_laevitas, 234 names, ending 2026-11-20. Net of the thin-tier round trip, 30 bps, with no funding carry, because the panel has no USD open interest. Lookahead holds on all three. All figures from results/2026-11-29_regime-weekly-research.json.
+
+Candidate: w36_tsi. Transform: xs_rank. Horizon: 3 days.
+Cell: tsi|xs_rank|above|80|rel_3|pit_cross_section|none|daily.
+Correlation with live factors: btc_ret_30 0.5030, btc_vol_z90 -0.0678, btc_trend_stretch 0.5100, eth_funding_z30 0.1436. Largest absolute correlation 0.5100 with btc_trend_stretch.
+Halves, not a searched cut: first 0.3784% (n=311), second 0.2405% (n=311), same sign.
+train: spread 0.3999% on 340 independent dates, t 2.0097.
+validation: spread 0.3797% on 183 independent dates, t 1.4936.
+test: spread -0.1877% on 99 independent dates, t -0.7251.
+Decision: rejected. a held-out period flips the train sign.
+
+Candidate: w37_rsi_14. Transform: xs_rank. Horizon: 1 day.
+Cell: rsi_14|xs_rank|above|90|rel_1|pit_cross_section|none|daily.
+Correlation with live factors: btc_ret_30 0.4502, btc_vol_z90 -0.0480, btc_trend_stretch 0.4882, eth_funding_z30 0.1461. Largest absolute correlation 0.4882 with btc_trend_stretch.
+Halves, not a searched cut: first 0.2513% (n=943), second 0.1027% (n=943), same sign.
+train: spread 0.2721% on 1043 independent dates, t 2.8411.
+validation: spread 0.1678% on 548 independent dates, t 1.4111.
+test: spread -0.1419% on 295 independent dates, t -1.1806.
+Decision: rejected. a held-out period flips the train sign.
+
+Candidate: w38_macd. Transform: pct_252. Horizon: 1 day.
+Cell: macd|pct_252|above|95|ret_1|pit_cross_section|none|daily.
+Correlation with live factors: btc_ret_30 0.8430, btc_vol_z90 -0.1010, btc_trend_stretch 0.8709, eth_funding_z30 0.2294. Largest absolute correlation 0.8709 with btc_trend_stretch.
+Halves, not a searched cut: first 0.3722% (n=549), second 0.1584% (n=550), same sign.
+train: spread 0.3691% on 582 independent dates, t 2.6336.
+validation: spread 0.1810% on 284 independent dates, t 0.6540.
+test: spread 0.1082% on 233 independent dates, t 0.4347.
+Decision: rejected. it restates btc_trend_stretch at 0.8709, above 0.6, and a held-out non-overlapping t-stat does not reach 2.
+
+Decision: all three rejected, none admitted. The score is unchanged.
+W36 and W37 do not restate a live factor and keep their sign across the two halves, and both flip it in test.
+W38 keeps its sign in both halves and in all three periods, and it is the same signal as btc_trend_stretch counted twice.
