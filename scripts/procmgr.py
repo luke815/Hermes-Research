@@ -40,18 +40,80 @@ def _dlog(line):
         f.write(time.strftime("%Y-%m-%dT%H:%M:%SZ ", time.gmtime()) + line + "\n")
 
 
-def _reg():
+DEFAULT_REG = os.path.join(OPS, "daemons.default.json")
+
+
+def _read_reg(path):
     try:
-        return json.load(open(REG))
+        with open(path) as f:
+            r = json.load(f)
+        return r if isinstance(r, dict) else None
     except Exception:
-        return {}
+        return None
+
+
+def _reg():
+    """The registry; when it is empty or unreadable, the copy in ops/daemons.default.json.
+
+    On 2026-11-29 a full disk truncated ops/daemons.json to zero bytes, this returned {}, and the supervisor had
+    nothing to restart for nine days. The default copy is written beside every good save and is committed.
+    """
+    r = _read_reg(REG)
+    if r:
+        return r
+    d = _read_reg(DEFAULT_REG)
+    if d:
+        try:
+            _dlog(f"registry {'empty' if r == {} else 'unreadable or missing'}; restored {len(d)} daemons from daemons.default.json")
+            _save_reg(d)
+        except Exception as exc:  # noqa: BLE001 - restoring is best effort, the default is still returned
+            try:
+                _dlog(f"registry restore failed: {exc}")
+            except OSError:
+                pass
+        return d
+    return r or {}
+
+
+def _write_atomic(path, obj):
+    """tmp file, flushed and synced, checked non-empty, then renamed. A failed write raises and leaves the old
+    file in place; the old code let the error vanish when the unclosed file was collected, then renamed an empty
+    file over the registry."""
+    tmp = f"{path}.{os.getpid()}.tmp"  # one tmp per writer: a shared name lets two writers truncate and rename each other's file
+    try:
+        with open(tmp, "w") as f:
+            json.dump(obj, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.getsize(tmp) < 2:
+            raise OSError(f"{os.path.basename(path)} write came out empty; kept the old file")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _save_reg(r):
     _dirs()
-    tmp = REG + ".tmp"
-    json.dump(r, open(tmp, "w"), indent=1)
-    os.replace(tmp, REG)
+    _write_atomic(REG, r)
+    if r:
+        try:
+            _write_atomic(DEFAULT_REG, r)
+        except Exception as exc:  # noqa: BLE001
+            _dlog(f"default registry copy not written: {exc}")
+
+
+class _RegLock:
+    """flock around read-modify-write of the registry; held only by start/register, never inside _reg/_save_reg."""
+    def __enter__(self):
+        _dirs()
+        self.fd = os.open(os.path.join(OPS, "locks", "registry.lock"), os.O_RDWR | os.O_CREAT)
+        fcntl.flock(self.fd, fcntl.LOCK_EX)
+    def __exit__(self, *a):
+        os.close(self.fd)
 
 
 def _pidfile(n): return os.path.join(OPS, "pids", f"{n}.pid")
@@ -190,7 +252,10 @@ def start(n, cmd):
         print(f"{n}: disabled, not started ({_disabled_reason(n) or 'same command as a disabled daemon'}); "
               f"run procmgr.py enable <name> <reason> first"); return 3
     _dirs()
-    r = _reg(); r[n] = {"cmd": cmd}; _save_reg(r)
+    with _RegLock():
+        r = _reg()
+        if r.get(n, {}).get("cmd") != cmd:  # supervise passes the registered command: nothing to write
+            r[n] = {"cmd": cmd}; _save_reg(r)
     if is_running(n):
         print(f"{n}: already running (pid {_pid(n)})"); return 0
     pid = os.fork()
@@ -305,7 +370,9 @@ def main(argv):
     if op in ("start", "register"):
         n = argv[2]; cmd = argv[argv.index("--") + 1:] if "--" in argv else None
         if op == "register":
-            r = _reg(); r[n] = {"cmd": cmd}; _save_reg(r); print(f"{n}: registered {cmd}"); return 0
+            with _RegLock():
+                r = _reg(); r[n] = {"cmd": cmd}; _save_reg(r)
+            print(f"{n}: registered {cmd}"); return 0
         return start(n, cmd)
     if op == "stop":
         return stop(argv[2])

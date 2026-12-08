@@ -107,13 +107,37 @@ def record(job, now, result):
     payload = {"job": job["name"], "slot": slot_key(job, now),
                "ran_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "result": result}
     tmp = path + ".tmp"
-    json.dump(payload, open(tmp, "w"), indent=1)
+    with open(tmp, "w") as f:  # closed, flushed and synced before the rename: a full disk raises here, not later
+        json.dump(payload, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
+
+
+PULLERS = ("scripts/refresh_coinalyze.py", "scripts/laevitas_refresh.py", "scripts/macro_pull.py")
+
+
+def recover_running():
+    """True while scripts/recover.py holds ops/locks/recover.lock: it runs the same pullers, and two at once double
+    the vendor calls and hit the rate limit."""
+    import fcntl
+    path = os.path.join(ROOT, "ops", "locks", "recover.lock")
+    if not os.path.exists(path):
+        return False
+    with open(path, "a+") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(fh, fcntl.LOCK_UN)
+    return False
 
 
 def run_script(script, timeout=600):
     if not os.path.exists(os.path.join(ROOT, script)):
         return {"exit": None, "ok": False, "tail": f"missing script {script}"}
+    if script in PULLERS and recover_running():
+        return {"exit": None, "ok": True, "tail": "skipped: scripts/recover.py is running the same pullers"}
     try:
         proc = subprocess.run([PY, script], cwd=ROOT, env=ENV, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
@@ -161,7 +185,10 @@ def sweep_status():
             suffix = current[min(cuts):]
     line = base + suffix + "\n"
     tmp = STATUS + ".tmp"
-    open(tmp, "w").write(line)
+    with open(tmp, "w") as f:
+        f.write(line)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, STATUS)
     return {"wrote": True, "line": line.strip()}
 

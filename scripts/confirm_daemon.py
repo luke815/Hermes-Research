@@ -88,7 +88,10 @@ PANEL_DIR = os.path.join(ROOT, "ops", "confirm_panel")
 
 def _save(path, payload):
     tmp = path + ".tmp"
-    json.dump(payload, open(tmp, "w"))
+    with open(tmp, "w") as f:  # closed, flushed and synced before the rename: a full disk raises here, not later
+        json.dump(payload, f)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
 
 

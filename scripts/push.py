@@ -5,6 +5,7 @@ forgot to source the file still pushes, and a failed push is visible as a
 non-zero exit the next run retries.
 """
 
+import base64
 import os
 import subprocess
 import sys
@@ -22,10 +23,17 @@ REMOTES = {
 }
 
 
+def auth_env():
+    """The token goes to git through its environment, never the command line (visible to every process) or a URL."""
+    basic = base64.b64encode(("x-access-token:" + token("GITHUB_TOKEN")).encode()).decode()
+    return dict(os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
+                GIT_CONFIG_VALUE_0="AUTHORIZATION: basic " + basic)
+
+
 def push(name):
     repo = REPOS[name]
-    url = REMOTES[name].replace("https://", "https://x-access-token:" + token("GITHUB_TOKEN") + "@")
-    result = subprocess.run(["git", "push", url, "HEAD:main"], cwd=repo, capture_output=True, text=True)
+    result = subprocess.run(["git", "push", REMOTES[name], "HEAD:main"], cwd=repo, capture_output=True, text=True,
+                            env=auth_env())
     subprocess.run(["git", "remote", "set-url", "origin", REMOTES[name]], cwd=repo)
     if result.returncode != 0:
         sys.stderr.write(result.stderr)
