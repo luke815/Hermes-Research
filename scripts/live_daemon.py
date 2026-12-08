@@ -10,6 +10,7 @@ Run tracked:
     python3 scripts/live_daemon.py
 """
 
+import base64
 import csv
 import json
 import os
@@ -39,7 +40,10 @@ FIVEMIN = 300
 
 def save(path, obj):
     tmp = path + ".tmp"
-    json.dump(obj, open(tmp, "w"))
+    with open(tmp, "w") as f:  # closed, flushed and synced before the rename: a full disk raises here, not later
+        json.dump(obj, f)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, path)
 
 
@@ -148,9 +152,12 @@ def push(payload):
     """Force-push live.json as a single-file orphan commit on the live branch."""
     save(LIVE, payload)
     secret = token()
-    authed = f"https://x-access-token:{secret}@github.com/luke815/Hermes-Dashboard-1.git"
+    plain = "https://github.com/luke815/Hermes-Dashboard-1.git"
     env = dict(os.environ, GIT_AUTHOR_NAME="Hermes", GIT_AUTHOR_EMAIL="hermes@local",
                GIT_COMMITTER_NAME="Hermes", GIT_COMMITTER_EMAIL="hermes@local")
+    basic = base64.b64encode(f"x-access-token:{secret}".encode()).decode()
+    auth = dict(env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
+                GIT_CONFIG_VALUE_0=f"AUTHORIZATION: basic {basic}")  # not in argv, which every process can read
     blob = subprocess.run(["git", "hash-object", "-w", LIVE], cwd=REPO, capture_output=True,
                           text=True, check=True).stdout.strip()
     tree = subprocess.run(
@@ -159,8 +166,8 @@ def push(payload):
     commit = subprocess.run(
         ["git", "commit-tree", tree, "-m", f"live {payload['as_of']}"],
         cwd=REPO, env=env, capture_output=True, text=True, check=True).stdout.strip()
-    push_run = subprocess.run(["git", "push", "--force", authed, f"{commit}:refs/heads/live"],
-                              cwd=REPO, capture_output=True, text=True)
+    push_run = subprocess.run(["git", "push", "--force", plain, f"{commit}:refs/heads/live"],
+                              cwd=REPO, env=auth, capture_output=True, text=True)
     print(push_run.stderr.replace(secret, "[redacted]")[-200:], flush=True)
     return push_run.returncode == 0
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -117,6 +118,89 @@ def last_ta(price: pd.Series) -> dict:
     }
 
 
+def stall_due(runs: int) -> bool:
+    """Post a stall at the sixth run and then once a day (24 runs), not every hour."""
+    return runs >= 6 and (runs - 6) % 24 == 0
+
+
+def health_log(line: str) -> None:
+    log = ROOT / "ops" / "health.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a") as fh:
+        fh.write(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ ") + line + "\n")
+
+
+def ensure_supervisor() -> str:
+    """Start every registered daemon that is not running. Runs first and cannot be skipped.
+
+    From 2026-11-29 to 2026-12-08 this job stopped on the stale panel before it reached the supervisor, so the
+    scheduler that runs the 05:30 refresh stayed dead and the panel stayed stale. procmgr reads the registry from
+    its working directory, so it runs from the repo root.
+    """
+    try:
+        p = subprocess.run([sys.executable, str(ROOT / "scripts" / "procmgr.py"), "supervise"], cwd=str(ROOT),
+                           capture_output=True, text=True, timeout=180)
+        lines = [ln for ln in ((p.stdout or "") + (p.stderr or "")).splitlines() if ln.strip()]
+        line = lines[-1] if lines else f"supervise exit {p.returncode}"
+    except Exception as exc:  # noqa: BLE001
+        line = f"supervise failed: {exc}"
+    health_log(f"ensure_supervisor {line}")
+    print(line)
+    return line
+
+
+def catch_up(now: datetime) -> str:
+    """When the panel is stale (more than MAX_AGE days) or unreadable, start scripts/recover.py --refresh in the
+    background, at most once every six hours, and say what the previous background run ended with.
+
+    recover.py pulls only the missing days through the committed scripts, rebuilds and pushes, holding a lock so two
+    runs never overlap. It can take longer than a tool call lives, so it runs detached; its output is in
+    ops/logs/recover.log, and a run that crashed shows as "no SUMMARY" with its last line instead of an old success.
+    """
+    recover = [sys.executable, str(ROOT / "scripts" / "recover.py")]
+    try:
+        last = subprocess.run(recover + ["--last"], cwd=str(ROOT), capture_output=True, text=True, timeout=60).stdout.strip()
+    except Exception as exc:  # noqa: BLE001
+        last = f"unreadable: {exc}"
+    marker = ROOT / "ops" / "catchup_last"
+    if marker.exists() and now.timestamp() - marker.stat().st_mtime < 6 * 3600:
+        line = f"not started (one started {marker.read_text().strip()}); previous run: {last}"
+    else:
+        try:
+            p = subprocess.run(recover + ["--background", "--by", "hourly"], cwd=str(ROOT), capture_output=True,
+                               text=True, timeout=120)
+            line = (p.stdout or p.stderr).strip().splitlines()[-1] if (p.stdout or p.stderr).strip() else f"exit {p.returncode}"
+            if p.returncode == 0:
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text(now.strftime("%Y-%m-%dT%H:%M:%SZ"))  # only after a start that worked
+        except Exception as exc:  # noqa: BLE001
+            line = f"recover not started: {exc}"
+    health_log(f"catch_up {line}")
+    print(line)
+    return line
+
+
+def post_line(check: dict, supervised: str, caught: str | None) -> None:
+    """The one line the hourly job posts, decided here so the agent does not improvise. POST when the status,
+    the panel end or the daemon picture changed, or a catch-up started; QUIET otherwise."""
+    st = "OK" if check.get("status") == "PASS" else "FAIL"
+    line = (f"STATUS {st} panel_end={check.get('panel_end')} age={check.get('age')}d "
+            f"supervise={supervised} catch_up={caught or 'not needed'}")
+    started = "started [" in supervised and "started []" not in supervised
+    key = f"{st} {check.get('panel_end')}"
+    path = ROOT / "ops" / "hourly_last_post"
+    try:
+        prev = path.read_text().strip() if path.exists() else ""
+    except OSError:
+        prev = ""
+    post = key != prev or started or (caught or "").startswith("started")
+    print(("POST " if post else "QUIET ") + line)
+    try:
+        path.write_text(key)
+    except OSError:
+        pass
+
+
 def stall_check() -> str:
     """The top backlog item without a verdict, and how long it has sat there.
 
@@ -139,19 +223,23 @@ def stall_check() -> str:
         top = line
         break
     item = top.split(".", 1)[0].lstrip("- ").strip()
-    prior = [ln for ln in (ROOT / "ops" / "health.log").read_text().splitlines()
+    hlog = ROOT / "ops" / "health.log"
+    prior = [ln for ln in (hlog.read_text(errors="replace").splitlines() if hlog.exists() else [])
              if "stall_check" in ln and f"item={item} " in ln] if item else []
+    hour = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H")
+    if any(ln.startswith(hour) for ln in prior):
+        return top  # counted once per hour: the scheduler (:05) and the hourly job (:40) both call this
     runs = len(prior) + 1
     log = ROOT / "ops" / "health.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with log.open("a") as fh:
         fh.write(f"{stamp} stall_check item={item} runs={runs} top={top[:60]}\n")
-    if runs >= 6:
+    if stall_due(runs):
         try:
             sys.path.insert(0, str(ROOT / "scripts"))
             import scheduler
-            scheduler.post(f"stall: {item} has been the top backlog item for {runs} research runs")
+            scheduler.post(f"stall: {item} has been the top backlog item for {runs} hourly checks")
         except Exception as exc:  # noqa: BLE001
             with log.open("a") as fh:
                 fh.write(f"{stamp} stall_post_failed {exc}\n")
@@ -159,12 +247,20 @@ def stall_check() -> str:
 
 
 def main() -> None:
+    supervised = ensure_supervisor()
     stall_check()
     now = datetime.now(timezone.utc)
     today = now.strftime("%Y-%m-%d")
     written = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    check = verify_panel(ROOT / "data" / "panel.csv", now)
+    try:
+        check = verify_panel(ROOT / "data" / "panel.csv", now)
+    except Exception as exc:  # noqa: BLE001 - an unreadable panel (empty after a full disk, missing) is the stalest panel
+        check = {"status": "FAIL", "age": None, "panel_end": None,
+                 "summary": f"FAIL panel unreadable: {type(exc).__name__}: {str(exc)[:120]}"}
     print(check["summary"])
+    caught = None
+    if check["status"] != "PASS" and (check.get("age") is None or check["age"] > MAX_AGE):
+        caught = catch_up(now)
     if check["status"] != "PASS":
         out = ROOT / "results" / f"{today}_hourly.json"
         payload = {
@@ -172,10 +268,13 @@ def main() -> None:
             "written_utc": written,
             "today": today,
             "verify_panel": check["summary"],
+            "supervise": supervised,
+            "catch_up": caught or "not needed (the failure is not age)",
             "status": "FAIL",
         }
         out.write_text(json.dumps(payload, indent=2))
         print(out)
+        post_line(check, supervised, caught)
         sys.exit(1)
 
     panel = check["panel"]
@@ -270,6 +369,7 @@ def main() -> None:
         "crossed_plus_0_4_vs_prior_run", "crossed_minus_0_4_vs_prior_run",
         "heat_delta_vs_prior_run", "prior_run_qualifying",
     )}))
+    post_line(check, supervised, None)
 
 
 if __name__ == "__main__":

@@ -3,8 +3,13 @@ measured history. Writes dashboard/keys/ls_board.json (the assembler copies it i
 results/ls_ledger.csv, and writes a stamped results file through write_result when regime_tester is importable.
 
 Rule (fixed before any number was computed, see the pre-registration):
-  universe   names in data/panel_xs with 365 closes, listed today, crypto only, OI >= $20M and volume >= $15M where
-             data/universe.csv carries those columns (the floor is skipped, and said so, where it does not)
+  universe   names in data/panel_xs with 365 closes, crypto only, liquid AT EACH DATE (point in time, so the history
+             carries no survivorship): trailing 30-day median volume_usd >= $15M and oi_usd >= $20M where the file
+             carries oi_usd (amended 2026-12-08 before the first xs run: the first draft used today's universe.csv for
+             every past date, which would have kept only today's survivors in the history)
+  funding    converted at load to a fraction per day: the dashboard series are percent per 8h, the xs panel is the
+             daily sum of settlements (A1, 2026-11-20 rewrote panel_xs funding from data/funding_sum); the percentile is
+             scale-free, the carry and the displayed bps are not. The units line in the output says which was assumed
   signal     rs30 = 30-day return minus BTC's 30-day return, at the close
   crowding   fund_pct = trailing-365-day percentile of the funding rate
   longs      top decile by rs30 with fund_pct < 0.8 (not crowded)
@@ -58,12 +63,12 @@ def is_crypto(symbol):
 
 def load_xs():
     """Close, funding and OI matrices from data/panel_xs; one column per symbol (venue dropped, first file wins)."""
-    closes, fundings, ois, files = {}, {}, {}, []
+    closes, fundings, ois, vols, files = {}, {}, {}, {}, []
     for path in sorted(glob.glob(os.path.join(PANEL, "*.csv"))):
         name = os.path.basename(path)[:-4]
         sym = name.split("_", 1)[1] if "_" in name else name
-        sym = re.sub(r"USDT$", "", sym)
-        if sym in closes or not is_crypto(sym):
+        sym = re.sub(r"(-USDT-SWAP|-USDT|USDT)$", "", sym)
+        if sym in closes or (sym not in ("BTC", "ETH") and not is_crypto(sym)):  # the denylist excludes BTC itself
             continue
         f = pd.read_csv(path)
         if "date" not in f or "close" not in f:
@@ -76,28 +81,30 @@ def load_xs():
         fcol = next((c for c in ("funding_rate", "funding") if c in f), None)
         if fcol:
             fundings[sym] = f[fcol].astype(float)
-        ocol = next((c for c in ("open_interest", "oi_usd", "oi") if c in f), None)
+        ocol = next((c for c in ("oi_usd", "open_interest_usd", "open_interest", "oi") if c in f), None)
         if ocol:
             ois[sym] = f[ocol].astype(float)
+        vcol = next((c for c in ("volume_usd", "vol_quote", "quote_volume") if c in f), None)
+        if vcol:
+            vols[sym] = f[vcol].astype(float)
+        elif "volume_base" in f:
+            vols[sym] = f["volume_base"].astype(float) * f["close"].astype(float)
         files.append(os.path.relpath(path, ROOT))
     btc = closes.pop("BTC", None)
     if btc is None:
         raise SystemExit("no BTC file in the panel")
     closes.pop("ETH", None)
+    for d in (fundings, ois, vols):
+        d.pop("BTC", None); d.pop("ETH", None)
+    closes = pd.DataFrame(closes)
+    oi = pd.DataFrame(ois).reindex(index=closes.index, columns=closes.columns)
+    vol = pd.DataFrame(vols).reindex(index=closes.index, columns=closes.columns)
     liquid = None
-    if os.path.exists(UNIVERSE):
-        u = pd.read_csv(UNIVERSE)
-        scol = next((c for c in ("symbol", "name") if c in u), None)
-        ocol = next((c for c in ("oi_usd", "open_interest_usd", "oi") if c in u), None)
-        vcol = next((c for c in ("volume_usd", "vol_usd", "volume", "vol") if c in u), None)
-        if scol and ocol:
-            u["_sym"] = u[scol].astype(str).str.replace(r"USDT.*$", "", regex=True).str.split("_").str[-1]
-            ok = u[ocol].astype(float) >= 20e6
-            if vcol:
-                ok &= u[vcol].astype(float) >= 15e6
-            liquid = set(u.loc[ok, "_sym"])
-            files.append(os.path.relpath(UNIVERSE, ROOT))
-    return btc, pd.DataFrame(closes), pd.DataFrame(fundings), pd.DataFrame(ois), liquid, files
+    if vol.notna().any().any():
+        # point in time: a name is in the universe on a date only if it was liquid on that date
+        vol30 = vol.rolling(30, min_periods=20).median()
+        liquid = (vol30 >= 15e6) & (oi.isna() | (oi >= 20e6))
+    return btc, closes, pd.DataFrame(fundings), oi, liquid, files
 
 
 def load_dashboard():
@@ -111,6 +118,18 @@ def load_dashboard():
     return btc, pd.DataFrame(closes), pd.DataFrame(fundings), pd.DataFrame(ois), None, [os.path.relpath(DASH, ROOT)]
 
 
+def funding_per_day(fund, mode):
+    """Funding as a fraction per day. Dashboard: percent per 8h (0.01 = 1 bp per 8h). xs: the daily sum of
+    settlements as a fraction; if its median magnitude looks like percent (above 0.002 a day, i.e. 20 bps) it is
+    divided by 100 and the units line says so."""
+    if mode == "dashboard":
+        return fund / 100 * 3, "dashboard percent per 8h, times 3 settlements, as a fraction per day"
+    med = float(np.nanmedian(np.abs(fund.to_numpy(float)))) if fund.size else 0.0
+    if med > 0.002:
+        return fund / 100, f"xs daily sum read as percent (median {med:.4f}), divided by 100"
+    return fund, f"xs daily sum of settlements as a fraction (median {med:.6f})"
+
+
 def pct_rank_last(s, window=365, min_periods=180):
     """Share of the previous window values at or below the last value (the panel's convention)."""
     v = s.dropna().to_numpy(float)
@@ -120,8 +139,8 @@ def pct_rank_last(s, window=365, min_periods=180):
     return float((past <= v[-1]).mean())
 
 
-def signals_at(closes, fund, oi, btc, t):
-    """Cross-sectional readings known at close t."""
+def signals_at(closes, fund, oi, btc, t, liquid=None):
+    """Cross-sectional readings known at close t, over the names liquid at t when a liquidity mask is given."""
     c = closes.loc[:t]
     if len(c) < 31:
         return None
@@ -137,7 +156,11 @@ def signals_at(closes, fund, oi, btc, t):
     if len(oi.columns):
         o = oi.loc[:t]
         out["oi_chg30"] = (o.iloc[-1] / o.iloc[-31] - 1).reindex(out.index) if len(o) > 31 else np.nan
-    return out[out["rs30"].notna()]
+    out = out[out["rs30"].notna()]
+    if liquid is not None:
+        ok = liquid.loc[:t].iloc[-1].reindex(out.index).fillna(False).astype(bool)
+        out = out[ok]
+    return out
 
 
 def select(sig, min_names=3):
@@ -156,20 +179,22 @@ def forward_rel(closes, btc, t, h=HOLD):
     pos = closes.index.get_loc(t)
     if pos + 1 + h >= len(closes):
         return None
-    e, x = closes.iloc[pos + 1], closes.iloc[pos + 1 + h]
+    if closes.iloc[pos + 1 + h].isna().all() or closes.iloc[pos + 1].isna().all():
+        return None  # an outage day at entry or exit: no week to score
+    e, x = closes.iloc[pos + 1], closes.iloc[pos + 1:pos + 2 + h].ffill().iloc[-1]
     be, bx = btc.iloc[pos + 1], btc.iloc[pos + 1 + h]
     return (x / e - 1) - (bx / be - 1)
 
 
 def carry(fund, t, names, h=HOLD):
-    """Funding paid (longs) or received (shorts) over the hold: funding is percent per 8h in the panel (0.01 = 1 bp)."""
+    """Funding paid (longs) or received (shorts) over the hold, from funding already converted to a fraction per day."""
     if not len(fund.columns):
         return pd.Series(0.0, index=names)
     pos = fund.index.get_loc(t) if t in fund.index else None
     if pos is None:
         return pd.Series(0.0, index=names)
-    w = fund.iloc[pos + 1:pos + 1 + h].reindex(columns=names)
-    return (w.sum(min_count=1) / 100 * 3).fillna(0.0)  # percent per 8h -> fraction, three settlements a day summed over the days
+    w = fund.iloc[pos + 2:pos + 2 + h].reindex(columns=names)  # settlements after the entry close, through the exit day
+    return w.sum(min_count=1).fillna(0.0)
 
 
 def nw_t(x):
@@ -184,14 +209,14 @@ def nw_t(x):
     return float(m / np.sqrt(var / n)) if var > 0 else None
 
 
-def history(closes, fund, oi, btc):
+def history(closes, fund, oi, btc, liquid=None):
     """Weekly top-minus-bottom decile spreads, filtered and unfiltered, net of costs and carry."""
     mondays = [t for t in closes.index if t.weekday() == 0]
     rows = []
     for t in mondays:
         if (t - closes.index[0]).days < 365:
             continue
-        sig = signals_at(closes, fund, oi, btc, t)
+        sig = signals_at(closes, fund, oi, btc, t, liquid)
         if sig is None or len(sig) < 6:
             continue
         rel = forward_rel(closes, btc, t)
@@ -208,9 +233,10 @@ def history(closes, fund, oi, btc):
             gross = r.mean() * side
             return float(gross - COST_RT - (c.mean() * side))
         uni = rel.reindex(sig.index).dropna()
+        uc = float(carry(fund, t, list(uni.index)).mean()) if len(uni) else np.nan
         rows.append({"week": t.date().isoformat(), "n": len(sig), "long_raw": basket(top, 1), "short_raw": basket(bottom, -1),
                      "long": basket(longs, 1), "short": basket(shorts, -1), "n_long": len(longs), "n_short": len(shorts),
-                     "universe_mean": float(uni.mean()) if len(uni) else np.nan})  # the control: every name in the universe vs BTC, gross
+                     "universe_mean": float(uni.mean()) if len(uni) else np.nan, "universe_carry": uc})  # the control: every name in the universe vs BTC, gross
     h = pd.DataFrame(rows)
     if not len(h):
         return {"weeks": 0}
@@ -229,15 +255,15 @@ def history(closes, fund, oi, btc):
             continue
         out["periods"][pname] = {
             "weeks": int(len(s)),
-            "spread_mean": float(s["spread"].mean()), "spread_t": nw_t(s["spread"]), "spread_hit": float((s["spread"] > 0).mean()),
-            "long_mean": float(s["long"].mean()), "long_hit": float((s["long"] > 0).mean()),
-            "short_mean": float(s["short"].mean()), "short_hit": float((s["short"] > 0).mean()),
+            "spread_mean": float(s["spread"].mean()), "spread_t": nw_t(s["spread"]), "spread_hit": float((s["spread"].dropna() > 0).mean()),
+            "long_mean": float(s["long"].mean()), "long_hit": float((s["long"].dropna() > 0).mean()),
+            "short_mean": float(s["short"].mean()), "short_hit": float((s["short"].dropna() > 0).mean()),
             "spread_raw_mean": float(s["spread_raw"].mean()), "spread_raw_t": nw_t(s["spread_raw"]),
             "worst_week": float(s["spread"].min()), "best_week": float(s["spread"].max()),
             # control: the average name vs BTC over the same weeks; a short basket only shows selection if it beats shorting the average
             "universe_mean": float(s["universe_mean"].mean()), "universe_hit_below_zero": float((s["universe_mean"] < 0).mean()),
-            "short_vs_universe": float((s["short"] - (-s["universe_mean"] - COST_RT)).mean()),
-            "long_vs_universe": float((s["long"] - (s["universe_mean"] - COST_RT)).mean()),
+            "short_vs_universe": float((s["short"] - (-s["universe_mean"] - COST_RT + s["universe_carry"])).mean()),
+            "long_vs_universe": float((s["long"] - (s["universe_mean"] - COST_RT - s["universe_carry"])).mean()),
         }
     signs = [np.sign(p.get("spread_mean", 0)) for p in out["periods"].values() if p.get("weeks", 0) >= 4]
     out["agreement"] = "consistent" if len(signs) == 3 and len(set(signs)) == 1 and signs[0] != 0 else "mixed"
@@ -289,28 +315,38 @@ def main():
     a = ap.parse_args()
     btc, closes, fund, oi, liquid, inputs = load_xs() if a.mode == "xs" else load_dashboard()
     closes = closes.dropna(how="all")
+    n = closes.notna().sum(axis=1)
+    closes = closes.loc[:n[n >= 0.8 * n.rolling(8).median().shift(1)].index[-1]]  # drop a trailing partial refresh
+    closes = closes.asfreq("D")  # calendar days, so a 30-day window is 30 days even across an outage gap
+    if a.mode == "xs" and liquid is None:
+        raise SystemExit("xs panel has no volume column: refusing to run without the liquidity floor")
+    if btc.last_valid_index() < closes.index[-1]:
+        raise SystemExit(f"BTC ends {btc.last_valid_index().date()}, alts end {closes.index[-1].date()}")
     if liquid is not None:
-        keep = [c for c in closes.columns if c in liquid]
-        closes = closes[keep]
+        liquid = liquid.reindex(index=closes.index, columns=closes.columns).fillna(False)
+        liquid &= closes.notna().cumsum() >= 365  # point in time: 365 closes behind the date, not in the whole file
+    fund, funding_units = funding_per_day(fund, a.mode)
     fund = fund.reindex(columns=[c for c in closes.columns if c in fund.columns]).reindex(closes.index)
     oi = oi.reindex(columns=[c for c in closes.columns if c in oi.columns]).reindex(closes.index)
     btc = btc.reindex(closes.index).ffill()
     asof = pd.Timestamp(a.asof) if a.asof else closes.index[-1]
-    sig = signals_at(closes, fund, oi, btc, asof)
+    sig = signals_at(closes, fund, oi, btc, asof, liquid)
     longs, shorts, top, bottom = select(sig)
-    hist = history(closes, fund, oi, btc)
+    hist = history(closes, fund, oi, btc, liquid)
     last_monday = max([t for t in closes.index if t.weekday() == 0 and t <= asof])
-    sig_m = signals_at(closes, fund, oi, btc, last_monday)
+    sig_m = signals_at(closes, fund, oi, btc, last_monday, liquid)
     lm_longs, lm_shorts, _, _ = select(sig_m)
     ledger = update_ledger(last_monday.date().isoformat(), lm_longs, lm_shorts, closes, fund, btc)
     def rows(df):
         return [{"symbol": s, "rs30": round(float(r["rs30"]) * 100, 2), "rs7": round(float(r["rs7"]) * 100, 2),
                  "fund_pct": None if pd.isna(r.get("fund_pct", np.nan)) else round(float(r["fund_pct"]), 2),
-                 "fund_bps_8h": None if pd.isna(r.get("fund_last", np.nan)) else round(float(r["fund_last"]) * 100, 2),
+                 "fund_bps_day": None if pd.isna(r.get("fund_last", np.nan)) else round(float(r["fund_last"]) * 1e4, 2),
                  "oi_chg30": None if pd.isna(r.get("oi_chg30", np.nan)) else round(float(r["oi_chg30"]) * 100, 1)} for s, r in df.iterrows()]
     payload = {
         "as_of": asof.date().isoformat(), "universe": int(len(sig)), "mode": a.mode,
-        "liquidity_floor": "OI >= $20M and volume >= $15M from data/universe.csv" if liquid is not None else "none (the 18-alt dashboard universe or no universe.csv)",
+        "liquidity_floor": ("point in time: 30-day median volume_usd >= $15M and oi_usd >= $20M where present, on each date"
+                            if liquid is not None else "none (the 18-alt dashboard universe)"),
+        "funding_units": funding_units,
         "rule": "top decile by 30-day return vs BTC with funding percentile < 0.8 = long; bottom decile with funding percentile > 0.2 = short; entered the close after the Monday close, equal weight, held 7 days; 30 bps round trip per name plus funding carry",
         "prereg": "research/outside/ALT_LS_PREREG.md",
         "longs": rows(longs), "shorts": rows(shorts), "decile_size": int(len(top)),
@@ -323,7 +359,7 @@ def main():
         json.dump(payload, fh, indent=1)
     try:
         from regime_tester.results_io import write_result
-        path = write_result("ls_board", payload, inputs=inputs or [os.path.relpath(DASH, ROOT)])
+        path = write_result("ls_board", payload, inputs=["data/panel_xs"] if a.mode == "xs" else [os.path.relpath(DASH, ROOT)])
     except Exception as exc:  # off the box, or an older checkout
         path = os.path.join(ROOT, "results", f"{datetime.now(timezone.utc).date().isoformat()}_ls_board.unstamped.json")
         os.makedirs(os.path.dirname(path), exist_ok=True)
