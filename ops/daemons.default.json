@@ -1,0 +1,86 @@
+{
+ "supervisor": {
+  "cmd": [
+   "python3",
+   "scripts/supervisor.py"
+  ]
+ },
+ "live": {
+  "cmd": [
+   "python3",
+   "scripts/live_daemon.py"
+  ]
+ },
+ "scheduler": {
+  "cmd": [
+   "python3",
+   "scripts/scheduler.py"
+  ]
+ },
+ "sweep_xs": {
+  "cmd": [
+   "python3",
+   "scripts/sweep_xs.py"
+  ]
+ },
+ "laevitas_pull": {
+  "cmd": [
+   "python3",
+   "scripts/laevitas_pull.py"
+  ]
+ },
+ "funding_sum": {
+  "cmd": [
+   "python3",
+   "scripts/funding_sum_daemon.py"
+  ]
+ },
+ "high_low": {
+  "cmd": [
+   "python3",
+   "scripts/backfill_high_low.py"
+  ]
+ },
+ "listed_pull": {
+  "cmd": [
+   "python3",
+   "scripts/pull_listed_history.py"
+  ]
+ },
+ "delisted_pull": {
+  "cmd": [
+   "python3",
+   "scripts/delisted_pull.py"
+  ]
+ },
+ "liq_history": {
+  "cmd": [
+   "python3",
+   "scripts/liq_history_pull.py"
+  ]
+ },
+ "liq_daily_sum": {
+  "cmd": [
+   "python3",
+   "scripts/liq_daily_sum.py"
+  ]
+ },
+ "market_backfill": {
+  "cmd": [
+   "python3",
+   "scripts/market_backfill.py"
+  ]
+ },
+ "okx_funding_sum": {
+  "cmd": [
+   "python3",
+   "scripts/okx_funding_sum.py"
+  ]
+ },
+ "panel_append": {
+  "cmd": [
+   "python3",
+   "scripts/append_panel_xs.py"
+  ]
+ }
+}
