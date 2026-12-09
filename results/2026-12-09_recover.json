@@ -1,0 +1,210 @@
+{
+ "mode": "refresh",
+ "interpreter": "/usr/local/bin/python3",
+ "panel_end": "2026-12-07",
+ "steps": [
+  {
+   "step": "disk",
+   "ok": true,
+   "detail": "/opt/data 24% used, 18.8G free; largest: data 4.2G, data/laevitas 1.2G, data/panel_xs_cache 0.9G, data/raw 0.2G, data/panel_xs_laevitas_fixed2 0.2G, data/panel_xs_laevitas 0.2G, data/panel_xs_laevitas.prev-20261121T221758Z 0.2G, data/panel_xs_laevitas_fixed 0.2G",
+   "used_pct": 24.3,
+   "largest": [
+    [
+     "/opt/data/workspace/regime-tester/data",
+     4232809845
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/laevitas",
+     1170370010
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_cache",
+     906079908
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/raw",
+     242707232
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed2",
+     198875225
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas",
+     195559713
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261121T221758Z",
+     195441301
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed",
+     195417443
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261121T210441Z",
+     195417443
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed3",
+     195412716
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261121T042846Z",
+     194597289
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261119T130750Z",
+     177607406
+    ],
+    [
+     "/opt/data/workspace/regime-tester/dashboard",
+     134809099
+    ],
+    [
+     "/opt/data/workspace/regime-tester/ops",
+     101778222
+    ],
+    [
+     "/opt/data/workspace/regime-tester/ops/logs",
+     90613757
+    ]
+   ]
+  },
+  {
+   "step": "keys",
+   "ok": true,
+   "detail": "GITHUB_TOKEN present, COINALYZE_API_KEY present, LAEVITAS_API_KEY present",
+   "keys": {
+    "GITHUB_TOKEN": "present",
+    "COINALYZE_API_KEY": "present",
+    "LAEVITAS_API_KEY": "present"
+   }
+  },
+  {
+   "step": "registry",
+   "ok": true,
+   "detail": "14 daemons registered; default holds 14"
+  },
+  {
+   "step": "supervise",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): supervise: checked 14, started [], skipped disabled []",
+   "exit": 0,
+   "attempts": 1
+  },
+  {
+   "step": "daemons",
+   "ok": true,
+   "detail": "14 alive; dead: none",
+   "alive": [
+    "delisted_pull",
+    "funding_sum",
+    "high_low",
+    "laevitas_pull",
+    "liq_daily_sum",
+    "liq_history",
+    "listed_pull",
+    "live",
+    "market_backfill",
+    "okx_funding_sum",
+    "panel_append",
+    "scheduler",
+    "supervisor",
+    "sweep_xs"
+   ],
+   "dead": []
+  },
+  {
+   "step": "coinalyze",
+   "ok": true,
+   "detail": "exit 0, 5 attempt(s): 429, honoured Retry-After once (61s), then stopping | stopped: 429 twice on https://api.coinalyze.net/v1/funding-rate-history | stopped; rerun resumes from the files already current",
+   "exit": 0,
+   "attempts": 5
+  },
+  {
+   "step": "laevitas",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): {\"date\": \"2026-12-09\", \"gaps\": {\"rr_btc\": [\"2026-12-08\"], \"rr_eth\": [\"2026-12-08\"], \"skew_btc\": [\"2026-12-08\"], \"skew_eth\": [\"2026-12-08\"], \"atm_iv_btc\": [\"2026-12-08\"], \"atm_iv_eth\": [\"2026-12-08\"], \"dvol_btc\": [\"2026-12-08\"], \"dvol_eth\": [\"2026-12-08\"], \"iv_rv_btc\": [\"2026-12-08\"], \"iv_rv_eth\": [\"2026-12-08\"]}, \"wrote\": \"/opt/data/workspace/regime-tester/results/2026-12-09_",
+   "exit": 0,
+   "attempts": 1
+  },
+  {
+   "step": "panel",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): today 2026-12-09  panel ends 2026-12-07  age 2 days",
+   "exit": 0,
+   "attempts": 1
+  },
+  {
+   "step": "panel_end",
+   "ok": true,
+   "detail": "panel ends 2026-12-07 (was 2026-12-07)",
+   "panel_end": "2026-12-07"
+  },
+  {
+   "step": "data_json",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3404807 panel_end 2026-12-07 series 122 dates 2513",
+   "exit": 0,
+   "attempts": 1
+  },
+  {
+   "step": "macro",
+   "ok": false,
+   "detail": "exit 1, 1 attempt(s): /opt/data/workspace/regime-tester/scripts/macro_pull.py:103: Pandas4Warning: Timestamp.utcnow is deprecated and will be removed in a future version. Use Timestamp.now('UTC') instead. | cur.setdefault(\"meta\", {}).setdefault(\"as_of\", {})[\"macro\"] = pd.Timestamp.utcnow().strftime(\"%Y-%m-%dT%H:%M:%SZ\") | macro_pull: no manifest; run data_guard.py snapshot macro_pull first",
+   "exit": 1,
+   "attempts": 1
+  },
+  {
+   "step": "ls_board",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): \"key\": \"dashboard/keys/ls_board.json\", | \"result\": \"results/2026-12-09_ls_board.unstamped.json\" | }",
+   "exit": 0,
+   "attempts": 1
+  },
+  {
+   "step": "assemble",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): keys ['candidates', 'cycle', 'derivatives', 'extremes', 'heat_stats', 'internals', 'ls_board', 'pair_inputs', 'pairs_board', 'q1', 'risk', 'sweep', 'universe_rank'] | Everything up-to-date",
+   "exit": 0,
+   "attempts": 1
+  }
+ ],
+ "written_utc": "2026-12-09T05:46:40Z",
+ "provenance": {
+  "script": "scripts/recover.py",
+  "script_blob": "547962acb6aae47e3ed481dffcce70c35bb2a04c",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [
+   "--refresh"
+  ],
+  "orig_argv": [
+   "/usr/local/bin/python3",
+   "/opt/data/workspace/regime-tester/scripts/recover.py",
+   "--refresh"
+  ],
+  "commit": "0403e200b137c14046371ccd94a530f0ede04342",
+  "written_at": "2026-12-09T05:46:40Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel.csv",
+    "kind": "file",
+    "bytes": 416416,
+    "mtime_ns": 1796795155843574405,
+    "sha256": "609f14db3dab6ee86839bfaf24710cfd20e31d5591ae35ebb0132bfc954decb9"
+   },
+   {
+    "path": "ops/daemons.json",
+    "kind": "file",
+    "bytes": 1145,
+    "mtime_ns": 1796665084872401770,
+    "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
+   }
+  ],
+  "payload_sha256": "59a2d32daefbf961ebd22795ddd67ca2ad2e45e398c2c1ca67fe23cb819fecd0"
+ }
+}
