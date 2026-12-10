@@ -11,11 +11,11 @@
    "largest": [
     [
      "/opt/data/workspace/regime-tester/data",
-     4254460703
+     4258372420
     ],
     [
      "/opt/data/workspace/regime-tester/data/laevitas",
-     1190333762
+     1193783797
     ],
     [
      "/opt/data/workspace/regime-tester/data/panel_xs_cache",
@@ -59,15 +59,15 @@
     ],
     [
      "/opt/data/workspace/regime-tester/dashboard",
-     144372021
+     147263072
     ],
     [
      "/opt/data/workspace/regime-tester/ops",
-     106834511
+     108293693
     ],
     [
      "/opt/data/workspace/regime-tester/ops/logs",
-     95627888
+     97074831
     ]
    ]
   },
@@ -118,14 +118,14 @@
   {
    "step": "restart:scheduler",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 3655, terminated) | scheduler: started pid 5314 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version a71b9fd",
+   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 5314, terminated) | scheduler: started pid 13243 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version 0358b96",
    "exit": 0,
    "attempts": 1
   },
   {
    "step": "restart:supervisor",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 3662, terminated) | supervisor: started pid 5354 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version a71b9fd",
+   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 5354, terminated) | supervisor: started pid 13275 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version 0358b96",
    "exit": 0,
    "attempts": 1
   },
@@ -159,7 +159,7 @@
   {
    "step": "data_json",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3404911 panel_end 2026-12-07 series 122 dates 2513",
+   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3404964 panel_end 2026-12-07 series 122 dates 2513",
    "exit": 0,
    "attempts": 1
   },
@@ -185,7 +185,7 @@
    "attempts": 1
   }
  ],
- "written_utc": "2026-12-10T06:47:12Z",
+ "written_utc": "2026-12-10T13:55:40Z",
  "provenance": {
   "script": "scripts/recover.py",
   "script_blob": "547962acb6aae47e3ed481dffcce70c35bb2a04c",
@@ -199,8 +199,8 @@
    "/opt/data/workspace/regime-tester/scripts/recover.py",
    "--refresh"
   ],
-  "commit": "a71b9fddb6f6148905f7611bcf0ea66a8ab0b454",
-  "written_at": "2026-12-10T06:47:12Z",
+  "commit": "0358b962817c2534459f6ba6ff90f28c6f65d7b9",
+  "written_at": "2026-12-10T13:55:40Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -208,7 +208,7 @@
     "path": "data/panel.csv",
     "kind": "file",
     "bytes": 416416,
-    "mtime_ns": 1796885186816618333,
+    "mtime_ns": 1796910893914910804,
     "sha256": "609f14db3dab6ee86839bfaf24710cfd20e31d5591ae35ebb0132bfc954decb9"
    },
    {
@@ -219,6 +219,6 @@
     "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
    }
   ],
-  "payload_sha256": "c7c870dc1d7053c7284a96c0e612a0d6b3bf4c23d33d03cab793d2e42ba81100"
+  "payload_sha256": "35446a6edfc8a9ec3033334a29bee0a9648cc13ff426953b3910afb5f6c34928"
  }
 }
