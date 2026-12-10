@@ -1335,3 +1335,4 @@ Decision: rejected. it restates btc_trend_stretch at 0.8709, above 0.6, and a he
 Decision: all three rejected, none admitted. The score is unchanged.
 W36 and W37 do not restate a live factor and keep their sign across the two halves, and both flip it in test.
 W38 keeps its sign in both halves and in all three periods, and it is the same signal as btc_trend_stretch counted twice.
+2026-12-10 N0: panel ends 2026-12-09 (results/2026-12-10_n0_state.json); macro_pull records writes against data/macro (commit 5fa98a7).
