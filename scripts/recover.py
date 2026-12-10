@@ -6,15 +6,18 @@ stale panel before its supervisor step, so the scheduler (which runs the 05:30 r
 stayed stale: ten days with no data. Hand recovery then improvised (data pulls written to /tmp, outside the write
 root) instead of running the committed scripts. This script is the committed path.
 
-Usage, always from the repo with the interpreter that has pandas (the script re-launches itself under one if the
-first does not):
-  python scripts/recover.py            all steps: sync both repos, check, restart daemons, refresh, rebuild, push
-  python scripts/recover.py --check    read only (git fetch and ops/python_path aside): repos, disk, keys, registry,
-                                       daemons, panel
-  python scripts/recover.py --refresh  restart daemons, pull missing bars, rebuild panel and dashboard, push (no sync)
-  python scripts/recover.py --background [--by NAME]  start --refresh detached and return at once; output in
-                                       ops/logs/recover.log (the scheduled jobs use this: a refresh can outlive a tool call)
-  python scripts/recover.py --last     the last background run's SUMMARY line, or its last line if it crashed
+Usage, always from the repo through scripts/py, which picks the interpreter with pandas (this script also
+re-launches itself under one if the first cannot import pandas):
+  sh scripts/py scripts/recover.py            all steps: sync both repos, check, restart daemons, refresh, rebuild, push
+  sh scripts/py scripts/recover.py --check    read only (git fetch and ops/python_path aside): repos, disk, keys,
+                                              registry, daemons, panel
+  sh scripts/py scripts/recover.py --refresh  restart daemons, pull missing bars, rebuild panel and dashboard, push (no sync)
+  sh scripts/py scripts/recover.py --background [--by NAME]  start --refresh detached and return at once; output in
+                                              ops/logs/recover.log (the scheduled jobs use this: a refresh can outlive a tool call)
+  sh scripts/py scripts/recover.py --last     the last background run's SUMMARY line, or its last line if it crashed
+  python3 scripts/recover.py --find-python    stdlib only, any python3: find an interpreter that imports pandas,
+                                              write it to ops/python_path and print it on the last line (scripts/py
+                                              runs this when that file is missing or wrong)
 
 Rules it keeps: every step runs on its own and one failure does not stop the next; a key is never printed (every
 output tail is redacted against the values in /opt/data/.env); nothing is written outside the repo; every data pull
@@ -31,6 +34,7 @@ import base64
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,39 +51,128 @@ REMOTES = {"research": "https://github.com/luke815/Hermes-Research.git",
 KEYS = ("GITHUB_TOKEN", "COINALYZE_API_KEY", "LAEVITAS_API_KEY")
 REG = ROOT / "ops" / "daemons.json"
 DEFAULT_REG = ROOT / "ops" / "daemons.default.json"
+MAX_PANEL_AGE = 2  # days; the same bound as hourly_health.MAX_AGE
 STEPS: list[dict] = []
 
 
 # ---------------------------------------------------------------- interpreter
-def has_pandas(python: str) -> bool:
+# ops/python_path is box state, not repository state: written here and by --find-python, read by scripts/py and by
+# the older job prompts ($(cat ops/python_path)), never committed (.gitignore, untrack_box_local). Until 2026-12-10
+# the run's own sys.executable was saved whenever pandas imported in-process. /opt/hermes/.venv/bin/python3 imports
+# it only while PYTHONPATH points into /opt/data/.local, so recording it from such a run broke every job started
+# from a fresh shell. Now a candidate is saved only after a fresh process imports pandas in a known environment.
+PY_FILE = ROOT / "ops" / "python_path"
+PY_NEEDS = "import sys, numpy, pandas; sys.exit(0 if int(pandas.__version__.split('.')[0]) >= 2 else 3)"
+PY_STRIP = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "PYTHONSTARTUP", "PYTHONNOUSERSITE", "PYTHONPLATLIBDIR",
+            "HERMES_REEXEC")
+PY_NAME = re.compile(r"python3(\.\d+)?")
+TOOL_PY_NAME = re.compile(r"python(3(\.\d+)?)?")  # the Hermes tool interpreters are named plain python
+TIERS = {1: "a fresh shell", 2: "scripts/py, with PYTHONUSERBASE"}
+# Set beside a PYTHONUSERBASE that scripts/py or a tier-2 re-launch added, with the same value. Without it a search
+# started under either saw their PYTHONUSERBASE as the shell's own and passed tier-2-only interpreters as tier 1.
+USERBASE_MARK = "HERMES_USERBASE_ADDED"
+REEXEC_FROM = ""  # the interpreter this run was re-launched from, when it was
+
+
+def tier_env(tier: int) -> dict:
+    """The environment a candidate is verified in. Tier 1 is what a fresh shell gives a job: HOME kept, nothing that
+    points one interpreter at another's packages, and no PYTHONUSERBASE that scripts/py added. Tier 2 adds what
+    scripts/py sets: PYTHONUSERBASE=/opt/data/.local (where pandas is installed) when the shell has none and the
+    directory exists."""
+    env = {k: v for k, v in os.environ.items() if k not in PY_STRIP}
+    added = env.pop(USERBASE_MARK, "")
+    if added and env.get("PYTHONUSERBASE") == added:
+        del env["PYTHONUSERBASE"]
+    if tier == 2 and not env.get("PYTHONUSERBASE") and (DATA_ROOT / ".local").is_dir():
+        env["PYTHONUSERBASE"] = env[USERBASE_MARK] = str(DATA_ROOT / ".local")
+    return env
+
+
+def has_pandas(python: str, tier: int = 1) -> bool:
+    """pandas 2 or later and numpy import in a fresh process under tier_env(tier)."""
+    if not python or not os.path.isabs(python) or not os.path.isfile(python) or not os.access(python, os.X_OK):
+        return False
     try:
-        return subprocess.run([python, "-c", "import pandas, numpy"], capture_output=True, timeout=60).returncode == 0
+        return subprocess.run([python, "-c", PY_NEEDS], env=tier_env(tier), cwd="/", stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=60).returncode == 0
     except Exception:  # noqa: BLE001
         return False
 
 
-def ensure_interpreter() -> str:
-    """Re-launch under an interpreter that has pandas; the box's default python3 does not."""
+def saved_python() -> str:
     try:
-        import pandas  # noqa: F401
-        return sys.executable
-    except ImportError:
-        pass
-    candidates = [os.environ.get("HERMES_PY", ""), str(ROOT / ".venv/bin/python"), str(ROOT / "venv/bin/python"),
-                  str(DATA_ROOT / "venv/bin/python"), str(DATA_ROOT / ".venv/bin/python")]
-    saved = ROOT / "ops" / "python_path"
-    if saved.exists():
-        candidates.insert(0, saved.read_text().strip())
-    for pattern in ("*/bin/python3", "*/*/bin/python3", "*/*/*/bin/python3"):
-        candidates += sorted(glob.glob(str(DATA_ROOT / pattern)))
-    if os.environ.get("HERMES_REEXEC"):
-        print("FAIL interpreter: re-launched but pandas is still missing"); sys.exit(2)
-    for c in candidates:
-        if c and os.path.exists(c) and has_pandas(c):
-            os.environ["HERMES_REEXEC"] = "1"
-            os.execv(c, [c] + sys.argv)
-    print("FAIL interpreter: no python with pandas found; set HERMES_PY=/path/to/venv/bin/python and rerun")
-    sys.exit(2)
+        return PY_FILE.read_text(errors="replace").strip().splitlines()[0].strip()
+    except (OSError, IndexError):
+        return ""
+
+
+def python_candidates() -> list:
+    """HERMES_PY first, then the saved choice (so a working one does not flip between runs), this process, every
+    python3[.N] on PATH, /usr/local/bin and /usr/bin, the Hermes tool interpreters, then venvs under the repo and
+    DATA_ROOT. The globs stay one or two levels deep and never list data/."""
+    found = [os.environ.get("HERMES_PY", ""), saved_python(), sys.executable]
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d)] + ["/usr/local/bin", "/usr/bin"]
+    for d in dirs:
+        found += sorted(p for p in glob.glob(os.path.join(glob.escape(d), "python3*"))
+                        if PY_NAME.fullmatch(os.path.basename(p)))
+    found += sorted(p for p in glob.glob("/opt/hermes/tools/*/bin/python*") if TOOL_PY_NAME.fullmatch(os.path.basename(p)))
+    for base, patterns in ((ROOT, (".venv", "venv", "*")), (DATA_ROOT, (".venv", "venv", "*", "*/*"))):
+        for pattern in patterns:
+            found += sorted(glob.glob(os.path.join(glob.escape(str(base)), pattern, "bin", "python3")))
+    out = []
+    for p in found:
+        if p and p not in out:
+            out.append(p)
+    return out
+
+
+def find_python() -> tuple:
+    """(path, tier) of the first candidate that passes in tier 1 (and in tier 2, which scripts/py runs it in), else
+    the first that passes in tier 2; ('', 0) when none does. A tier-1 pass also serves the older prompts that still
+    run $(cat ops/python_path) from a fresh shell."""
+    candidates = python_candidates()
+    same = tier_env(2) == tier_env(1)
+    for tier in (1, 2):
+        if tier == 2 and same:
+            break  # nothing to add: the tier-1 answers stand
+        for c in candidates:
+            if has_pandas(c, tier) and (tier == 2 or same or has_pandas(c, 2)):
+                return c, tier
+    return "", 0
+
+
+def no_python_line() -> str:
+    local = DATA_ROOT / ".local"
+    return (f"FAIL interpreter: no python imports pandas>=2 and numpy from a fresh shell or with PYTHONUSERBASE={local}"
+            f"{'' if local.is_dir() else ' (missing)'}; set HERMES_PY=/path/to/python and rerun; tried "
+            f"{', '.join(python_candidates())}")
+
+
+def pandas_here() -> bool:
+    try:
+        import numpy  # noqa: F401
+        import pandas
+        return int(pandas.__version__.split(".")[0]) >= 2
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def ensure_interpreter() -> tuple:
+    """(interpreter for the jobs, its tier); ('', 0) when no candidate passes.
+
+    When pandas imports in this process the run continues as it is, so the pullers and the daemons it restarts keep
+    the environment they were started with. Otherwise it re-launches under the found interpreter, in the environment
+    that interpreter passed in. Either way the interpreter returned (and saved) is one a fresh process verified,
+    never sys.executable on the strength of an in-process import."""
+    global REEXEC_FROM
+    REEXEC_FROM = os.environ.pop("HERMES_REEXEC", "")  # popped, so the scripts and daemons this run starts lack it
+    found, tier = find_python()
+    if pandas_here():
+        return found, tier
+    if REEXEC_FROM or not found:
+        print(no_python_line())
+        sys.exit(2)
+    os.execve(found, [found] + sys.argv, {**tier_env(tier), "HERMES_REEXEC": sys.executable})
 
 
 # ---------------------------------------------------------------- secrets
@@ -124,9 +217,18 @@ def tail(text: str, n: int = 3) -> str:
     return " | ".join(lines[-n:])
 
 
+def summary_line(text: str) -> str:
+    """The script's own last SUMMARY line, if it printed one (refresh_coinalyze.py always does)."""
+    return next((ln.strip() for ln in reversed((text or "").splitlines()) if ln.startswith("SUMMARY")), "")
+
+
 def run(name: str, cmd: list, *, timeout: int = 900, retries: int = 0, wait: int = 120,
         retry_if=None, ok_codes=(0,), env: dict | None = None, cwd: Path | None = None) -> dict:
-    """Run one committed script; retry while retry_if(output, code) says so. Never raises."""
+    """Run one committed script; retry while retry_if(output, code) says so. Never raises.
+
+    A step whose last attempt still meets retry_if is a FAIL whatever its exit code: refresh_coinalyze.py used to
+    exit 0 after a rate-limit stop, and recording that as OK hid four days of funding, OI, liquidations and
+    long/short (2026-12-09 and 12-10)."""
     attempts, code, out = 0, None, ""
     for attempts in range(1, retries + 2):
         try:
@@ -141,7 +243,15 @@ def run(name: str, cmd: list, *, timeout: int = 900, retries: int = 0, wait: int
             time.sleep(wait)
             continue
         break
-    return record(name, code in ok_codes, f"exit {code}, {attempts} attempt(s): {tail(out)}", exit=code, attempts=attempts)
+    gave_up = bool(retry_if and retry_if(out, code))
+    why = f" still {'stopped' if code in ok_codes else 'failing'} after the last attempt;" if gave_up else ""
+    # the script's SUMMARY goes first: stderr comes after stdout in out, so it can fall out of the tail, and the
+    # detail is cut at 400 characters, which refresh_coinalyze.py's 10-symbol request lines alone can fill
+    summary = summary_line(out)
+    rest = tail("\n".join(ln for ln in (out or "").splitlines() if ln.strip() != summary), 2 if summary else 3)
+    shown = " | ".join(s for s in (summary, rest) if s)
+    return record(name, code in ok_codes and not gave_up, f"exit {code}, {attempts} attempt(s):{why} {shown}",
+                  exit=code, attempts=attempts, gave_up=gave_up)
 
 
 def script(name: str) -> list:
@@ -149,8 +259,9 @@ def script(name: str) -> list:
 
 
 # ---------------------------------------------------------------- git
-def git(repo: Path, *args: str, auth: bool = False, timeout: int = 300) -> subprocess.CompletedProcess:
-    env = dict(os.environ)
+def git(repo: Path, *args: str, auth: bool = False, timeout: int = 300,
+        extra_env: dict | None = None) -> subprocess.CompletedProcess:
+    env = dict(os.environ, **(extra_env or {}))
     tok = env_values().get("GITHUB_TOKEN")
     if auth and tok:  # header auth through the environment: never in argv, a URL, a remote or the output
         basic = base64.b64encode(f"x-access-token:{tok}".encode()).decode()
@@ -158,6 +269,57 @@ def git(repo: Path, *args: str, auth: bool = False, timeout: int = 300) -> subpr
                    GIT_CONFIG_VALUE_0=f"AUTHORIZATION: basic {basic}")
     return subprocess.run(["git", "-c", "user.name=Hermes", "-c", "user.email=hermes@local", *args],
                           cwd=str(repo), capture_output=True, text=True, timeout=timeout, env=env)
+
+
+BOX_LOCAL = ("ops/python_path",)  # box state, gitignored; a checkout that still tracks one stops tracking it here
+
+
+def untrack_box_local(repo: Path) -> None:
+    """Stop tracking box-local files, keeping them on disk. Before a merge, so a GitHub side that dropped one neither
+    conflicts (modify/delete) nor deletes the box's copy; before a push, so the push carries the removal.
+
+    `git commit -- <path>` cannot commit a cached deletion while the file exists, and a plain commit would take
+    whatever else is staged. So the commit is built from HEAD minus the file in a scratch index, and lands only if
+    HEAD has not moved meanwhile; everything else staged stays staged."""
+    for p in BOX_LOCAL:
+        if git(repo, "cat-file", "-e", f"HEAD:{p}").returncode != 0:
+            if git(repo, "ls-files", "--error-unmatch", "--", p).returncode == 0:  # staged, never committed
+                r = git(repo, "rm", "-q", "--cached", "-f", "--", p)
+                record(f"untrack:{p}", r.returncode == 0, "unstaged; the file stays on disk" if r.returncode == 0
+                       else f"git rm --cached failed: {tail(r.stderr)}")
+            continue
+        scratch = git(repo, "rev-parse", "--git-path", "recover-untrack.index").stdout.strip()
+        scratch = scratch if os.path.isabs(scratch) else str(repo / scratch)
+        on_scratch = {"GIT_INDEX_FILE": scratch}
+        msg = f"recover: stop tracking box-local {p} (kept on disk, gitignored)"
+
+        def must(*args: str, **kw) -> str:
+            r = git(repo, *args, **kw)
+            if r.returncode != 0:
+                raise RuntimeError(f"git {args[0]}: {tail(r.stderr or r.stdout) or f'exit {r.returncode}'}")
+            return r.stdout.strip()
+
+        landed = ""
+        try:
+            # a run killed inside read-tree leaves this lock, and every later run would fail on it; only a recover
+            # uses the scratch index, and recover runs under its own lock
+            Path(scratch + ".lock").unlink(missing_ok=True)
+            head = must("rev-parse", "--verify", "HEAD")
+            must("read-tree", head, extra_env=on_scratch)
+            must("rm", "-q", "--cached", "-f", "--", p, extra_env=on_scratch)
+            new = must("commit-tree", must("write-tree", extra_env=on_scratch), "-p", head, "-m", msg)
+            must("update-ref", "-m", msg, "HEAD", new, head)  # refused if HEAD moved since it was read
+            landed = new
+            must("rm", "-q", "--cached", "-f", "--", p)  # the real index: anything else staged stays staged
+            record(f"untrack:{p}", True, f"committed {landed[:10]}: {p} is no longer tracked; the file stays on disk")
+        except RuntimeError as exc:
+            if landed:  # a commit made from this index before the next run would track the file again
+                record(f"untrack:{p}", False, f"committed {landed[:10]}, but the index still lists {p} ({exc}); "
+                       "the next run unstages it")
+            else:
+                record(f"untrack:{p}", False, f"still tracked ({exc}); the next run tries again")
+        finally:
+            Path(scratch).unlink(missing_ok=True)
 
 
 def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
@@ -174,6 +336,8 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     if branch != "main":
         record(f"sync:{name}", False, f"{repo} is on {branch!r}, not main; not merged")
         return
+    if repo == ROOT:
+        untrack_box_local(repo)
     dirty = [ln[3:] for ln in git(repo, "status", "--porcelain", "--untracked-files=no",
                                   "--ignore-submodules=all").stdout.splitlines() if ln.strip()]
     mine = [p for p in keep_local if p in dirty]
@@ -273,6 +437,14 @@ def check_registry() -> None:
                "procmgr.py register NAME -- CMD (the scripts are in scripts/*daemon*.py and scheduler.py), then rerun")
 
 
+def code_changed(since: str) -> bool:
+    """Daemon code (a .py under scripts/ or regime_tester/) differs between the commit a daemon started from and HEAD.
+    Unknown counts as changed. This run's own commits of results and data.json move HEAD every run, so HEAD alone
+    would restart every daemon on every run."""
+    r = git(ROOT, "diff", "--name-only", since, "HEAD", "--", "scripts/*.py", "regime_tester/*.py")
+    return r.returncode != 0 or bool(r.stdout.strip())
+
+
 def supervise() -> None:
     run("supervise", script("procmgr.py") + ["supervise"], timeout=180)
     p = subprocess.run(script("procmgr.py") + ["status"], cwd=str(ROOT), capture_output=True, text=True, timeout=120)
@@ -285,10 +457,13 @@ def supervise() -> None:
     alive = [r.get("name") for r in rows if r.get("alive")]
     dead = [r.get("name") for r in rows if not r.get("alive") and not r.get("disabled")]
     record("daemons", not dead, f"{len(alive)} alive; dead: {dead or 'none'}", alive=alive, dead=dead)
-    # the supervisor and the scheduler import procmgr and hourly_health once and keep that code until restarted, so
-    # after a merge they would keep the old registry write and the old hourly stall; restart them onto the new code
+    # a long-running daemon keeps the code it started with until restarted, so after a merge restart every one that
+    # started on an older commit: the supervisor and the scheduler always (they import procmgr and hourly_health once),
+    # the others when their code changed since their start (code_changed)
     for r in rows:
-        if r.get("stale_code") and r.get("name") in ("supervisor", "scheduler"):
+        if not r.get("stale_code") or r.get("disabled"):
+            continue
+        if r.get("name") in ("supervisor", "scheduler") or code_changed(str(r.get("version"))):
             run(f"restart:{r['name']}", script("procmgr.py") + ["restart", r["name"]], timeout=120)
 
 
@@ -302,25 +477,35 @@ def panel_end() -> str | None:
         return None
 
 
+def panel_fresh(pe: str | None) -> bool:
+    return pe is not None and (datetime.now(timezone.utc).date() - datetime.fromisoformat(pe).date()).days <= MAX_PANEL_AGE
+
+
+def record_panel_end(before: str | None = None) -> None:
+    pe = panel_end()
+    record("panel_end", panel_fresh(pe), f"panel ends {pe}" + ("" if before is None else f" (was {before})")
+           + ("" if panel_fresh(pe) else f"; more than {MAX_PANEL_AGE} days old"), panel_end=pe)
+
+
 def refresh() -> None:
-    def stopped(out, code):
-        """The vendor stopped the pull (refresh_coinalyze prints a line starting 'stopped' on a rate-limit budget
-        stop) or returned 429. A missing key or a crash is not retried: waiting does not fix it."""
-        low = (out or "").lower()
-        if "missing key" in low or "is not in the environment" in low:
-            return False
-        return any(ln.strip().startswith("stopped") for ln in low.splitlines()) or "http error 429" in low or "429 too many" in low
-    run("coinalyze", script("refresh_coinalyze.py"), timeout=1200, retries=4, wait=120, retry_if=stopped)
+    """Pull, build and assemble, in this order (contract C8). Each step runs on its own: a FAIL never stops the next."""
+    # refresh_coinalyze.py paces itself and waits for its own lock, so no retries here; its deadline counts from its
+    # start, lock wait included. Exit 75 (work left: vendor 429 or budget, deadline, or another copy holding the lock)
+    # is a FAIL, and its SUMMARY line says what is behind
+    run("coinalyze", script("refresh_coinalyze.py") + ["--deadline", "1080", "--wait-lock", "900"], timeout=1500)
+    # exit 3 is a shape guard refusing the vendor's rows (backlog N10): the same rows come back after 90 s
     run("laevitas", script("laevitas_refresh.py"), timeout=1800, retries=1, wait=90,
-        retry_if=lambda o, c: c != 0 and "missing" not in (o or "").lower())
+        retry_if=lambda o, c: c not in (0, 3) and "missing" not in (o or "").lower())
     before = panel_end()
     run("panel", [sys.executable, "-m", "regime_tester.panel"], timeout=600)
-    record("panel_end", panel_end() is not None, f"panel ends {panel_end()} (was {before})", panel_end=panel_end())
+    record_panel_end(before)
+    run("heat", script("rebuild_dashboard.py"), timeout=900)
     run("data_json", script("build_data_json.py"), timeout=900)
-    run("macro", script("macro_pull.py"), timeout=900, ok_codes=(0, 2))
-    if (ROOT / "scripts" / "alt_ls_board.py").exists():
-        run("ls_board", script("alt_ls_board.py") + ["--mode", "xs"], timeout=1800)
-    run("assemble", script("assemble_dashboard.py"), timeout=300)
+    run("derivatives_key", script("build_derivatives_key.py"), timeout=600)
+    run("heat_stats", script("build_heat_stats.py"), timeout=600, ok_codes=(0, 3))  # 3: panel stale, said above
+    run("macro", script("macro_pull.py"), timeout=900, ok_codes=(0, 2))  # 2: a source stale, reported in its tail
+    run("ls_board", script("alt_ls_board.py") + ["--mode", "xs"], timeout=1800)
+    run("assemble", script("assemble_dashboard.py") + ["--no-push"], timeout=300)  # commit_and_push pushes it
 
 
 def push_repo(name: str) -> tuple:
@@ -348,15 +533,19 @@ def commit_and_push(label: str) -> None:
         c = git(DASH, "commit", "-q", "-m", f"{label}: data panel_end {pe}", "--", "data.json")
         if git(DASH, "status", "--porcelain", "--", "data.json").stdout.strip():
             record("commit:dashboard", False, f"data.json not committed: {tail(c.stdout + c.stderr)}")
-    # research: only the files this run wrote
+    # research: only the files this run wrote (ops/python_path is box state and is never committed)
     today = datetime.now(timezone.utc).date().isoformat()
+    # reports/heat_data.json is tracked and only the box can build it (the heat step): committed here, so the box
+    # copy never sits dirty and a later merge cannot be refused over it
     mine = [f"results/{today}_recover.json", f"results/{today}_ls_board.json", "results/ls_ledger.csv",
-            "ops/daemons.default.json", "ops/python_path"]
+            "ops/daemons.default.json", "reports/heat_data.json"]
     mine = [m for m in mine if (ROOT / m).exists()]
     if mine:
         git(ROOT, "add", "-f", "--", *mine)
         if git(ROOT, "diff", "--cached", "--name-only", "--", *mine).stdout.strip():
             git(ROOT, "commit", "-q", "-m", f"{label}: recovery record, panel_end {pe}", "--", *mine)
+    if (ROOT / ".git").exists():
+        untrack_box_local(ROOT)
     # each repo on its own, so a rejected research push cannot stop the dashboard push; a rejection usually means
     # GitHub has commits the box lacks (merged pull requests), so merge them once and retry
     for name, repo, keep in (("dashboard", DASH, ("data.json",)), ("research", ROOT, ())):
@@ -375,8 +564,20 @@ def commit_and_push(label: str) -> None:
         record(f"push:{name}", ok, detail)
 
 
-def write_record(mode: str, interpreter: str) -> str:
-    payload = {"mode": mode, "interpreter": interpreter, "panel_end": panel_end(),
+def launch_env() -> dict:
+    """How this run's interpreter reached pandas, so the box's own records show what a venv did. Path variables and
+    flags only, never a key."""
+    import site
+    userbase = os.environ.get("PYTHONUSERBASE")
+    return {"pythonpath_set": bool(os.environ.get("PYTHONPATH")), "pythonuserbase": userbase,
+            "pythonuserbase_added": bool(userbase) and os.environ.get(USERBASE_MARK) == userbase,  # not the shell's
+            "home": os.environ.get("HOME"), "enable_user_site": site.ENABLE_USER_SITE,
+            "venv": sys.prefix != sys.base_prefix, "relaunched_from": REEXEC_FROM or None}
+
+
+def write_record(mode: str, interpreter: str, tier: int) -> str:
+    payload = {"mode": mode, "interpreter": sys.executable, "jobs_python": interpreter or None,
+               "jobs_python_tier": tier or None, "launch_env": launch_env(), "panel_end": panel_end(),
                "steps": STEPS, "written_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     try:
         sys.path.insert(0, str(ROOT))
@@ -386,24 +587,34 @@ def write_record(mode: str, interpreter: str) -> str:
     except Exception as exc:  # noqa: BLE001 - the record must not be lost because the stamp failed
         out = ROOT / "results" / f"{datetime.now(timezone.utc).date().isoformat()}_recover.json"
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps({**payload, "unstamped_reason": str(exc)[:200]}, indent=1))
+        write_json_atomic(out, {**payload, "unstamped_reason": str(exc)[:200]})
         return str(out)
 
 
+def push_record(path: str, mode: str) -> tuple:
+    """Commit the record that now carries the push steps, alone, and push research once more. (ok, detail); the
+    outcome goes only to the log and the SUMMARY line, since a record cannot contain the push that carries it."""
+    rel = os.path.relpath(path, ROOT)
+    git(ROOT, "add", "-f", "--", rel)
+    c = git(ROOT, "commit", "-q", "-m", f"recover {mode}: record with push results", "--", rel)
+    if c.returncode != 0:
+        return False, f"not committed: {tail(c.stdout + c.stderr)}"
+    return push_repo("research")
+
+
 def save_python_path(interpreter: str) -> None:
-    """ops/python_path, written only when it changes and atomically: every scheduled job runs $(cat ops/python_path),
-    so a file truncated by a full disk would stop all of them."""
-    pp = ROOT / "ops" / "python_path"
+    """ops/python_path, written only when it changes and atomically: scripts/py and the older prompts read it, so a
+    file truncated by a full disk would cost every job a search (or, under an older prompt, the job)."""
     try:
-        pp.parent.mkdir(parents=True, exist_ok=True)
-        if pp.exists() and pp.read_text().strip() == interpreter:
+        PY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        if saved_python() == interpreter:
             return
-        tmp = pp.with_name(f"python_path.{os.getpid()}.tmp")
+        tmp = PY_FILE.with_name(f"python_path.{os.getpid()}.tmp")
         with open(tmp, "w") as fh:
             fh.write(interpreter + "\n")
             fh.flush()
             os.fsync(fh.fileno())
-        tmp.replace(pp)
+        tmp.replace(PY_FILE)
     except OSError:
         pass
 
@@ -430,28 +641,34 @@ def spawn_background(by: str) -> str:
     held = take_lock()
     if held is None:
         return f"not started: a recover is already running (ops/locks/recover.lock); its log so far: {previous}"
-    held.close()  # released: the child takes it for the whole run
+    held.close()  # released: the child takes it for the whole run, retrying for 30 s so this gap cannot lose it
     LOG.parent.mkdir(parents=True, exist_ok=True)
     with open(LOG, "a") as out:
         out.write(f"{START} {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} by {by}\n")
         out.flush()
-        p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--refresh"], cwd=str(ROOT),
-                             stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--refresh", "--lock-wait", "30"],
+                             cwd=str(ROOT), stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             start_new_session=True)
     return f"started recover --refresh in the background, pid {p.pid}, log ops/logs/recover.log; previous run: {previous}"
 
 
-def take_lock():
-    """One recover at a time: the hourly catch-up and the daily refresh must not run the pullers twice at once."""
+def take_lock(wait: float = 0):
+    """One recover at a time: the hourly catch-up and the daily refresh must not run the pullers twice at once.
+    wait: seconds to keep trying before giving up (a background child, which starts just after its parent let go)."""
     import fcntl
     path = ROOT / "ops" / "locks" / "recover.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     fh = open(path, "a+")
-    try:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        fh.close()
-        return None
-    return fh  # held until the process exits
+    until = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fh  # held until the process exits
+        except OSError:
+            if time.monotonic() >= until:
+                fh.close()
+                return None
+            time.sleep(1)
 
 
 def main(argv=None) -> int:
@@ -461,26 +678,45 @@ def main(argv=None) -> int:
     g.add_argument("--refresh", action="store_true")
     g.add_argument("--background", action="store_true", help="start --refresh detached and return at once")
     g.add_argument("--last", action="store_true", help="print the last background run's SUMMARY and exit")
+    g.add_argument("--find-python", action="store_true",
+                   help="stdlib only: find an interpreter that imports pandas, save it to ops/python_path, print it")
     ap.add_argument("--by", default="hand")
+    ap.add_argument("--lock-wait", type=float, default=0, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.last:
         print(last_run())
         return 0
-    mode = "check" if a.check else "refresh" if a.refresh else "background" if a.background else "all"
-    interpreter = ensure_interpreter()
-    save_python_path(interpreter)  # every mode, so any python3 bootstraps ops/python_path for the job prompts
-    if mode == "background":
-        print(spawn_background(a.by))
+    if a.find_python:  # before ensure_interpreter: any python3 runs this, which is how scripts/py bootstraps
+        found, tier = find_python()
+        if not found:
+            print(no_python_line())
+            return 2
+        save_python_path(found)
+        print(f"interpreter verified for {TIERS[tier]} (tier {tier}); saved to ops/python_path")
+        print(found)
         return 0
-    print(f"recover {mode} {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} with {interpreter}", flush=True)
+    mode = "check" if a.check else "refresh" if a.refresh else "background" if a.background else "all"
+    interpreter, tier = ensure_interpreter()
+    if interpreter:
+        save_python_path(interpreter)
+    if mode == "background":
+        print(spawn_background(a.by))  # exactly one line: the daily job posts it, the hourly catch-up reads it
+        return 0
+    print(f"recover {mode} {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} with {sys.executable}", flush=True)
+    record("interpreter", bool(interpreter),
+           f"jobs: {interpreter or 'none passes from a fresh shell or scripts/py'}"
+           + (f" (tier {tier}: {TIERS[tier]})" if tier else "") + f"; this run: {sys.executable}"
+           + (f", re-launched from {REEXEC_FROM}" if REEXEC_FROM else ""), jobs_python=interpreter or None, tier=tier or None)
     os.chdir(ROOT)
-    lock = take_lock() if mode != "check" else True
+    lock = take_lock(a.lock_wait) if mode != "check" else True
     if lock is None:
         print(f"SUMMARY recover {mode}: another recover is running (ops/locks/recover.lock); nothing done")
         return 3
     if mode == "all":
         sync("research", ROOT)
         sync("dashboard", DASH, keep_local=("data.json",))
+        if interpreter:
+            save_python_path(interpreter)  # again: a merge that deleted a still-tracked copy leaves a verified one
     check_disk()
     check_env()
     if mode == "check":
@@ -490,7 +726,7 @@ def main(argv=None) -> int:
         rows = [json.loads(ln) for ln in p.stdout.splitlines() if ln.startswith("{")]
         dead = [r["name"] for r in rows if not r.get("alive") and not r.get("disabled")]
         record("daemons", p.returncode == 0 and not dead, f"{len(rows) - len(dead)} alive; dead: {dead or 'none'}")
-        record("panel_end", panel_end() is not None, f"panel ends {panel_end()}")
+        record_panel_end()
         behind = {}
         for name, repo in (("research", ROOT), ("dashboard", DASH)):
             if (repo / ".git").exists():
@@ -498,22 +734,26 @@ def main(argv=None) -> int:
                 n = git(repo, "rev-list", "--count", "HEAD..origin/main").stdout.strip() if f.returncode == 0 else "fetch failed"
                 behind[name] = n
         record("repos", all(v == "0" for v in behind.values()), f"commits on GitHub the box lacks: {behind}")
-        print("check mode repairs nothing (it writes only ops/python_path; procmgr status restores an empty registry "
-              "from its default); run without --check to repair")
+        print("check mode repairs nothing (it writes only the box-local ops/python_path; procmgr status restores an "
+              "empty registry from its default); run without --check to repair")
         return 0
     check_registry()
     supervise()
     refresh()
-    path = write_record(mode, interpreter)
+    path = write_record(mode, interpreter, tier)
     commit_and_push(f"recover {mode}")
-    today = datetime.now(timezone.utc).date()
     pe = panel_end()
-    fresh = pe is not None and (today - datetime.fromisoformat(pe).date()).days <= 2
+    fresh = panel_fresh(pe)
     pushed = all(any(s["step"] == f"push:{n}" and s["ok"] for s in STEPS) for n in ("dashboard", "research")) \
         and not any(s["step"] == "commit:dashboard" for s in STEPS)
-    path = write_record(mode, interpreter)  # again, with the push steps; the next run commits it
+    path = write_record(mode, interpreter, tier)  # again, with the push steps
     print(f"record {path}")
-    print(f"SUMMARY recover {mode}: panel_end={pe} fresh={fresh} pushed={pushed} "
+    record_pushed = "skipped"
+    if pushed:  # commit that second write alone, so GitHub's copy says how the pushes went
+        ok, detail = push_record(path, mode)
+        record_pushed = str(ok)
+        print(redact(f"record push: {detail}"))
+    print(f"SUMMARY recover {mode}: panel_end={pe} fresh={fresh} pushed={pushed} record_pushed={record_pushed} "
           f"failed={[s['step'] for s in STEPS if not s['ok']] or 'none'}")
     return 0 if fresh and pushed else 1
 

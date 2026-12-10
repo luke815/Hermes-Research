@@ -1,17 +1,20 @@
 """The heat_stats key is 18 rows, non-overlapping, and ignores the future.
 
 A planted panel with a known hot stretch reads back as that zone's mean.
-A panel ending more than two days behind today raises and writes nothing.
+A panel ending more than two days behind today raises Stale, writes nothing
+and exits 3; a crash exits with something else.
 Perturbing every price after a cut leaves the rows whose windows close at
 or before that cut unchanged, which is the check that the forward return
 is not leaking into the score it is measured against.
 """
 
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -67,9 +70,39 @@ class HeatStatsTests(unittest.TestCase):
     def test_stale_panel_raises(self):
         old = (datetime.now(timezone.utc).date() - timedelta(days=10)).isoformat()
         _panel(old).to_csv(self.panel)
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(builder.Stale):
             builder.build()
         self.assertFalse(self.out.exists())
+
+    def test_another_writers_tmp_is_left_alone(self):
+        """The 06:45 scheduler job and recover's step can overlap: each writes its own tmp, never the other's."""
+        other = Path(str(self.out) + ".tmp")
+        other.write_text("half of another run's key")
+        _panel(datetime.now(timezone.utc).date().isoformat()).to_csv(self.panel)
+        builder.build()
+        self.assertEqual(other.read_text(), "half of another run's key")
+        self.assertEqual(len(json.loads(self.out.read_text())["rows"]), 18)
+        self.assertEqual(sorted(p.name for p in Path(self.tmp.name).iterdir()),
+                         ["heat_stats.json", "heat_stats.json.tmp", "panel.csv"])  # no tmp of its own left behind
+
+    def test_exit_codes_stale_is_three_and_a_crash_is_not(self):
+        """recover reads 3 as stale; a crash must not exit 3 or be caught."""
+        old = (datetime.now(timezone.utc).date() - timedelta(days=10)).isoformat()
+        _panel(old).to_csv(self.panel)
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(builder.main(), 3)
+        self.assertIn("STALE: panel ends", out.getvalue())
+        self.assertFalse(self.out.exists())
+
+        _panel(datetime.now(timezone.utc).date().isoformat()).to_csv(self.panel)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(builder.main(), 0)
+        self.assertTrue(self.out.exists())
+
+        self.panel.write_text("not,a,panel\n")
+        with self.assertRaises(Exception) as caught:
+            builder.main()
+        self.assertNotIsInstance(caught.exception, builder.Stale)
 
     def test_future_prices_do_not_move_closed_rows(self):
         """A price change after day t must not move the score at t or a

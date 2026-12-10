@@ -65,14 +65,19 @@ def write_csv_atomic(path: str, frame) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
     with locked(path):
-        frame.to_csv(tmp)
+        with open(tmp, "w", newline="") as handle:  # synced before the rename: a full disk raises here, not later
+            frame.to_csv(handle)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, path)
 
 
 def write_atomic(path: str, data: dict) -> None:
     tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w") as handle:
+    with open(tmp, "w") as handle:  # synced before the rename: on 2026-11-29 a full disk left files empty
         json.dump(clean(data), handle, separators=(",", ":"), allow_nan=False)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(tmp, path)
 
 
