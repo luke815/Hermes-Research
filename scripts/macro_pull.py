@@ -74,6 +74,19 @@ def llama_series(name):
     return s[~s.index.duplicated(keep="last")].sort_index()
 
 
+def declare_writes(out_dir, dash_path):
+    """Record the files this pull rewrote, against the directory they live in.
+
+    record_write resolves names relative to the directory it is given, so the
+    directory has to be data/macro and the names have to be bare filenames.
+    Passing the script's own name, or absolute paths, raises and the daily
+    refresh reports macro as failed even though the files were written.
+    """
+    from data_guard import record_write
+    names = [f for f in os.listdir(out_dir) if os.path.isfile(os.path.join(out_dir, f))]
+    record_write("data/macro", names, "macro_pull: daily macro and stablecoin pull")
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     have = {}
@@ -106,11 +119,7 @@ def main():
         dash["series"].update(series)
         dash["macro_units"] = UNITS
         json.dump(dash, open(DASH, "w"))
-    try:
-        from data_guard import record_write
-        record_write("macro_pull", [DASH] + [os.path.join(OUT, f) for f in os.listdir(OUT)], "daily macro and stablecoin pull")
-    except Exception:
-        pass
+    declare_writes(OUT, DASH)
     last = {k: (v.dropna().index[-1].date().isoformat(), float(v.dropna().iloc[-1])) for k, v in out.items()}
     print(json.dumps({"written": list(series), "last": last, "failed_sources": FAILED, "stale_files_used": [f for f in FAILED]}, default=str))
     if FAILED:
