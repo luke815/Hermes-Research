@@ -27,6 +27,10 @@ class PullOrder(unittest.TestCase):
         pull.STORE = self.perp
         pull.FUTURES_STORE = self.fut
         pull.INSTRUMENTS = os.path.join(self.root, "instruments.json")
+        # every test pends families, and pending() writes the closed-family stamp: keep it in the temp root, or the
+        # run rewrites the tracked data/laevitas/family_closed.json (on the box that dirties the checkout)
+        pull.CLOSED_STAMP = os.path.join(self.root, "family_closed.json")
+        pull._CLOSED = None
         json.dump([
             {"market": "BINANCE", "type": "perpetual", "instrument": "BTCUSDT", "currency": "BTC"},
             {"market": "BINANCE", "type": "future", "instrument": "BTCUSDT_261225", "currency": "BTC"},

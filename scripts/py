@@ -1,0 +1,43 @@
+#!/bin/sh
+# scripts/py: run a repo script under a python that imports pandas, from any shell, from the repo root:
+#     sh scripts/py scripts/hourly_health.py [args...]
+# It uses ops/python_path while that interpreter imports pandas (2 or later) and numpy; otherwise it asks
+# scripts/recover.py --find-python (stdlib only, so any python3 runs it) to search, verify and rewrite the file.
+# ops/python_path is box state and gitignored: missing, empty or wrong costs one search, never a job.
+# The environment is recover.py's tier 2: a fresh shell's (HOME kept), without anything that points one interpreter
+# at another's packages, plus PYTHONUSERBASE=/opt/data/.local (where pandas is installed) when it is unset. The
+# PYTHONUSERBASE it adds is named in HERMES_USERBASE_ADDED, so a search started from here (recover.py) still knows
+# what a fresh shell lacks and does not pass a tier-2-only interpreter as tier 1.
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV PYTHONSTARTUP PYTHONNOUSERSITE PYTHONPLATLIBDIR HERMES_REEXEC
+data=${HERMES_DATA_ROOT:-/opt/data}
+if [ -z "${PYTHONUSERBASE:-}" ] && [ -d "$data/.local" ]; then
+  PYTHONUSERBASE=$data/.local
+  HERMES_USERBASE_ADDED=$data/.local
+  export PYTHONUSERBASE HERMES_USERBASE_ADDED
+fi
+cd "$(dirname "$0")/.." || exit 127
+need='import sys, numpy, pandas; sys.exit(0 if int(pandas.__version__.split(".")[0]) >= 2 else 3)'
+ok() {
+  case "$1" in /*) ;; *) return 1 ;; esac
+  [ -f "$1" ] && [ -x "$1" ] && (cd / && "$1" -c "$need") >/dev/null 2>&1
+}
+py=$(sed -n 1p ops/python_path 2>/dev/null)
+if ! ok "$py"; then
+  py=
+  last=
+  # boot interpreters only run the stdlib search; the Hermes tool interpreters are named plain python
+  for boot in "${HERMES_PY:-}" python3 /usr/local/bin/python3 /usr/bin/python3 /opt/hermes/tools/*/bin/python \
+      /opt/hermes/tools/*/bin/python3; do
+    [ -n "$boot" ] && command -v "$boot" >/dev/null 2>&1 || continue
+    py=$(HERMES_ROOT=${HERMES_ROOT:-$PWD} "$boot" scripts/recover.py --find-python 2>&1 | tail -n 1)  # writes ./ops
+    if ok "$py"; then break; fi
+    last=$(printf '%s' "$py" | cut -c1-300)
+    py=
+  done
+fi
+if [ -z "$py" ]; then
+  echo "scripts/py: no python imports pandas>=2 and numpy (ops/python_path: $(sed -n 1p ops/python_path 2>/dev/null);" \
+    "last search: ${last:-none ran}); set HERMES_PY=/path/to/python or see ops/RUNBOOK.md" >&2
+  exit 127
+fi
+exec "$py" "$@"

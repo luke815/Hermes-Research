@@ -16,7 +16,9 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dashboard_io import update_keys  # noqa: E402
+from regime_tester.derivatives import TENORS  # noqa: E402
 
 ROOT = Path("/opt/data/workspace/regime-tester")
 RAW = ROOT / "data" / "raw"
@@ -54,15 +56,20 @@ def round_or_none(value, places):
     return round(value, places)
 
 
-def epoch_frame(rows, value_fn):
-    out = {}
+def rows_by_day(rows):
+    """(UTC day, row) for each row with a date; seconds or milliseconds."""
     for row in rows:
         if not isinstance(row, dict) or "date" not in row:
             continue
         stamp = int(row["date"])
         if stamp > 10_000_000_000:
             stamp //= 1000
-        day = datetime.fromtimestamp(stamp, timezone.utc).date().isoformat()
+        yield datetime.fromtimestamp(stamp, timezone.utc).date().isoformat(), row
+
+
+def epoch_frame(rows, value_fn):
+    out = {}
+    for day, row in rows_by_day(rows):
         out[day] = value_fn(row)
     return out
 
@@ -114,6 +121,48 @@ def tenor_mean(rows):
     return epoch_frame(rows, value)
 
 
+def _numeric(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def atm_iv_sources(asset):
+    """ATM IV rows from both stems: laevitas_refresh's refills, then the daily history.
+
+    laevitas_refresh writes atm_iv_<asset>_gap.json; the older daily files are
+    atmiv_<asset>_*.json and end 2026-11-28. atm_iv_<asset>_* is never globbed:
+    it also matches the 2024-25 hourly _p and _t files.
+    """
+    return load_list(f"atm_iv_{asset}_gap.json"), load_list(f"atmiv_{asset}_*.json")
+
+
+def atm_iv(asset):
+    """Daily ATM IV, the mean over the tenors both sources carry.
+
+    The chart and the data_health row both read this. Averaging every numeric
+    key would shift the level on the first refill day if the sources carry
+    different tenors, so only TENORS present in both count (in one, when only
+    one source exists). Sources with no tenor in common are not spliced: the
+    refills stay out and the series ends where the daily files end. The daily
+    files win a day both have; a row with no value is a gap and does not blank
+    a value already read for that day.
+    """
+    gap, daily = atm_iv_sources(asset)
+
+    def tenors(rows):
+        return {k for row in rows if isinstance(row, dict) for k in TENORS if _numeric(row.get(k))}
+
+    new, old = tenors(gap), tenors(daily)
+    if new and old and not new & old:
+        gap, new = [], set()
+    shared = sorted(new & old if new and old else new | old)
+    out = {}
+    for day, row in rows_by_day(gap + daily):
+        vals = [row[k] for k in shared if _numeric(row.get(k))]
+        if vals:
+            out[day] = sum(vals) / len(vals)
+    return out
+
+
 def align(dates, mapping):
     return [None if mapping.get(day) is None else mapping[day] for day in dates]
 
@@ -161,9 +210,15 @@ def factor_rows(heat):
 
 
 def _laevitas_span(stem):
-    """Newest bar and row count across the daily files of one Laevitas series."""
+    """Newest bar and row count across the daily files of one Laevitas series.
+
+    The _p and _t files are hourly windows of the same series (data/INVENTORY.md);
+    counting them made the row count hourly.
+    """
     newest, count = 0, 0
     for path in RAW.glob(f"{stem}_*.json"):
+        if re.search(r"_[pt]\d+$", path.stem):
+            continue
         try:
             payload = json.loads(path.read_text())
         except (OSError, json.JSONDecodeError):
@@ -191,62 +246,122 @@ def liq_note():
     return text if "liq_BTC" in text else ""
 
 
-def data_health(dates):
-    last = dates[-1]
+# name, source, venue, raw file (Coinalyze) or stem (Laevitas), shipped series key
+HEALTH = [
+    ("BTC, ETH, alt OHLCV", "Coinalyze", "Binance", "coinalyze_ohlcv-history.json", "btc"),
+    ("Funding", "Coinalyze", "Binance", "coinalyze_funding-rate-history.json", "btc_funding"),
+    ("Open interest", "Coinalyze", "Binance", "coinalyze_open-interest-history.json", "oi_BTC"),
+    ("Liquidations", "Coinalyze", "Binance", "coinalyze_liquidation-history.json", "liq_BTC"),
+    ("Long/short ratio", "Coinalyze", "Binance", "coinalyze_long-short-ratio-history.json", "lsr_BTC"),
+    ("Risk reversal 25d", "Laevitas", "Deribit", "rr_btc", "rr_btc"),
+    ("Skew 25d", "Laevitas", "Deribit", "skew_btc", "skew_btc"),
+    ("ATM IV", "Laevitas", "Deribit", "atm_iv_btc", "atm_iv_btc"),
+    ("DVOL", "Laevitas", "Deribit", "dvol_btc", "dvol_btc"),
+    ("Basis 90d", "Laevitas", "cross-venue", "basis_btc", "basis_btc"),
+    ("OI-weighted funding", "Laevitas", "cross-venue", "oiw_funding_btc", "oiw_funding_btc"),
+    ("Realized vol", "Laevitas", "Deribit", "rv_btc", "rv_btc"),
+]
+# The old LLM daily refresh pulled these through MCP; it last ran on 2026-11-29 and
+# no committed script writes them. A fact about the code, so it is its own field.
+NO_PULLER = {key: "no committed puller since 2026-11-28" for key in ("basis_btc", "oiw_funding_btc", "rv_btc")}
+
+
+def _coinalyze_span(filename):
+    """Newest bar and bar count across every series of one Coinalyze file; (0, 0) when unreadable."""
+    try:
+        payload = json.loads((RAW / filename).read_text())
+    except (OSError, json.JSONDecodeError):
+        return 0, 0
+    newest, count = 0, 0
+    for series in payload.get("data", []):
+        history = series.get("history") or []
+        count += len(history)
+        if history:
+            newest = max(newest, history[-1]["t"])
+    return newest, count
+
+
+def _last_day(dates, values):
+    """The last date whose shipped value is not null."""
+    for day, value in zip(reversed(dates), reversed(values or [])):
+        if value is not None:
+            return day
+    return None
+
+
+def data_health(dates, series=None):
+    """One row per source: the last day shipped, the newest raw day and a status.
+
+    With series (what data.json ships), last is the series' own last non-null
+    day, so a stale chart cannot sit beside a fresh health date; raw_last is
+    the newest bar on disk. Without series, last is the raw day. Status: lag
+    when last is before the panel end, ahead when the raw data runs past the
+    panel end (the panel waits on another input), ok otherwise.
+    """
+    panel_end = dates[-1]
     rows = []
-    checks = [
-        ("BTC, ETH, alt OHLCV", "Coinalyze", "Binance", "coinalyze_ohlcv-history.json"),
-        ("Funding", "Coinalyze", "Binance", "coinalyze_funding-rate-history.json"),
-        ("Open interest", "Coinalyze", "Binance", "coinalyze_open-interest-history.json"),
-        ("Liquidations", "Coinalyze", "Binance", "coinalyze_liquidation-history.json"),
-        ("Long/short ratio", "Coinalyze", "Binance", "coinalyze_long-short-ratio-history.json"),
-        ("Risk reversal 25d", "Laevitas", "Deribit", "rr_btc"),
-        ("Skew 25d", "Laevitas", "Deribit", "skew_btc"),
-        ("ATM IV", "Laevitas", "Deribit", "atm_iv_btc"),
-        ("DVOL", "Laevitas", "Deribit", "dvol_btc"),
-    ]
-    for name, source, venue, filename in checks:
-        if source == "Laevitas":
-            newest, count = _laevitas_span(filename)
+    for name, source, venue, filename, key in HEALTH:
+        if key == "atm_iv_btc":
+            gap, daily = atm_iv_sources("btc")
+            raw_last, count = max(atm_iv("btc"), default=None), len(gap) + len(daily)
         else:
-            payload = json.loads((RAW / filename).read_text())
-            newest, count = 0, 0
-            for series in payload["data"]:
-                history = series.get("history") or []
-                count += len(history)
-                if history:
-                    newest = max(newest, history[-1]["t"])
-        day = datetime.fromtimestamp(newest, timezone.utc).date().isoformat()
+            newest, count = _laevitas_span(filename) if source == "Laevitas" else _coinalyze_span(filename)
+            raw_last = datetime.fromtimestamp(newest, timezone.utc).date().isoformat() if newest else None
+        last = raw_last if series is None else _last_day(dates, series.get(key))
+        if last is None or last < panel_end:
+            status = "lag"
+        elif raw_last is not None and raw_last > panel_end:
+            status = "ahead"
+        else:
+            status = "ok"
         rows.append({
             "series": name,
             "source": source,
             "venue": venue,
-            "last": day,
+            "last": last,
+            "raw_last": raw_last,
             "rows": count,
-            "status": "ok" if day == last else "lag",
+            "status": status,
+            "producer": NO_PULLER.get(key, ""),
             "note": liq_note() if name == "Liquidations" else "",
         })
     return rows
 
 
+# The research job's one-line note per run ("2026-12-11 N0: ..."), written under the last heading with no heading
+# of its own
+NOTE_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}) [A-Z][A-Za-z0-9]*:.*(?:\n|$)", re.M)
+
+
 def research_rows():
+    """The last 30 log entries in file order, newest first.
+
+    An entry is a '## ' heading with the text under it, or a one-line dated note. A note is its own row (what is
+    the line, why is empty) and is cut out of the heading above it, which used to swallow it into its body and cut
+    it at 600 characters, so the newest notes never showed.
+    """
     text = (ROOT / "research" / "log.md").read_text()
     heads = list(re.finditer(r"^## (.+)$", text, re.M))
-    rows = []
+    entries = []
     for i, match in enumerate(heads):
         start = match.end()
         end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
-        body = text[start:end].strip().replace("\n", " ")
+        body = NOTE_LINE.sub("", text[start:end]).strip().replace("\n", " ")
         title = match.group(1)
         date = title[:10]
-        rows.append({
+        entries.append((match.start(), {
             "date": date,
             "decision": (decision_of(title)
                          or decision_of(body[:600], prereg="verdict" not in title.lower())
                          or "note"),
             "what": title,
             "why": body[:600],
-        })
+        }))
+    for note in NOTE_LINE.finditer(text):
+        line = note.group(0).strip()
+        entries.append((note.start(), {"date": note.group(1), "decision": decision_of(line) or "note",
+                                       "what": line, "why": ""}))
+    rows = [row for _, row in sorted(entries, key=lambda entry: entry[0])]
     return list(reversed(rows[-30:]))
 
 
@@ -443,9 +558,13 @@ def score_ledger(rows, dates, btc, horizon=HORIZON):
 
 
 def job_line(now, panel_end):
-    """Status from the panel's actual age, not a hard-coded 'OK age=1d'."""
+    """Status from the panel's actual age, not a hard-coded 'OK age=1d'.
+
+    OK only at one day: yesterday's close is the newest a daily panel can have. Two days is LAG (the top bar's dot
+    is amber then, and this line said OK), more is STALE.
+    """
     age = (datetime.fromisoformat(now[:10]) - datetime.fromisoformat(panel_end)).days
-    status = "OK" if age <= 2 else "STALE"
+    status = "OK" if age <= 1 else "LAG" if age == 2 else "STALE"
     return {
         "name": "regime-daily-refresh",
         "last_run": now,
@@ -453,6 +572,45 @@ def job_line(now, panel_end):
         "age_days": age,
         "line": f"STATUS {status} regime-daily-refresh panel_end={panel_end} age={age}d",
     }
+
+
+def headline(dates, heat, forecast):
+    """The regime and forecast blocks for the panel's last day.
+
+    Heat is scored only through the last day its inputs exist, so the panel can
+    end on a day with no score. Then the score, the zone and the reliable flag
+    are all null; the zone used to fall through to 'middle' for a day that was
+    never scored. scored_through names the last day that was.
+    """
+    heat_now = heat[-1]
+    heat_week = next((v for v in reversed(heat[:-7]) if v is not None), None)
+    if heat_now is None:
+        zone = None
+    else:
+        zone = "hot" if heat_now >= 0.4 else "cold" if heat_now <= -0.4 else "middle"
+    regime = {
+        "score": round(heat_now, 2) if heat_now is not None else None,
+        "hot": 0.4,
+        "cold": -0.4,
+        "label": "Momentum and volatility, four factors",
+        "change_7d": None if heat_now is None or heat_week is None else round(heat_now - heat_week, 4),
+        "zone": zone,
+        "scored_through": _last_day(dates, heat),
+        "validated": False,
+        "note": ("Context, not a signal. The four-factor score and its hot zone failed the "
+                 "three-period holdout (log.md, 2026-10-29 to 11-01): t 1.39 on BTC, n=25, "
+                 "and the hot-zone mean rests on 2020 and 2024."),
+    }
+    outlook = {
+        "btc_10d": forecast[-1],
+        # Reliable needs both an elevated zone and a holdout that passed. The
+        # holdout failed, so this stays false until a results file says otherwise.
+        "reliable": None if zone is None else bool(zone == "hot" and HOLDOUT_PASSED),
+        "zone_hit_rate": None,
+        "zone_n": None,
+        "note": "Rolling two-year regression of BTC 10-day return on the four factors. Not validated out of sample.",
+    }
+    return regime, outlook
 
 
 def main() -> None:
@@ -502,8 +660,8 @@ def main() -> None:
         "dvol_eth": epoch_frame(load_list("dvol_eth_*.json"), lambda r: num(r.get("dvol"))),
         "skew_btc": tenor_mean(load_list("skew_btc_*.json")),
         "skew_eth": tenor_mean(load_list("skew_eth_*.json")),
-        "atm_iv_btc": tenor_mean(load_list("atmiv_btc_*.json")),
-        "atm_iv_eth": tenor_mean(load_list("atmiv_eth_*.json")),
+        "atm_iv_btc": atm_iv("btc"),
+        "atm_iv_eth": atm_iv("eth"),
         "rr_btc": tenor_mean(load_list("rr_btc_*.json")),
         "rr_eth": tenor_mean(load_list("rr_eth_*.json")),
     }
@@ -532,9 +690,7 @@ def main() -> None:
         raise SystemExit(f"length mismatch {bad}")
 
     last = dates[-1]
-    heat_now = series["heat"][-1]
-    heat_week = next((v for v in reversed(series["heat"][:-7]) if v is not None), None)
-    forecast_now = series["forecast_btc_10d"][-1]
+    regime, outlook = headline(dates, series["heat"], series["forecast_btc_10d"])
     ledger_rows = []
     if LEDGER.exists():
         frame = pd.read_csv(LEDGER)
@@ -544,31 +700,11 @@ def main() -> None:
             dates, series["btc"])
 
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    zone = "hot" if heat_now is not None and heat_now >= 0.4 else "cold" if heat_now is not None and heat_now <= -0.4 else "middle"
     payload = {
         "generated_at": now,
         "panel_end": last,
-        "regime": {
-            "score": round(heat_now, 2) if heat_now is not None else None,
-            "hot": 0.4,
-            "cold": -0.4,
-            "label": "Momentum and volatility, four factors",
-            "change_7d": None if heat_now is None or heat_week is None else round(heat_now - heat_week, 4),
-            "zone": zone,
-            "validated": False,
-            "note": ("Context, not a signal. The four-factor score and its hot zone failed the "
-                     "three-period holdout (log.md, 2026-10-29 to 11-01): t 1.39 on BTC, n=25, "
-                     "and the hot-zone mean rests on 2020 and 2024."),
-        },
-        "forecast": {
-            "btc_10d": forecast_now,
-            # Reliable needs both an elevated zone and a holdout that passed. The
-            # holdout failed, so this stays false until a results file says otherwise.
-            "reliable": bool(zone == "hot" and HOLDOUT_PASSED),
-            "zone_hit_rate": None,
-            "zone_n": None,
-            "note": "Rolling two-year regression of BTC 10-day return on the four factors. Not validated out of sample.",
-        },
+        "regime": regime,
+        "forecast": outlook,
         "series": series,
         "factors": factor_rows(heat),
         "alt_ranking": [],
@@ -576,12 +712,14 @@ def main() -> None:
         "setups": [],
         "setups_note": "Scanner did not qualify a setup on this bar.",
         "ledger": {"rows": ledger_rows},
-        "data_health": data_health(dates),
+        "data_health": data_health(dates, series),
         "research": research_rows(),
         "backlog": backlog_rows(),
         "jobs": [job_line(now, last)],
     }
-    update_keys(OUT, payload, stamp=now)
+    # series is replaced whole, so macro_pull's series.macro_* would vanish until it runs again; update_keys copies
+    # them over from the file under its lock, re-aligned by date (a new day is null until macro_pull writes it)
+    update_keys(OUT, payload, stamp=now, keep_series_prefix="macro_")
     print(f"wrote {OUT} bytes {OUT.stat().st_size} panel_end {last} series {len(series) - 1} dates {length}")
 
 

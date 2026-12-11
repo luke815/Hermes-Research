@@ -1,8 +1,15 @@
 """Merge every key file over the daily base and write data.json.
 
-Each job writes only its own key to dashboard/keys/<key>.json. This is the only
-script that writes or pushes data.json, so one job can no longer erase another's
-key by rebuilding the whole file.
+Each job writes only its own key to dashboard/keys/<key>.json, and this script
+merges the keys into data.json through dashboard_io's locked update, so one job
+can no longer erase another's key. It is not the only writer of data.json:
+build_data_json.py rebuilds the base from the panel first, and the keys are
+merged over that.
+
+--no-push assembles only. scripts/recover.py runs it that way, then commits
+data.json and pushes once itself, merging GitHub on a rejection. Without the
+flag the dashboard repo is pushed as before, but nothing here commits data.json,
+so a standalone push carries only commits made elsewhere.
 """
 
 import json
@@ -37,6 +44,7 @@ def assemble():
 
 if __name__ == "__main__":
     print("keys", assemble())
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from push import push
-    print(push("dashboard"))
+    if "--no-push" not in sys.argv[1:]:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from push import push
+        print(push("dashboard"))

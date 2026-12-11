@@ -1,19 +1,63 @@
-"""Append missing Coinalyze daily bars. Key stays in the env file, never printed."""
+"""Append missing Coinalyze daily bars. Key stays in the env file, never printed.
 
+Coinalyze allows 40 calls a minute per key and counts each symbol in a request
+as one call. The funding and OI files hold about 151 series, so one request for
+all of them could never succeed (research/log.md 2026-11-21). Each request now
+carries at most 10 symbols that share a start day, and waits for the box-wide
+Coinalyze bucket in rate_budget (36 symbol-calls a minute, and a cooldown after
+any 429). The HTTP is done here, so the refresh never draws on the 'shared'
+bucket the Binance backfills use.
+
+Every series resumes from its own last bar, so a symbol that fell behind is
+refilled. A series whose last bar is more than 30 days older than the newest in
+its file is dead (delisted or renamed) and is skipped. BTC and ETH go first for
+every endpoint: the panel keeps a day only when BTC price and BTC funding are
+both present. The endpoint file is rewritten atomically after every request, so
+a crash or the deadline keeps every chunk already saved.
+
+--deadline counts from the start of the process, lock wait included, so the run
+ends within it plus one request. Exit 0 when every live series of every endpoint
+is current through yesterday (UTC); 75 when work is left (a 429 that outlasts
+the deadline, a request that failed twice, the deadline, or another copy holding
+ops/locks/refresh_coinalyze.lock); anything else is a crash. An endpoint file
+that cannot be read is left as it is and reported behind as null, the others are
+still refreshed, and the run exits 1: no rerun fixes it. The last stdout line
+is the SUMMARY, and ops/coinalyze_status.json says the same.
+
+A symbol the vendor stopped serving would otherwise keep the run behind until it
+ages into the dead set 30 days later, firing a catch-up every six hours. So an
+alt that this run requested, that came back without a bar for yesterday while
+other series of the same file have yesterday, is reported as "unserved" in the
+status file and does not hold the status at behind. BTC and ETH never count as
+unserved: the panel cannot advance without them. A request that fails twice
+other than by 429 (a 4xx for one chunk, say) skips that chunk and the run goes
+on; three such chunks in a row stop it, since the vendor is then down.
+"""
+
+import argparse
+import fcntl
+import http.client
 import json
+import math
+import os
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from http_get import fetch  # noqa: E402
-from rate_budget import BudgetStop  # noqa: E402
+import rate_budget  # noqa: E402
 
-RAW = Path("/opt/data/workspace/regime-tester/data/raw")
+ROOT = Path("/opt/data/workspace/regime-tester")
+RAW = ROOT / "data" / "raw"
 ENV = Path("/opt/data/.env")
+STATUS = ROOT / "ops" / "coinalyze_status.json"
+LOCK = ROOT / "ops" / "locks" / "refresh_coinalyze.lock"
+LOG_429 = ROOT / "ops" / "logs" / "coinalyze_429.log"
 BASE = "https://api.coinalyze.net/v1"
+USER_AGENT = "regime-tester refresh_coinalyze"
 
 ENDPOINTS = {
     "coinalyze_ohlcv-history.json": "ohlcv-history",
@@ -26,6 +70,13 @@ USD = {
     "open-interest-history": "true",
     "liquidation-history": "true",
 }
+DAY = 86400
+GATE = ("BTC", "ETH")  # tokens in each file's "symbols" map, as regime_tester/panel.py reads them
+CHUNK = 10  # symbols per request
+DEAD_DAYS = 30
+TIMEOUT = 60  # per request
+PAUSE = 5  # before the one retry of a request that failed other than by 429
+EX_TEMPFAIL = 75
 
 
 def load_key() -> str:
@@ -35,58 +86,344 @@ def load_key() -> str:
     raise SystemExit("missing key")
 
 
-def get(path: str, params: dict, key: str):
-    url = f"{BASE}/{path}?{urllib.parse.urlencode(params)}"
-    try:
-        return json.loads(fetch(url, timeout=90, headers={"api_key": key}))
-    except BudgetStop as exc:
-        print(f"stopped: {exc}", flush=True)
-        return None
+def get(endpoint: str, params: dict, key: str) -> list:
+    """One GET, the key in a header and never in the URL. Raises on any HTTP or network error."""
+    url = f"{BASE}/{endpoint}?{urllib.parse.urlencode(params)}"
+    req = urllib.request.Request(url, headers={"api_key": key, "User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+        rows = json.loads(resp.read())
+    if not isinstance(rows, list):
+        raise ValueError(f"{endpoint} answered with a {type(rows).__name__}, not a list")
+    return rows
 
 
-def main() -> None:
-    key = load_key()
-    now = int(time.time())
-    # daily bars are stamped at 00:00 UTC of the completed day; stop at yesterday
-    today = now - (now % 86400)
-    end = today - 86400
+def write_atomic(path: Path, text: str) -> None:
+    """tmp, flushed and synced, then renamed: the 2026-11-29 full disk truncated files written without fsync."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
+
+def day(t) -> int:
+    t = int(t)
+    return t - t % DAY
+
+
+def iso(t) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(t))
+
+
+def last_bar(series: dict):
+    times = [bar["t"] for bar in series.get("history") or [] if isinstance(bar.get("t"), (int, float))]
+    return max(times) if times else None
+
+
+def assess(payload: dict, end: int) -> dict:
+    """Each series' own last bar, which are live, and where each live symbol that is behind starts."""
+    data = payload["data"]
+    lasts = [last_bar(s) for s in data]
+    newest = max((t for t in lasts if t is not None), default=None)
+    # an empty history has no last bar to resume from, so it counts with the dead
+    live = {i: t for i, t in enumerate(lasts) if t is not None and newest - t <= DEAD_DAYS * DAY}
+    todo = {i: t for i, t in live.items() if day(t) < end}
+    starts = {}
+    for i, t in todo.items():
+        symbol = data[i]["symbol"]
+        starts[symbol] = min(starts.get(symbol, day(t) + DAY), day(t) + DAY)
+    return {"live": live, "todo": todo, "starts": starts, "series": len(data), "dead": len(data) - len(live),
+            "last_day": min(day(t) for t in live.values()) if live else None}
+
+
+UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError)
+
+
+def read_payload(path: Path) -> dict:
+    payload = json.loads(path.read_text())
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list) or not all(
+            isinstance(s, dict) and isinstance(s.get("symbol"), str) for s in payload["data"]):
+        raise ValueError("not a Coinalyze history file")
+    return payload
+
+
+def load(end: int) -> list:
+    """Each endpoint file on its own: one that cannot be read (the 2026-11-29 full disk truncated files) is reported
+    and left as it is, and the others are still refreshed, as the old one-endpoint-at-a-time loop did."""
+    files = []
     for filename, endpoint in ENDPOINTS.items():
-        path = RAW / filename
-        payload = json.loads(path.read_text())
-        symbols = [s["symbol"] for s in payload["data"]]
-        last = max(s["history"][-1]["t"] for s in payload["data"] if s["history"])
-        start = last + 86400
-        if start > end:
-            print(f"{filename}: already current through {last}", flush=True)
+        f = {"endpoint": endpoint, "path": RAW / filename}
+        try:
+            f["payload"] = read_payload(f["path"])
+            f["state"] = assess(f["payload"], end)
+        except UNREADABLE as exc:
+            f["error"] = f"{type(exc).__name__}: {exc}"
+        files.append(f)
+    return files
+
+
+def plan(files: list) -> list:
+    """Requests in order: BTC and ETH of every endpoint, then the rest of every endpoint.
+
+    One request holds at most CHUNK symbols that share a start day.
+    """
+    gate, rest = [], []
+    for f in files:
+        if "error" in f:
             continue
-        params = {
-            "symbols": ",".join(symbols),
-            "interval": "daily",
-            "from": start,
-            "to": end,
-        }
+        inverse = {v: k for k, v in (f["payload"].get("symbols") or {}).items()}
+        groups = {}
+        for symbol, start in f["state"]["starts"].items():
+            groups.setdefault((inverse.get(symbol) in GATE, start), []).append(symbol)
+        # the common one-day gap first; a symbol that lags further is refilled after it
+        for (is_gate, start), symbols in sorted(groups.items(), key=lambda kv: -kv[0][1]):
+            for i in range(0, len(symbols), CHUNK):
+                (gate if is_gate else rest).append((f, symbols[i:i + CHUNK], start))
+    return gate + rest
+
+
+def merge(f: dict, symbols: list, rows: list, end: int) -> tuple:
+    """Append each series' new bars, filtered by that series' own last bar.
+
+    Returns the bars added and the symbols still short of `end`: a bar the vendor did not send stays a gap.
+    """
+    got = {}
+    for row in rows:
+        got.setdefault(row.get("symbol"), []).extend(row.get("history") or [])
+    wanted = set(symbols)
+    added, short = 0, []
+    for i, last in f["state"]["todo"].items():
+        series = f["payload"]["data"][i]
+        if series["symbol"] not in wanted:
+            continue
+        fresh, seen = [], set()
+        bars = [b for b in got.get(series["symbol"], []) if isinstance(b.get("t"), (int, float))]
+        for bar in sorted(bars, key=lambda b: b["t"]):
+            # drop an in-progress bar if the vendor stamped today
+            if last < bar["t"] <= end and bar["t"] not in seen:
+                seen.add(bar["t"])
+                fresh.append(bar)
+        series["history"].extend(fresh)
+        added += len(fresh)
+        if day(fresh[-1]["t"] if fresh else last) < end:
+            short.append(series["symbol"])
+    return added, short
+
+
+def note_429(endpoint: str, cost: int, header, wait_s: float, now: float) -> None:
+    """Say how much of the minute the box itself used; a small number means the pressure is from outside."""
+    try:
+        used, _ = rate_budget.coinalyze_usage(now=now)
+    except OSError:
+        used = "?"
+    line = (f"{endpoint}: 429 on {cost} symbols, Retry-After {header or 'none'}, box used {used} of "
+            f"{rate_budget.COINALYZE_PER_MINUTE} in the last 60 s; next try in {wait_s:.0f}s")
+    print(f"  {line}", flush=True)
+    try:
+        LOG_429.parent.mkdir(parents=True, exist_ok=True)
+        with open(LOG_429, "a") as log:
+            log.write(time.strftime("%Y-%m-%dT%H:%M:%SZ ", time.gmtime(now)) + line + "\n")
+    except OSError:
+        pass
+
+
+def fetch_chunk(endpoint, symbols, params, fetch, deadline_at, clock, sleep, counts):
+    """One request, sent again through 429s until the deadline. Returns (rows, None) or (None, why it stopped)."""
+    backoff, failed = 0.0, False
+    while True:
+        if clock() >= deadline_at or not rate_budget.wait_coinalyze(
+                len(symbols), deadline=deadline_at, clock=clock, sleep=sleep):
+            return None, "deadline"
+        counts["requests"] += 1
+        counts["symbol_calls"] += len(symbols)
+        try:
+            return fetch(endpoint, params), None
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                now = clock()
+                header = exc.headers.get("Retry-After") if exc.headers else None
+                wait_s = rate_budget.retry_after(header, now=now)
+                backoff = max(wait_s + 1, backoff * 2)
+                # the box waits as long as this copy does: a copy started meanwhile (the pre-2026-12-10 scheduler
+                # re-fires every minute of hour 05 on a non-zero exit) would otherwise poke the vendor after 61 s
+                resume = rate_budget.coinalyze_cooldown(backoff, now=now)
+                note_429(endpoint, len(symbols), header, resume - now, now)
+                if resume > deadline_at:
+                    return None, "429 past the deadline"
+                sleep(resume - now)
+                continue
+            error = exc
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            error = exc  # network, timeout, or a body that is not the expected JSON
+        if failed:
+            return None, f"failed twice: {error}"
+        failed = True
+        print(f"  {endpoint}: {error}; retrying once in {PAUSE}s", flush=True)
+        if clock() + PAUSE > deadline_at:
+            return None, f"deadline, after {error}"
+        sleep(PAUSE)
+
+
+def refresh(files, end, fetch, deadline_at, clock, sleep, counts) -> None:
+    """Send the planned requests in order, saving the endpoint file after each.
+
+    A 429 past the deadline, or the deadline itself, stops the run. A chunk that failed twice otherwise is skipped,
+    so one symbol set the vendor rejects cannot block every chunk after it; three in a row stop the run.
+    """
+    todo = plan(files)
+    failures = 0
+    for n, (f, symbols, start) in enumerate(todo):
+        endpoint = f["endpoint"]
+        params = {"symbols": ",".join(symbols), "interval": "daily", "from": start, "to": end}
         if endpoint in USD:
             params["convert_to_usd"] = USD[endpoint]
-        print(f"{endpoint}: {start} -> {end} ({len(symbols)} symbols)", flush=True)
-        fresh = get(endpoint, params, key)
-        if fresh is None:
-            print("stopped; rerun resumes from the files already current", flush=True)
+        # the old line's '<endpoint>: <from> -> <to> (N symbols)' first: box_report.py and the box greps parse it
+        head = (f"{endpoint}: {start} -> {end} ({len(symbols)} symbols) {iso(start)}..{iso(end)}, "
+                f"{(end - start) // DAY + 1} days,")
+        rows, why = fetch_chunk(endpoint, symbols, params, fetch, deadline_at, clock, sleep, counts)
+        if rows is None:
+            print(f"{head} not saved, {why}: {','.join(symbols)}", flush=True)
+            if why.startswith("failed twice") and failures < 2:
+                failures += 1
+                continue
+            print(f"stopped: {why}; {len(todo) - n} of {len(todo)} requests left for the next run", flush=True)
             return
-        by_symbol = {row["symbol"]: row.get("history", []) for row in fresh}
-        added = 0
-        for series in payload["data"]:
-            rows = [r for r in by_symbol.get(series["symbol"], []) if r["t"] > last]
-            # drop an in-progress bar if the vendor stamped today
-            rows = [r for r in rows if r["t"] <= end]
-            series["history"].extend(rows)
-            added += len(rows)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload))
-        tmp.replace(path)
-        newest = max(s["history"][-1]["t"] for s in payload["data"])
-        print(f"  saved {added} bars, newest {newest}", flush=True)
+        failures = 0
+        f["unsaved"] = True
+        added, short = merge(f, symbols, rows, end)
+        f.setdefault("short", set()).update(short)
+        write_atomic(f["path"], json.dumps(f["payload"]))
+        f["unsaved"] = False
+        gap = f"; no bar through {iso(end)} for {','.join(short)}" if short else ""
+        print(f"{head} saved {added} bars: {','.join(symbols)}{gap}", flush=True)
+
+
+def unserved(payload: dict, asked: set, state: dict, end: int) -> list:
+    """Alts this run requested that came back without yesterday's bar while the file has it for other series."""
+    lasts = list(state["live"].values())
+    if not lasts or day(max(lasts)) < end:
+        return []  # nobody has yesterday: the vendor has not published it, so every gap is still behind
+    inverse = {v: k for k, v in (payload.get("symbols") or {}).items()}
+    return sorted({payload["data"][i]["symbol"] for i, t in state["live"].items()
+                   if day(t) < end and payload["data"][i]["symbol"] in asked
+                   and inverse.get(payload["data"][i]["symbol"]) not in GATE})
+
+
+def summary(status: str, behind: dict, requests: int, symbol_calls: int) -> str:
+    return (f"SUMMARY coinalyze status={status} behind={json.dumps(behind, separators=(',', ':'))} "
+            f"requests={requests} symbol_calls={symbol_calls}")
+
+
+def report(files, end, counts, clock) -> str:
+    """Print the SUMMARY and write ops/coinalyze_status.json from what the files now hold. Returns the status."""
+    now = clock()
+    endpoints, behind = {}, {}
+    for f in files:
+        if "error" not in f:
+            try:
+                # a save that failed after its merge: report what the disk holds, not what memory does
+                payload = read_payload(f["path"]) if f.get("unsaved") else f["payload"]
+                state = assess(payload, end)
+            except UNREADABLE as exc:
+                f["error"] = f"{type(exc).__name__}: {exc}"
+        if "error" in f:
+            # nothing is known about an unreadable file: a gap, not a guess
+            endpoints[f["endpoint"]] = {"last_day": None, "live": None, "dead": None, "series": None}
+            behind[f["endpoint"]] = None
+            continue
+        gone = unserved(payload, f.get("short") or set(), state, end)
+        lagging = [day(t) for i, t in state["live"].items() if payload["data"][i]["symbol"] not in gone]
+        oldest = min(lagging) if lagging else None
+        last_day = iso(oldest) if oldest is not None else None
+        endpoints[f["endpoint"]] = {"last_day": last_day, "live": len(state["live"]),
+                                    "dead": state["dead"], "series": state["series"]}
+        if gone:
+            endpoints[f["endpoint"]]["unserved"] = gone
+            print(f"{f['endpoint']}: no bar for {iso(end)} from the vendor for {','.join(gone)} "
+                  f"(other series have it); not counted behind", flush=True)
+        if oldest is None or oldest < end:
+            behind[f["endpoint"]] = last_day
+    status = "behind" if behind else "current"
+    try:
+        _, until = rate_budget.coinalyze_usage(now=now)
+    except OSError:
+        until = None
+    print(summary(status, behind, counts["requests"], counts["symbol_calls"]), flush=True)
+    record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "ts_epoch": int(now),
+              "status": status, "behind": behind, "endpoints": endpoints,
+              "retry_after_epoch": int(math.ceil(until)) if until else None}
+    STATUS.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(STATUS, json.dumps(record, indent=1))
+    return status
+
+
+def take_lock(wait_s: float, clock, sleep):
+    """The fd holding ops/locks/refresh_coinalyze.lock, or None when another copy still holds it after wait_s."""
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    give_up = clock() + wait_s
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            left = give_up - clock()
+            if left <= 0:
+                os.close(fd)
+                return None
+            sleep(min(5.0, left))
+            continue
+        try:  # the lock file carries the pid, so ops can see which copy holds it; a full disk only loses the pid
+            os.ftruncate(fd, 0)
+            os.write(fd, str(os.getpid()).encode())
+        except OSError:
+            pass
+        return fd
+
+
+def main(argv=None, fetch=None, clock=time.time, sleep=time.sleep) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--deadline", type=float, default=780,
+                    help="stop starting new requests this many seconds after the process started")
+    ap.add_argument("--wait-lock", type=float, default=0,
+                    help="wait up to this long for another copy to finish, then exit 75 as busy")
+    args = ap.parse_args(argv)
+    deadline_at = clock() + args.deadline
+    counts = {"requests": 0, "symbol_calls": 0}
+
+    lock = take_lock(args.wait_lock, clock, sleep)
+    if lock is None:
+        # the running copy writes the status file; writing 'busy' here could overwrite its newer one
+        print(f"busy: another refresh_coinalyze holds {LOCK.name}; no request sent", flush=True)
+        print(summary("busy", {}, 0, 0), flush=True)
+        return EX_TEMPFAIL
+    try:
+        # daily bars are stamped at 00:00 UTC of the completed day; stop at yesterday
+        end = day(clock()) - DAY
+        files = load(end)
+        try:
+            for f in files:
+                if "error" in f:
+                    print(f"{f['endpoint']}: cannot read {f['path'].name} ({f['error']}); left as it is, not "
+                          f"refreshed", flush=True)
+                    continue
+                state = f["state"]
+                last_day = iso(state["last_day"]) if state["last_day"] is not None else "none"
+                print(f"{f['endpoint']}: {state['series']} series, {len(state['live'])} live, {state['dead']} dead, "
+                      f"{len(state['todo'])} behind, complete through {last_day}", flush=True)
+            if any(f["state"]["todo"] for f in files if "error" not in f):
+                if fetch is None:
+                    key = load_key()
+                    fetch = lambda endpoint, params: get(endpoint, params, key)  # noqa: E731
+                refresh(files, end, fetch, deadline_at, clock, sleep, counts)
+        finally:
+            status = report(files, end, counts, clock)
+        if any("error" in f for f in files):
+            return 1  # a file no rerun can fix: a crash for the caller, not work left (75)
+        return 0 if status == "current" else EX_TEMPFAIL
+    finally:
+        os.close(lock)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

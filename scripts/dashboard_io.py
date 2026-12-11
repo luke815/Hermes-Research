@@ -65,26 +65,53 @@ def write_csv_atomic(path: str, frame) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
     with locked(path):
-        frame.to_csv(tmp)
+        with open(tmp, "w", newline="") as handle:  # synced before the rename: a full disk raises here, not later
+            frame.to_csv(handle)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, path)
 
 
 def write_atomic(path: str, data: dict) -> None:
     tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w") as handle:
+    with open(tmp, "w") as handle:  # synced before the rename: on 2026-11-29 a full disk left files empty
         json.dump(clean(data), handle, separators=(",", ":"), allow_nan=False)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(tmp, path)
 
 
-def update_keys(path: str, updates: dict, stamp: str | None = None) -> dict:
+def carry_series(old, new: dict, prefix) -> dict:
+    """new with every series key of old that starts with prefix and that new lacks, re-aligned to new's dates.
+
+    A date old does not carry is null: nothing is forward-filled. A key whose length does not match old's dates
+    cannot be aligned and is not carried. prefix is a string or a tuple of strings.
+    """
+    if not isinstance(old, dict) or not isinstance(old.get("date"), list) or not isinstance(new.get("date"), list):
+        return new
+    at = {day: i for i, day in enumerate(old["date"])}
+    out = dict(new)
+    for key, values in old.items():
+        if key in new or not key.startswith(prefix) or not isinstance(values, list) or len(values) != len(old["date"]):
+            continue
+        out[key] = [values[at[day]] if day in at else None for day in new["date"]]
+    return out
+
+
+def update_keys(path: str, updates: dict, stamp: str | None = None, keep_series_prefix=None) -> dict:
     """Merge updates into data.json under the lock. Returns the merged document.
 
     Keys not named in updates are left exactly as they were. meta.as_of records
     when each key was last written, so the page can show its age per panel.
+    keep_series_prefix: when updates replaces "series", the file's series keys
+    with this prefix that the new series lacks (another writer's, such as
+    macro_pull's macro_*) are kept, re-aligned by date, read inside the lock.
     """
     stamp = stamp or now_utc()
     with locked(path):
         data = read(path)
+        if keep_series_prefix and isinstance(updates.get("series"), dict):
+            updates = {**updates, "series": carry_series(data.get("series"), updates["series"], keep_series_prefix)}
         data.update(updates)
         meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
         as_of = meta.get("as_of") if isinstance(meta.get("as_of"), dict) else {}

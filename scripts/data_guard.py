@@ -30,17 +30,24 @@ Nothing here deletes a file. The .prev directories are the backup; remove them
 by hand only after the next day's run has read the new directory without
 complaint. Every snapshot and swap is a line in ops/manifests/changes.jsonl,
 and the health check posts any line from the last 24 hours that lost data.
+
+Every manifest read-modify-write (snapshot, record-write, swap) holds an
+exclusive flock on ops/manifests/<dir>.lock, so two writers declaring at the
+same time cannot drop each other's entries.
 """
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
 import re
 import shutil
 import sys
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -58,6 +65,61 @@ def _stamp():
 
 def _manifest_path(rel, manifests=MANIFESTS):
     return os.path.join(manifests, rel.strip("/").replace("/", "__") + ".json")
+
+
+_HELD = threading.local()
+
+
+@contextmanager
+def _manifest_lock(rel, manifests=MANIFESTS):
+    """Hold ops/manifests/<dir>.lock for one read-modify-write of that directory's manifest.
+
+    record_write and snapshot each load the manifest, change it and replace it. Without the lock
+    two writers start from the same copy and the later replace drops the earlier one's entries,
+    so a declared write comes back as a loss. Re-entrant within a thread, because swap takes its
+    snapshot while it holds the lock.
+    """
+    path = _manifest_path(rel, manifests)[: -len(".json")] + ".lock"
+    held = getattr(_HELD, "paths", None)
+    if held is None:
+        held = _HELD.paths = set()
+    if path in held:
+        yield
+        return
+    os.makedirs(manifests, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        held.add(path)
+        try:
+            yield
+        finally:
+            held.discard(path)
+    finally:
+        os.close(fd)  # closing the descriptor releases the flock
+
+
+def write_atomic(path, write, mode="w"):
+    """Write path through a hidden temp file beside it, flushed and synced, then renamed over it.
+
+    On 2026-11-29 a full disk truncated files written without fsync. A reader sees the old file
+    or the new one, never part of one, and the leading dot keeps scan() from counting a leftover
+    temp file as data. write(handle) does the writing.
+    """
+    folder, base = os.path.split(path)
+    tmp = os.path.join(folder, f".{base}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp, mode, **({} if "b" in mode else {"newline": "", "encoding": "utf-8"})) as handle:
+            write(handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _sha256(path):
@@ -79,12 +141,16 @@ def scan(path):
             full = os.path.join(dirpath, name)
             if not os.path.isfile(full):
                 continue
-            stat = os.stat(full)
-            rel = os.path.relpath(full, path).replace(os.sep, "/")
-            entry = {"bytes": stat.st_size, "mtime": int(stat.st_mtime)}
-            if stat.st_size <= HASH_LIMIT:
-                entry["sha256"] = _sha256(full)
-            out[rel] = entry
+            try:
+                stat = os.stat(full)
+                entry = {"bytes": stat.st_size, "mtime": int(stat.st_mtime)}
+                if stat.st_size <= HASH_LIMIT:
+                    entry["sha256"] = _sha256(full)
+            except FileNotFoundError:
+                # A writer still on the old code renames <file>.tmp over <file> while the
+                # walk runs. A name gone between the listing and the stat is not there.
+                continue
+            out[os.path.relpath(full, path).replace(os.sep, "/")] = entry
     return out
 
 
@@ -121,37 +187,38 @@ def _need_reason(reason, what):
         raise SystemExit(f"--reason must name the backlog item (e.g. A1) and say {what}")
 
 
+def _write_manifest(rel, manifests, record):
+    os.makedirs(manifests, exist_ok=True)
+    write_atomic(_manifest_path(rel, manifests), lambda handle: json.dump(record, handle))
+
+
 def snapshot(rel, root=ROOT, manifests=MANIFESTS, note="", accept_removed=0, accept_shrunk=0, accept_changed=0):
     """Record the directory. Refuses to paper over a loss unless the loss is declared exactly."""
     path = os.path.join(root, rel)
     if not os.path.isdir(path):
         raise SystemExit(f"{rel} is not a directory under the repository")
-    files = scan(path)
-    previous = _load_manifest(rel, manifests)
-    diff = None
-    if previous is not None:
-        diff = compare(previous["entries"], files)
-        counts = (len(diff["removed"]), len(diff["shrunk"]), len(diff["rewritten"]))
-        if counts != (int(accept_removed), int(accept_shrunk), int(accept_changed)):
-            raise SystemExit(f"refusing: since the last manifest of {rel}, {counts[0]} files were removed, {counts[1]} shrank, "
-                             f"{counts[2]} were rewritten. Data changes go through swap. To record a loss, pass "
-                             f"--accept-removed {counts[0]} --accept-shrunk {counts[1]} --accept-changed {counts[2]} "
-                             f"--reason '<item>: what was lost and why'")
-        if any(counts):
-            _need_reason(note, "what was lost and why")
-        out = _manifest_path(rel, manifests)
-        shutil.copy(out, f"{out}.{_stamp().replace(':', '')}.prev")  # manifests keep their history
-    record = {"dir": rel, "taken_at": _stamp(), "files": len(files), "bytes": sum(f["bytes"] for f in files.values()),
-              "note": note, "entries": files}
-    os.makedirs(manifests, exist_ok=True)
-    out = _manifest_path(rel, manifests)
-    tmp = f"{out}.{os.getpid()}.tmp"
-    with open(tmp, "w") as handle:
-        json.dump(record, handle)
-    os.replace(tmp, out)
-    _append_change(manifests, {"op": "snapshot", "dir": rel, "files": len(files),
-                               "removed": int(accept_removed), "shrunk": int(accept_shrunk),
-                               "rewritten": int(accept_changed), "reason": note})
+    with _manifest_lock(rel, manifests):
+        files = scan(path)
+        previous = _load_manifest(rel, manifests)
+        diff = None
+        if previous is not None:
+            diff = compare(previous["entries"], files)
+            counts = (len(diff["removed"]), len(diff["shrunk"]), len(diff["rewritten"]))
+            if counts != (int(accept_removed), int(accept_shrunk), int(accept_changed)):
+                raise SystemExit(f"refusing: since the last manifest of {rel}, {counts[0]} files were removed, {counts[1]} shrank, "
+                                 f"{counts[2]} were rewritten. Data changes go through swap. To record a loss, pass "
+                                 f"--accept-removed {counts[0]} --accept-shrunk {counts[1]} --accept-changed {counts[2]} "
+                                 f"--reason '<item>: what was lost and why'")
+            if any(counts):
+                _need_reason(note, "what was lost and why")
+            out = _manifest_path(rel, manifests)
+            shutil.copy(out, f"{out}.{_stamp().replace(':', '')}.prev")  # manifests keep their history
+        record = {"dir": rel, "taken_at": _stamp(), "files": len(files), "bytes": sum(f["bytes"] for f in files.values()),
+                  "note": note, "entries": files}
+        _write_manifest(rel, manifests, record)
+        _append_change(manifests, {"op": "snapshot", "dir": rel, "files": len(files),
+                                   "removed": int(accept_removed), "shrunk": int(accept_shrunk),
+                                   "rewritten": int(accept_changed), "reason": note})
     return record
 
 
@@ -182,46 +249,72 @@ def record_write(rel, files, reason, root=ROOT, manifests=MANIFESTS):
 
         from data_guard import record_write
         record_write("data/panel_xs", written_names, "pull_listed_history: 25 names refreshed")
+
+    rel is the guarded directory (e.g. data/panel_xs) and files are names relative to it. A count,
+    a single string, a rel that is not a directory, or a name outside rel is refused at once: the
+    old error for a non-directory said to run a snapshot that can never succeed.
     """
     if len((reason or "").strip()) < 10:
         raise SystemExit("record_write needs a reason naming the writer and what it wrote")
-    previous = _load_manifest(rel, manifests)
-    if previous is None:
-        raise SystemExit(f"{rel}: no manifest; run data_guard.py snapshot {rel} first")
+    if isinstance(files, (str, bytes)):
+        raise TypeError(f"record_write takes a list of file names, not the single string {files!r}")
+    try:
+        names = [str(name).replace(os.sep, "/") for name in files]
+    except TypeError:
+        raise TypeError(f"record_write takes a list of file names, not {type(files).__name__} {files!r}") from None
     path = os.path.join(root, rel)
-    entries = previous["entries"]
-    shrunk = rewritten = grown = added = 0
-    for name in files:
-        name = str(name).replace(os.sep, "/")
-        full = os.path.join(path, name)
-        if not os.path.isfile(full):
-            raise SystemExit(f"record_write: {name} is not a file under {rel}; a writer may not declare a deletion")
-        stat = os.stat(full)
-        entry = {"bytes": stat.st_size, "mtime": int(stat.st_mtime)}
-        if stat.st_size <= HASH_LIMIT:
-            entry["sha256"] = _sha256(full)
-        before = entries.get(name)
-        if before is None:
-            added += 1
-        elif entry["bytes"] < before["bytes"]:
-            shrunk += 1
-        elif entry["bytes"] > before["bytes"]:
-            grown += 1
-        elif entry.get("sha256") != before.get("sha256"):
-            rewritten += 1
-        entries[name] = entry
-    previous["entries"] = entries
-    previous["files"] = len(entries)
-    previous["bytes"] = sum(e["bytes"] for e in entries.values())
-    previous["note"] = f"record_write: {reason}"
-    out = _manifest_path(rel, manifests)
-    tmp = f"{out}.{os.getpid()}.tmp"
-    with open(tmp, "w") as handle:
-        json.dump(previous, handle)
-    os.replace(tmp, out)
-    counts = {"declared": len(files), "added": added, "grown": grown, "shrunk": shrunk, "rewritten": rewritten}
-    _append_change(manifests, {"op": "record_write", "dir": rel, "reason": reason, **counts})
+    if os.path.isabs(rel) or not os.path.isdir(path):
+        raise SystemExit(f"record_write: {rel} is not a directory under the repository; pass the guarded directory "
+                         f"the writer owns (e.g. data/panel_xs) and file names relative to it")
+    base = os.path.normpath(path)
+    for name in names:
+        if os.path.isabs(name) or not os.path.normpath(os.path.join(path, name)).startswith(base + os.sep):
+            raise SystemExit(f"record_write: {name} is not a path inside {rel}")
+    with _manifest_lock(rel, manifests):
+        previous = _load_manifest(rel, manifests)
+        if previous is None:
+            raise SystemExit(f"{rel}: no manifest; run data_guard.py snapshot {rel} first")
+        entries = previous["entries"]
+        shrunk = rewritten = grown = added = 0
+        for name in names:
+            full = os.path.join(path, name)
+            if not os.path.isfile(full):
+                raise SystemExit(f"record_write: {name} is not a file under {rel}; a writer may not declare a deletion")
+            stat = os.stat(full)
+            entry = {"bytes": stat.st_size, "mtime": int(stat.st_mtime)}
+            if stat.st_size <= HASH_LIMIT:
+                entry["sha256"] = _sha256(full)
+            before = entries.get(name)
+            if before is None:
+                added += 1
+            elif entry["bytes"] < before["bytes"]:
+                shrunk += 1
+            elif entry["bytes"] > before["bytes"]:
+                grown += 1
+            elif entry.get("sha256") != before.get("sha256"):
+                rewritten += 1
+            entries[name] = entry
+        previous["entries"] = entries
+        previous["files"] = len(entries)
+        previous["bytes"] = sum(e["bytes"] for e in entries.values())
+        previous["note"] = f"record_write: {reason}"
+        _write_manifest(rel, manifests, previous)
+        counts = {"declared": len(names), "added": added, "grown": grown, "shrunk": shrunk, "rewritten": rewritten}
+        _append_change(manifests, {"op": "record_write", "dir": rel, "reason": reason, **counts})
     return counts
+
+
+def declare(rel, files, reason):
+    """record_write for a daemon cycle: a refusal comes back as RuntimeError, not SystemExit.
+
+    run_loop catches Exception, so the cycle is logged as an error in the heartbeat and the
+    daemon keeps running. A SystemExit would end the process and the supervisor would start
+    it again a minute later, with nothing in the heartbeat to say why.
+    """
+    try:
+        return record_write(rel, files, reason)
+    except SystemExit as exc:
+        raise RuntimeError(f"data_guard refused the declaration: {exc}") from None
 
 
 def recent_losses(manifests=MANIFESTS, hours=24, now=None):
@@ -255,44 +348,47 @@ def swap(src, dst, reason, allow_removed=0, allow_shrunk=0, root=ROOT, manifests
     if a == b or os.path.commonpath([a, b]) in (a, b):
         raise SystemExit("source and destination must be sibling directories, not the same or nested")
     _need_reason(reason, "what changed")
-    before = scan(dst_path) if os.path.isdir(dst_path) else {}
-    after = scan(src_path)
-    if not after:
-        raise SystemExit(f"refusing: source {src} is empty")
-    diff = compare(before, after)
-    if len(diff["removed"]) != int(allow_removed) or len(diff["shrunk"]) != int(allow_shrunk):
-        raise SystemExit(f"refusing: {len(diff['removed'])} files in {dst} are not in {src} and {len(diff['shrunk'])} would shrink "
-                         f"(--allow-removed {allow_removed} --allow-shrunk {allow_shrunk}). First removed: {diff['removed'][:10]}. "
-                         "Rebuild them into the source directory, or pass the exact counts with a reason that says why.")
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    incoming = f"{dst_path}.incoming-{stamp}"
-    prev = f"{dst}.prev-{stamp}" if os.path.isdir(dst_path) else None
-    os.rename(src_path, incoming)
-    try:
-        if prev:
-            os.rename(dst_path, os.path.join(root, prev))
-        os.rename(incoming, dst_path)
-    except OSError:
-        if prev and not os.path.isdir(dst_path) and os.path.isdir(os.path.join(root, prev)):
-            os.rename(os.path.join(root, prev), dst_path)
-        if os.path.isdir(incoming):
-            os.rename(incoming, src_path)
-        raise
-    record = {"swap": {"src": src, "dst": dst, "kept_previous_as": prev, "reason": reason},
-              "diff": {k: (v if isinstance(v, int) else v[:200]) for k, v in diff.items()},
-              "diff_counts": {k: len(v) for k, v in diff.items() if isinstance(v, list)}}
-    path = write_result(f"swap_{dst.strip('/').replace('/', '__')}", record, inputs=[dst] + ([prev] if prev else []),
-                        root=root, argv0=argv0 or __file__)
-    record["results_file"] = os.path.relpath(path, root)
-    # the new directory is the baseline; declared losses are those the swap just accepted
-    previous = _load_manifest(dst, manifests)
-    if previous is not None:
-        d2 = compare(previous["entries"], scan(dst_path))
-        snapshot(dst, root, manifests, note=f"after swap: {reason}", accept_removed=len(d2["removed"]),
-                 accept_shrunk=len(d2["shrunk"]), accept_changed=len(d2["rewritten"]))
-    else:
-        snapshot(dst, root, manifests, note=f"after swap: {reason}")
-    _append_change(manifests, {"op": "swap", "dir": dst, **record["swap"], **{k: record["diff_counts"][k] for k in ("removed", "shrunk", "rewritten", "added")}})
+    # the lock covers the renames too, so a writer's record_write waits for the new directory
+    # instead of scanning one that is half moved
+    with _manifest_lock(dst, manifests):
+        before = scan(dst_path) if os.path.isdir(dst_path) else {}
+        after = scan(src_path)
+        if not after:
+            raise SystemExit(f"refusing: source {src} is empty")
+        diff = compare(before, after)
+        if len(diff["removed"]) != int(allow_removed) or len(diff["shrunk"]) != int(allow_shrunk):
+            raise SystemExit(f"refusing: {len(diff['removed'])} files in {dst} are not in {src} and {len(diff['shrunk'])} would shrink "
+                             f"(--allow-removed {allow_removed} --allow-shrunk {allow_shrunk}). First removed: {diff['removed'][:10]}. "
+                             "Rebuild them into the source directory, or pass the exact counts with a reason that says why.")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        incoming = f"{dst_path}.incoming-{stamp}"
+        prev = f"{dst}.prev-{stamp}" if os.path.isdir(dst_path) else None
+        os.rename(src_path, incoming)
+        try:
+            if prev:
+                os.rename(dst_path, os.path.join(root, prev))
+            os.rename(incoming, dst_path)
+        except OSError:
+            if prev and not os.path.isdir(dst_path) and os.path.isdir(os.path.join(root, prev)):
+                os.rename(os.path.join(root, prev), dst_path)
+            if os.path.isdir(incoming):
+                os.rename(incoming, src_path)
+            raise
+        record = {"swap": {"src": src, "dst": dst, "kept_previous_as": prev, "reason": reason},
+                  "diff": {k: (v if isinstance(v, int) else v[:200]) for k, v in diff.items()},
+                  "diff_counts": {k: len(v) for k, v in diff.items() if isinstance(v, list)}}
+        path = write_result(f"swap_{dst.strip('/').replace('/', '__')}", record, inputs=[dst] + ([prev] if prev else []),
+                            root=root, argv0=argv0 or __file__)
+        record["results_file"] = os.path.relpath(path, root)
+        # the new directory is the baseline; declared losses are those the swap just accepted
+        previous = _load_manifest(dst, manifests)
+        if previous is not None:
+            d2 = compare(previous["entries"], scan(dst_path))
+            snapshot(dst, root, manifests, note=f"after swap: {reason}", accept_removed=len(d2["removed"]),
+                     accept_shrunk=len(d2["shrunk"]), accept_changed=len(d2["rewritten"]))
+        else:
+            snapshot(dst, root, manifests, note=f"after swap: {reason}")
+        _append_change(manifests, {"op": "swap", "dir": dst, **record["swap"], **{k: record["diff_counts"][k] for k in ("removed", "shrunk", "rewritten", "added")}})
     return record
 
 

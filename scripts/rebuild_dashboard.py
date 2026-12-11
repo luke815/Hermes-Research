@@ -1,18 +1,27 @@
-"""Rebuild panel, heat score, rolling two-year pricing model, dashboard JSON."""
+"""Heat score and the rolling two-year pricing model, written to reports/heat_data.json.
+
+Reads data/panel.csv as regime_tester.panel wrote it and never writes it, so the
+panel has one owner. This script used to rebuild the panel and cut it at the last
+basis day, which rolled panel.csv back once basis stopped on 2026-11-28; heat has
+not used basis since 2026-10-27. Takes no arguments; exit 0 when the file is written.
+"""
 
 import json
+import os
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-ROOT = Path("/opt/data/workspace/regime-tester")
+ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from regime_tester.factors import build_factors
 from regime_tester.heat import COMPONENTS, heat_score
-from regime_tester.panel import OUT, build
+
+PANEL = ROOT / "data" / "panel.csv"
+OUT = ROOT / "reports" / "heat_data.json"
 
 HORIZON = 10
 WINDOW = 730
@@ -28,14 +37,30 @@ def clean_overlap() -> None:
     raw = ROOT / "data" / "raw"
     for stem in ("basis_btc_d", "basis_eth_d"):
         path = raw / f"{stem}.json"
+        if not path.exists():
+            continue
         rows = json.loads(path.read_text())
         dates = [r["date"] for r in rows]
         duplicated = {d for d in dates if dates.count(d) > 1}
         if not duplicated:
             continue
         kept = [r for r in rows if r["date"] not in duplicated]
-        path.write_text(json.dumps(kept))
+        write_atomic(path, json.dumps(kept))
         print(f"trimmed {stem}: removed {len(rows) - len(kept)} duplicate dates")
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """tmp, flushed and synced, then renamed: a full disk or a killed step leaves the old file."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp, "w") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def rolling_pricing(scored: pd.DataFrame, factors: pd.DataFrame) -> dict:
@@ -103,14 +128,13 @@ def crossings(heat: pd.Series, price: pd.Series, level: float, down: bool) -> li
 
 def main() -> None:
     clean_overlap()
-    panel = build()
-    # score only days where price and basis both exist; today's price bar is
-    # still forming and basis has not printed for it yet
-    complete = panel["btc_price"].notna() & panel["basis_btc"].notna() & panel["eth_funding"].notna()
+    panel = pd.read_csv(PANEL, index_col=0, parse_dates=True)
+    panel.index = pd.to_datetime(panel.index, utc=True)
+    # score through the last day the heat inputs exist: BTC price for three
+    # legs, ETH funding for the fourth. Basis is not a heat input, so a basis
+    # gap no longer moves the cut; the panel file itself is left as it is.
+    complete = panel["btc_price"].notna() & panel["eth_funding"].notna()
     panel = panel.loc[: complete[complete].index[-1]]
-    tmp = OUT.with_suffix(".csv.tmp")
-    panel.to_csv(tmp)
-    tmp.replace(OUT)
     print(f"panel {len(panel)} rows, last {panel.index[-1].date()}")
 
     scored = heat_score(panel)
@@ -141,15 +165,15 @@ def main() -> None:
         "learned_weights": model["learned"],
         "forecast_model": "rolling 2-year regression, refit daily",
     }
-    out = ROOT / "reports" / "heat_data.json"
-    out.write_text(json.dumps(payload))
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(OUT, json.dumps(payload))
     last = valid.index[-1]
     print(f"heat {valid['heat'].iloc[-1]:+.3f} on {last.date()}")
     print(f"forecast line {model['forecast']}")
     print(f"learned {model['learned']}")
     print(f"ranking {model['rank']}")
     print(f"predicted last {predicted.iloc[-1]}")
-    print(f"wrote {out} bytes {out.stat().st_size}")
+    print(f"wrote {OUT} bytes {OUT.stat().st_size}")
     # readings the ledger needs
     fwd = panel["btc_price"].shift(-HORIZON) / panel["btc_price"] - 1
     print("ledger_heat", round(float(valid["heat"].iloc[-1]), 4))

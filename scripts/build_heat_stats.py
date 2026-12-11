@@ -8,6 +8,10 @@ bars are used in every period. n is that independent count.
 
 Writes only dashboard/keys/heat_stats.json. The assembler merges it into
 data.json and pushes; this script does neither.
+
+Exit 0 when the key is written, 3 when the panel is more than two days old
+(nothing written), anything else on a crash. recover counts 3 as stale, not
+failed, so a traceback (exit 1) still fails the step.
 """
 
 import json
@@ -28,6 +32,11 @@ OUT = os.path.join(ROOT, "dashboard", "keys", "heat_stats.json")
 BAND = 0.40
 HORIZONS = (10, 30)
 ZONES = ("hot", "mid", "cold")
+STALE = 3
+
+
+class Stale(Exception):
+    """The newest heat score is more than two days old; the key is not written."""
 
 
 def zone_of(value):
@@ -89,7 +98,7 @@ def build():
     as_of = pd.Timestamp(latest.index[-1]).date().isoformat()
     age = (datetime.now(timezone.utc).date() - pd.Timestamp(latest.index[-1]).date()).days
     if age > 2:
-        raise SystemExit(f"panel ends {as_of}, {age} days behind today")
+        raise Stale(f"panel ends {as_of}, {age} days behind today")
     payload = {
         "as_of": as_of,
         "built": today,
@@ -108,15 +117,28 @@ def build():
     if len(rows) != len(ZONES) * len(HORIZONS) * len(PERIODS):
         raise SystemExit(f"expected 18 rows, wrote {len(rows)}")
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    tmp = OUT + ".tmp"
+    # one tmp per process: the 06:45 scheduler job and recover's heat_stats step can overlap, and a shared
+    # tmp name lets one truncate the other's file or rename it away
+    tmp = f"{OUT}.{os.getpid()}.tmp"
     with open(tmp, "w") as handle:
         json.dump(payload, handle, indent=1)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(tmp, OUT)
     return payload
 
 
-if __name__ == "__main__":
-    result = build()
+def main():
+    try:
+        result = build()
+    except Stale as exc:
+        print(f"STALE: {exc}")
+        return STALE
     print("as_of", result["as_of"], "zone", result["current_zone"], "rows", len(result["rows"]))
     for item in result["rows"]:
         print(f"{item['zone']:4} {item['horizon']:4} {item['period']:10} mean={item['mean']} hit={item['hit']} n={item['n']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
