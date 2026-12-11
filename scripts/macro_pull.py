@@ -6,8 +6,9 @@ Sources, no keys needed:
   DefiLlama          https://stablecoins.llama.fi/stablecoincharts/all?stablecoin=<1|2>   (1 = USDT, 2 = USDC) circulating supply
 Writes data/macro/<ID>.csv and data/macro/usdt.json, usdc.json (raw), then merges the readings into the dashboard
 file under series.macro_* aligned to the dates already in dashboard/data.json, with a units line each (UNITS below).
-A FRED value is carried forward from its last print with no limit (meant for weekends, holidays and WALCL's weekly
-cadence, so a series FRED stops printing keeps its last value; the printed 'last' is after the fill); the
+A FRED value is carried forward from its last print for at most FILL_DAYS (7) days: enough for weekends, holidays
+and WALCL's weekly cadence, and a series FRED stops printing goes null a week after its last print instead of
+repeating it (the page then shows the last value with its own date; the printed 'last' is after the fill). The
 stablecoin supply is not carried forward:
   macro_stable_supply   USDT + USDC circulating, USD
   macro_dxy             broad dollar index level
@@ -42,9 +43,10 @@ DASH = os.path.join(ROOT, "dashboard", "data.json")
 FRED = {"DTWEXBGS": "macro_dxy", "DFII10": "macro_real10", "WALCL": "macro_fed_bs", "SP500": "macro_spx",
         "NASDAQCOM": "macro_ndx", "VIXCLS": "macro_vix", "DGS10": "macro_us10y"}
 UNITS = {"macro_stable_supply": "USDT + USDC circulating, USD (DefiLlama)", "macro_dxy": "FRED DTWEXBGS, index level",
-         "macro_real10": "FRED DFII10, percent", "macro_fed_bs": "FRED WALCL, millions USD, weekly forward-filled",
+         "macro_real10": "FRED DFII10, percent", "macro_fed_bs": "FRED WALCL, millions USD, weekly, carried up to 7 days",
          "macro_spx": "FRED SP500 close", "macro_ndx": "FRED NASDAQCOM close", "macro_vix": "FRED VIXCLS close",
          "macro_us10y": "FRED DGS10, percent"}
+FILL_DAYS = 7  # a FRED print is carried at most this many days: a weekend, a holiday, WALCL's week, never longer
 
 
 def fetch(url, path, timeout=120, tries=3):
@@ -86,6 +88,11 @@ def fred_series(fid):
     return pd.Series(f["v"].values, index=pd.to_datetime(f["date"])).dropna()
 
 
+def on_dates(s, dates, limit=FILL_DAYS):
+    """s on the dashboard's daily dates, each print carried forward at most limit days, never past that."""
+    return s.reindex(dates.union(s.index)).ffill(limit=limit).reindex(dates)
+
+
 def llama_series(name):
     j = json.load(open(os.path.join(OUT, name + ".json")))
     s = pd.Series({pd.Timestamp(time.strftime("%Y-%m-%d", time.gmtime(int(r["date"])))): r["totalCirculating"]["peggedUSD"] for r in j})
@@ -119,7 +126,7 @@ def main():
         if not have.get(fid):
             continue
         s = fred_series(fid)
-        out[key] = s.reindex(dates.union(s.index)).ffill().reindex(dates)
+        out[key] = on_dates(s, dates)
     if have.get("usdt") and have.get("usdc"):
         out["macro_stable_supply"] = (llama_series("usdt") + llama_series("usdc")).reindex(dates)
     if not out:
@@ -141,7 +148,8 @@ def main():
         declare_writes(OUT, DASH)
     except (Exception, SystemExit) as exc:  # the files are written; a guard problem is reported, not a dead run
         FAILED.append(f"data_guard: {exc}")
-    last = {k: (v.dropna().index[-1].date().isoformat(), float(v.dropna().iloc[-1])) for k, v in out.items()}
+    last = {k: (v.dropna().index[-1].date().isoformat(), float(v.dropna().iloc[-1])) if v.notna().any() else None
+            for k, v in out.items()}
     print(json.dumps({"written": list(series), "last": last, "failed_sources": FAILED, "stale_files_used": [f for f in FAILED]}, default=str))
     if FAILED:
         sys.exit(2)  # partial: the health line shows which source failed; files on disk are the previous day's

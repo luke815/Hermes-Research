@@ -14,6 +14,10 @@
    ledger, the key and the record are all written tmp, synced and renamed.
 6. results_io skips *.tmp files and tolerates a file that vanishes while inputs are hashed; a result is synced
    before it is renamed in.
+
+The 2026-12-11 dashboard audit (item 13):
+7. alt_ls_board shows funding and OI that are not yet on the newest close from at most two days before, with the
+   day each value is from (fund_date, oi_date); an older value is not shown, and the rule's filter is unchanged.
 """
 
 import ast
@@ -534,6 +538,86 @@ class LsBoardUnstamped(unittest.TestCase):
         self.assertTrue(all(r["rs7"] is None for r in listed))
         self.assertEqual(seen["payload"]["as_of"], idx[-1].date().isoformat())
         self.assertEqual(json.loads(Path(self.key).read_text())["as_of"], seen["payload"]["as_of"])
+
+    def test_funding_and_oi_not_yet_on_the_newest_close_are_shown_from_the_day_before_with_that_date(self):
+        # audit 2026-12-11 item 13: funding and OI land after the close, so every hosted row had them null
+        idx = _xs_panel(self.panel)
+        last, before = idx[-1].strftime("%Y-%m-%d"), idx[-2].strftime("%Y-%m-%d")
+        for name in os.listdir(self.panel):
+            path = os.path.join(self.panel, name)
+            frame = pd.read_csv(path)
+            frame.loc[frame["date"] == last, ["funding_rate", "oi_usd"]] = np.nan
+            frame.to_csv(path, index=False)
+        seen = {}
+
+        def fake_write_result(name, payload, inputs):
+            self.results_io.payload_sha256(payload)
+            seen["payload"] = payload
+            return os.path.join(self.tmp.name, "results", "stamped.json")
+
+        with mock.patch.object(self.results_io, "write_result", side_effect=fake_write_result), \
+                redirect_stdout(io.StringIO()):
+            self.board.main()
+        payload = seen["payload"]
+        listed = payload["longs"] + payload["shorts"]
+        self.assertTrue(listed)
+        self.assertEqual(payload["as_of"], last)
+        for r in listed:
+            self.assertIsNotNone(r["fund_bps_day"], r)
+            self.assertEqual((r["fund_date"], r["oi_chg30"], r["oi_date"]), (before, 0.0, before), r)
+        self.assertIn("fund_date and oi_date", payload["dated_readings"])
+
+
+class LsBoardDatedReadings(unittest.TestCase):
+    def test_a_reading_carried_at_most_two_days_names_its_day(self):
+        import alt_ls_board as b
+        idx = pd.date_range("2026-11-01", periods=40, freq="D")
+        closes = pd.DataFrame({"A": np.linspace(1, 2, 40), "B": np.linspace(1, 3, 40), "C": np.linspace(2, 1, 40)},
+                              index=idx)
+        btc = pd.Series(np.linspace(100, 110, 40), index=idx)
+        fund = pd.DataFrame({"A": 0.0001, "B": 0.0002, "C": 0.0003}, index=idx)
+        fund.loc[idx[-2:], "A"] = np.nan  # last value two days back: shown, dated
+        fund.loc[idx[-3:], "B"] = np.nan  # three days back: not shown
+        oi = pd.DataFrame({"A": 1e8, "B": 1e8, "C": np.linspace(1e8, 2e8, 40)}, index=idx)
+        oi.loc[idx[-1], "A"] = np.nan
+        oi.loc[idx[-3:], "B"] = np.nan
+        sig = b.signals_at(closes, fund, oi, btc, idx[-1])
+        day = lambda i: idx[i].date().isoformat()  # noqa: E731
+        self.assertAlmostEqual(sig.loc["A", "fund_last"], 0.0001)
+        self.assertEqual(sig.loc["A", "fund_date"], day(-3))
+        self.assertTrue(pd.isna(sig.loc["B", "fund_last"]))
+        self.assertTrue(pd.isna(sig.loc["B", "fund_date"]))
+        self.assertEqual((sig.loc["C", "fund_last"], sig.loc["C", "fund_date"]), (0.0003, day(-1)))
+        self.assertAlmostEqual(sig.loc["A", "oi_chg30"], 0.0)
+        self.assertEqual(sig.loc["A", "oi_date"], day(-2))
+        self.assertTrue(pd.isna(sig.loc["B", "oi_chg30"]))
+        self.assertTrue(pd.isna(sig.loc["B", "oi_date"]))
+        c = oi["C"]
+        self.assertAlmostEqual(sig.loc["C", "oi_chg30"], c.iloc[-1] / c.iloc[-31] - 1)
+        self.assertEqual(sig.loc["C", "oi_date"], day(-1))
+        # the rule's filter is unchanged: the percentile reads the last value it has, as before
+        self.assertEqual(list(sig.columns[:3]), ["rs30", "rs7", "fund_pct"])
+
+    def test_a_carried_oi_change_is_still_thirty_days_and_its_base_is_never_carried(self):
+        import alt_ls_board as b
+        idx = pd.date_range("2026-11-01", periods=40, freq="D")
+        closes = pd.DataFrame({"A": np.linspace(1, 2, 40), "B": np.linspace(1, 3, 40)}, index=idx)
+        btc = pd.Series(np.linspace(100, 110, 40), index=idx)
+        oi = pd.DataFrame({"A": np.arange(40) * 1e6 + 1e8, "B": np.arange(40) * 1e6 + 1e8}, index=idx)
+        oi.loc[idx[-2:], "A"] = np.nan  # the newest OI is two days back
+        oi.loc[idx[-31], "B"] = np.nan  # the day 30 before the newest one has no OI
+        sig = b.signals_at(closes, pd.DataFrame(), oi, btc, idx[-1])
+        a = oi["A"]
+        self.assertAlmostEqual(sig.loc["A", "oi_chg30"], a.iloc[-3] / a.iloc[-33] - 1)  # 30 days ending on its date
+        self.assertEqual(sig.loc["A", "oi_date"], idx[-3].date().isoformat())
+        # no base on the day 30 before: no reading, and the reading two days back is not read through a carried base
+        bb = oi["B"]
+        self.assertAlmostEqual(sig.loc["B", "oi_chg30"], bb.iloc[-2] / bb.iloc[-32] - 1)
+        self.assertEqual(sig.loc["B", "oi_date"], idx[-2].date().isoformat())
+        oi.loc[idx[-33:-30], "B"] = np.nan  # no base for any of the last three days
+        sig = b.signals_at(closes, pd.DataFrame(), oi, btc, idx[-1])
+        self.assertTrue(pd.isna(sig.loc["B", "oi_chg30"]))
+        self.assertTrue(pd.isna(sig.loc["B", "oi_date"]))
 
 
 class ResultsIoInputs(unittest.TestCase):

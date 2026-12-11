@@ -499,9 +499,12 @@ class RefreshRunsContractC8(unittest.TestCase):
                 mock.patch.object(recover, "record_panel_end"), \
                 mock.patch.object(recover, "panel_end", return_value="2026-12-09"):
             recover.refresh()
-        self.assertEqual([c[0] for c in calls], ["coinalyze", "laevitas", "panel", "heat", "data_json",
+        self.assertEqual([c[0] for c in calls], ["coinalyze", "laevitas", "panel", "heat", "ledger", "data_json",
                                                  "derivatives_key", "heat_stats", "macro", "ls_board", "assemble"])
         by = {c[0]: c for c in calls}
+        self.assertTrue(by["ledger"][1][-1].endswith("append_ledger.py"))
+        self.assertLessEqual(by["ledger"][2]["timeout"], 300)  # a small step: a long one holds recover.lock
+        self.assertEqual(tuple(by["ledger"][2].get("ok_codes", (0,))), (0,))
         self.assertEqual(by["coinalyze"][1][-4:], ["--deadline", "1080", "--wait-lock", "900"])
         self.assertEqual(by["coinalyze"][2].get("retries", 0), 0)
         self.assertGreater(by["coinalyze"][2]["timeout"], 1080)  # the deadline counts from start, lock wait included

@@ -6,7 +6,8 @@ range. Raw returns (often +100 percent on a small name) used to be averaged
 with a 0-to-1 range position, so one pumped name topped the table whatever its
 trend. Tokenized stocks, ETFs and commodities are excluded: they are not part
 of the crypto cross-section. A name that fails a long or short rule gets the
-first reason it failed. Writes the universe_rank key of dashboard/data.json.
+first reason it failed. Writes the universe_rank key of dashboard/data.json,
+dated as_of the last binance_BTCUSDT close it read (it used to stamp the day it ran).
 
 Usage: python3 scripts/universe_rank.py
 """
@@ -15,7 +16,6 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
 
 import pandas as pd
 
@@ -138,7 +138,8 @@ def main():
     n = len(rows)
     for i, row in enumerate(rows):
         row["decile"] = min(10, i * 10 // n + 1)
-    payload = {"as_of": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+    # the day the closes are from (the last BTC close), not the day the script ran: the page's pill reads it
+    payload = {"as_of": str(btc.index[-1])[:10],
                "note": ("Equal weights of three z-scores across names: 14-day and 30-day return "
                         "relative to BTC, and trailing-year range position. Funding percentile "
                         "gates the long and short rules but is not in the score. Stocks, ETFs "
