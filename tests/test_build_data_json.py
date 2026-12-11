@@ -2,10 +2,14 @@
 
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import pandas as pd
 
+REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 
 import build_data_json as b  # noqa: E402
@@ -139,6 +143,18 @@ def test_zscores_put_components_on_one_scale():
 
 
 class CoverageNote(unittest.TestCase):
+    def setUp(self):
+        # the committed data/COVERAGE.md, and a raw store with nothing in it
+        self.tmp = tempfile.TemporaryDirectory()
+        self.patches = [mock.patch.object(b, "ROOT", REPO), mock.patch.object(b, "RAW", Path(self.tmp.name))]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
     def test_liquidation_row_carries_the_coverage_note(self):
         # An empty note on Liquidations hides the break the page is supposed
         # to show. The note has to name liq and say the F4 results are void,
@@ -151,3 +167,13 @@ class CoverageNote(unittest.TestCase):
         others = [r for r in rows if r["series"] != "Liquidations"]
         self.assertTrue(others)
         self.assertTrue(all(r["note"] == "" for r in others))
+
+    def test_dead_series_have_rows_and_say_so_outside_the_note(self):
+        rows = {r["series"]: r for r in b.data_health(["2026-11-18"])}
+        for name in ("Basis 90d", "OI-weighted funding", "Realized vol"):
+            self.assertEqual(rows[name]["producer"], "no committed puller since 2026-11-28")
+            self.assertEqual(rows[name]["note"], "")
+        self.assertEqual(rows["DVOL"]["producer"], "")
+        # nothing on disk: no invented date, and a missing source is a lag
+        self.assertTrue(all(r["last"] is None and r["raw_last"] is None for r in rows.values()))
+        self.assertTrue(all(r["status"] == "lag" for r in rows.values()))

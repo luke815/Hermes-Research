@@ -2,33 +2,41 @@
 
 Each job runs once per slot, under a lock, and writes a results file. A second
 copy exits on the lock. The health check reads heartbeats and the hosted files
-and posts to Telegram only when something is wrong.
+and posts to Telegram when the set of problems changes, plus one daily list.
 
 Jobs, UTC:
-  05:30  daily refresh
+  05:30  Coinalyze refresh (refresh_coinalyze.py --deadline 780); exit 75, work
+         left, closes the slot: recover's catch-up retries it, not this loop
+  05:35  laevitas refresh
   05:45  universe re-rank (scripts/universe_rank.py)
   06:30  laevitas realtime snapshot
   06:40  derivatives key from the raw store
-  06:45  heat_stats key from the panel
+  06:45  heat_stats key from the panel (exit 3, panel stale, counts as ran)
+  06:50  risk state and dial (scripts/score_r2.py)
+  06:51  macro pull (exit 2, a source stale and reported, counts as ran)
   every hour at :15  hourly store backfill for the relative-strength board
   every hour at :05  health check
 
-A job whose script is missing, exits non-zero or times out is recorded as a
-failure and reported by the next health check, instead of being recorded as
-"ran". book_composite.py is not in the repo, so the book-marks job is off
-until it is.
+A daily job may start from its minute until 120 minutes later, the same UTC
+day, so one long job ahead of it does not cost it the day. A slot gets at most
+3 attempts, at least 5 minutes apart. A script that is missing, exits outside
+its ok_codes or times out is recorded as a failure and reported by the health
+check until a clean run replaces it; a daily window that closes without a
+clean run gets a final record saying so. book_composite.py is not in the repo,
+so the book-marks job is off until it is.
 
 Usage: python3 scripts/scheduler.py
 """
 
 import json
 import os
+import re
 import sys
 import subprocess
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -39,36 +47,65 @@ ENV = dict(os.environ, PYTHONPATH="/opt/data/.local/lib/python3.14/site-packages
 COUNTER = os.path.join(ROOT, "results", "sweeps", "counter.json")
 STATUS = os.path.join(ROOT, "ops", "sweep_status")
 
+# ok_codes: exits that count as a clean run (default [0]). done_codes: exits that close the slot for the day
+# although the run is not clean. args: appended to the script, run under the same PY and ENV.
 JOBS = [
-    {"name": "daily_refresh", "at": "05:30", "script": "scripts/refresh_coinalyze.py"},
+    {"name": "daily_refresh", "at": "05:30", "script": "scripts/refresh_coinalyze.py",
+     "args": ["--deadline", "780"], "timeout": 900, "done_codes": [75]},
     {"name": "laevitas_refresh", "at": "05:35", "script": "scripts/laevitas_refresh.py"},
     {"name": "rerank", "at": "05:45", "script": "scripts/universe_rank.py"},
     {"name": "laevitas_snapshot", "at": "06:30", "script": "scripts/laevitas_snapshot.py", "timeout": 2400},
     {"name": "derivatives_key", "at": "06:40", "script": "scripts/build_derivatives_key.py"},
-    {"name": "heat_stats", "at": "06:45", "script": "scripts/build_heat_stats.py"},
+    {"name": "heat_stats", "at": "06:45", "script": "scripts/build_heat_stats.py", "ok_codes": [0, 3]},
     {"name": "risk_state", "at": "06:50", "script": "scripts/score_r2.py"},
-    {"name": "macro_pull", "at": "06:51", "script": "scripts/macro_pull.py", "timeout": 600},
+    {"name": "macro_pull", "at": "06:51", "script": "scripts/macro_pull.py", "timeout": 600, "ok_codes": [0, 2]},
     {"name": "intraday_backfill", "at": ":15", "script": "scripts/backfill_intraday.py", "timeout": 900},
     {"name": "health", "at": ":05", "script": None},
 ]
+WINDOW_MIN = 120  # a daily job may start from its minute until this many minutes later, same UTC day
+MAX_ATTEMPTS = 3
+RETRY_GAP_MIN = 5
+
+
+def hourly(job):
+    return job["at"].startswith(":")
+
+
+def stamp(now):
+    return now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def slot_key(job, now):
-    if job["at"].startswith(":"):
+    if hourly(job):
         return now.strftime("%Y-%m-%dT%H")
     return now.strftime("%Y-%m-%d")
 
 
-def due(job, now):
-    """Due at its minute, and still due later in the hour if that minute was missed.
-
-    A scheduler that was down at 05:35 runs the job on the next cycle instead
-    of waiting until tomorrow. already_ran stops a second fire.
-    """
-    if job["at"].startswith(":"):
-        return now.strftime("%M") >= job["at"][1:]
+def window(job):
+    """A daily job's start window in minutes after midnight UTC: [its minute, its minute + window), cut at midnight."""
     hour, minute = job["at"].split(":")
-    return now.strftime("%H") == hour and now.strftime("%M") >= minute
+    start = int(hour) * 60 + int(minute)
+    return start, min(start + job.get("window", WINDOW_MIN), 24 * 60)
+
+
+def due(job, now):
+    """Due at its minute, and still due later if that minute was missed.
+
+    An hourly job stays due to the end of its hour. A daily job stays due for
+    its window, so a scheduler that was down at 05:35, or a 40-minute snapshot
+    ahead of it in the same cycle, pushes the job later instead of to tomorrow.
+    The old same-hour rule left 06:45-06:51 jobs one attempt and dropped them
+    without a record once an earlier job ran past 07:00. already_ran stops a
+    second fire.
+    """
+    if hourly(job):
+        return now.strftime("%M") >= job["at"][1:]
+    start, end = window(job)
+    return start <= now.hour * 60 + now.minute < end
+
+
+def window_passed(job, now):
+    return not hourly(job) and now.hour * 60 + now.minute >= window(job)[1]
 
 
 def record_path(job, now):
@@ -78,40 +115,136 @@ def record_path(job, now):
     One file per day would make the 01:15 run count as the 02:15 run, and the
     board the live flag reads would then sit an hour behind until tomorrow.
     """
-    if job["at"].startswith(":"):
+    if hourly(job):
         return os.path.join(RESULTS, f"{now.strftime('%Y-%m-%dT%H')}_{job['name']}.json")
     return os.path.join(RESULTS, f"{now.strftime('%Y-%m-%d')}_{job['name']}.json")
 
 
+def read_record(job, now):
+    """This slot's record, or None when it is missing, unreadable or belongs to another slot."""
+    rec = load(record_path(job, now))
+    if not isinstance(rec, dict) or rec.get("slot") != slot_key(job, now):
+        return None
+    return rec
+
+
+def clean(job, result):
+    """A run that counts as done: an exit in the job's ok_codes, or the skip while recover runs the same puller
+    (ok with no exit). A health record is ok with exit 0."""
+    return result.get("ok") is True and result.get("exit") in (*job.get("ok_codes", (0,)), None)
+
+
 def already_ran(job, now):
-    """True only when this slot finished cleanly.
+    """True once this slot is settled: a clean run, a done code, the attempt cap, or a closed window.
 
-    A script that exits non-zero, times out or is missing still writes a
-    record, and treating that record as done blocks the slot for the rest of
-    the day. The next cycle then retries it instead of waiting until tomorrow.
-    An hourly job's record is read from its own hour, so a clean run at
-    01:15 does not close 02:15.
+    A script that exits outside its ok_codes, times out or is missing still
+    writes a record, and treating that record as done would block the slot on
+    one transient failure. Retrying it every minute instead re-ran a failing
+    macro_pull 9 times an hour, each with its downloads and a dashboard write,
+    and a throttled refresh against the same key. So a slot gets MAX_ATTEMPTS
+    tries, and a done code (the refresh's 75, work left for recover's
+    catch-up) closes it at once. An hourly job's record is read from its own
+    hour, so a clean run at 01:15 does not close 02:15.
     """
-    path = record_path(job, now)
-    if not os.path.exists(path):
+    rec = read_record(job, now)
+    if rec is None:
         return False
-    record = json.loads(open(path).read())
-    if record.get("slot") != slot_key(job, now):
-        return False
-    result = record.get("result", {})
-    return result.get("ok") is True and result.get("exit") == 0
+    result = rec.get("result", {})
+    return (clean(job, result) or result.get("exit") in job.get("done_codes", ())
+            or rec.get("attempts", 1) >= MAX_ATTEMPTS or bool(rec.get("final")))
 
 
-def record(job, now, result):
-    path = record_path(job, now)
-    payload = {"job": job["name"], "slot": slot_key(job, now),
-               "ran_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "result": result}
+def too_soon(job, now):
+    """True within RETRY_GAP_MIN of this slot's last attempt, so a failing job is not re-fired every minute."""
+    rec = read_record(job, now)
+    if rec is None:
+        return False
+    try:
+        last = datetime.fromisoformat((rec.get("last_attempt") or rec["ran_at"]).replace("Z", "+00:00"))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+    return now - last < timedelta(minutes=RETRY_GAP_MIN)
+
+
+def write_json(path, payload):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:  # closed, flushed and synced before the rename: a full disk raises here, not later
         json.dump(payload, f, indent=1)
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+
+
+# Files this process could not write (a full disk), by path. load() reads them back from here, so a record that never
+# reached the disk still counts its attempt and closes its slot, and the health state still says what the channel was
+# told. Without it every failed record write re-ran the job, and re-sent the post, the next minute.
+UNWRITTEN = {}
+
+
+def save(path, payload):
+    """write_json, keeping the payload in UNWRITTEN while the disk refuses it. The OSError is raised."""
+    try:
+        write_json(path, payload)
+    except OSError:
+        UNWRITTEN[path] = payload
+        raise
+    UNWRITTEN.pop(path, None)
+
+
+def load(path):
+    """What save() last failed to write at path, else the JSON file there; None when missing or unreadable."""
+    if path in UNWRITTEN:
+        return UNWRITTEN[path]
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def flush_unwritten():
+    """Write what a full disk refused, once there is room, so the files catch up with what this process acted on."""
+    for path, payload in list(UNWRITTEN.items()):
+        try:
+            save(path, payload)
+        except OSError:
+            continue
+
+
+def record(job, now, result):
+    """Write this slot's record. attempts counts every try in the slot, so already_ran can cap them."""
+    prev = read_record(job, now)
+    payload = {"job": job["name"], "slot": slot_key(job, now), "ran_at": stamp(now),
+               "attempts": (prev.get("attempts", 1) if prev else 0) + 1, "last_attempt": stamp(now),
+               "result": result}
+    save(record_path(job, now), payload)
+
+
+def close_window(job, now):
+    """Give a daily slot whose window passed without a clean run its final record, once. True when written.
+
+    Without it a job pushed past its window, or never started, left no record,
+    and the health check, which reads records, never mentioned it. A file at
+    the record's path that is not this slot's record is left alone:
+    laevitas_snapshot.py writes its own result under the same name, and a run
+    of it outside the scheduler is not ours to replace with 'not run'.
+    """
+    rec = read_record(job, now)
+    if rec is None and os.path.exists(record_path(job, now)):
+        return False
+    if rec is not None and (rec.get("final") or clean(job, rec.get("result", {}))):
+        return False
+    start, end = window(job)
+    span = f"{start // 60:02d}:{start % 60:02d}-{end // 60:02d}:{end % 60:02d}"
+    if rec is None:
+        rec = {"job": job["name"], "slot": slot_key(job, now), "ran_at": None, "attempts": 0, "last_attempt": None,
+               "result": {"exit": None, "ok": False, "tail": f"not run: window {span} closed without an attempt"}}
+    tries = rec.get("attempts", 1)
+    rec = {**rec, "final": f"window {span} closed " + (f"after {tries} attempt(s) without a clean run" if tries
+                                                       else "without an attempt"),
+           "closed_at": stamp(now)}
+    save(record_path(job, now), rec)
+    return True
 
 
 PULLERS = ("scripts/refresh_coinalyze.py", "scripts/laevitas_refresh.py", "scripts/macro_pull.py")
@@ -133,35 +266,48 @@ def recover_running():
     return False
 
 
-def run_script(script, timeout=600):
+def run_script(script, timeout=600, args=(), ok_codes=(0,)):
     if not os.path.exists(os.path.join(ROOT, script)):
         return {"exit": None, "ok": False, "tail": f"missing script {script}"}
     if script in PULLERS and recover_running():
-        return {"exit": None, "ok": True, "tail": "skipped: scripts/recover.py is running the same pullers"}
+        # ok with no exit closes the slot (clean): recover runs the same puller, and a second copy after it
+        # finishes would only add vendor calls right after its run
+        return {"exit": None, "ok": True, "skipped": "recover",
+                "tail": "skipped: scripts/recover.py is running the same pullers"}
     try:
-        proc = subprocess.run([PY, script], cwd=ROOT, env=ENV, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run([PY, script, *args], cwd=ROOT, env=ENV, capture_output=True, text=True,
+                              timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         return {"exit": None, "ok": False, "tail": f"timeout after {timeout}s: {str(exc.stdout or '')[-200:]}"}
-    return {"exit": proc.returncode, "ok": proc.returncode == 0, "tail": (proc.stdout + proc.stderr)[-300:]}
+    return {"exit": proc.returncode, "ok": proc.returncode in ok_codes, "tail": (proc.stdout + proc.stderr)[-300:]}
 
 
 def failed_jobs(now):
-    """Job records from the last hour that did not finish cleanly. Each failure is reported once."""
+    """Jobs whose latest settled slot did not finish cleanly, one line each.
+
+    A daily job is read from its latest record (today's, else yesterday's
+    before today's first attempt) and stays reported until a clean run
+    replaces it, so a failure is one standing line instead of one that
+    appeared at 07:05 and was gone at 08:05. An hourly job is read from the
+    previous hour: at :05 the current hour's :15 record does not exist yet, so
+    reading it hid every intraday_backfill failure. Each line starts with the
+    job name, which problem_key turns into '<job>: failed'.
+    """
     out = []
     for job in JOBS:
         if job["script"] is None:
             continue
-        path = record_path(job, now)
-        try:
-            record_ = json.loads(open(path).read())
-            ran_at = datetime.fromisoformat(record_["ran_at"].replace("Z", "+00:00"))
-        except (OSError, json.JSONDecodeError, KeyError, ValueError):
+        if hourly(job):
+            rec = read_record(job, now - timedelta(hours=1))
+        else:
+            rec = read_record(job, now) or read_record(job, now - timedelta(days=1))
+        if rec is None:
             continue
-        if (now - ran_at).total_seconds() > 3600:
+        result = rec.get("result", {})
+        if clean(job, result):
             continue
-        result = record_.get("result", {})
-        if result.get("ok") is False or result.get("exit") not in (0, None):
-            out.append(f"{job['name']}: {result.get('tail', '')[-120:]}")
+        how = rec.get("final") or f"{rec.get('attempts', 1)} attempt(s)"
+        out.append(f"{job['name']}: exit {result.get('exit')}, {how}: {str(result.get('tail', ''))[-120:]}")
     return out
 
 
@@ -281,25 +427,100 @@ def health(now):
     return {"problems": problems}
 
 
-def post_if_changed(text, min_gap_sec=6 * 3600):
-    """Post a health text only when it differs from the last post, or after min_gap_sec.
+# The parts of a problem line that change from hour to hour while the problem stays the same. Counts in the audit
+# and data_guard lines are kept, so '1 files shrank' becoming '3 files shrank' is a new problem.
+VOLATILE = (
+    (re.compile(r"^data loss recorded: \S+ "), "data loss recorded: "),
+    (re.compile(r"heartbeat \d+s old"), "heartbeat stale"),
+    (re.compile(r"\d+ min behind"), "behind"),
+    (re.compile(r"expired [\d.]+h ago"), "expired"),
+    (re.compile(r"^hosted live\.json unreadable: .*", re.S), "hosted live.json unreadable"),
+)
+DAILY_AT = "07:05"  # the first health run at or after this minute posts the standing list, once a UTC day
+MAX_POST = 4000  # Telegram refuses a message over 4096 characters
 
-    The same unchanged list of audit violations posted every hour trains the reader
-    to ignore the channel. ops/health_last.json remembers what was posted and when.
+
+def problem_key(line):
+    """The stable part of a problem line: what decides whether it is new, standing or cleared."""
+    for job in JOBS:
+        if job["script"] is not None and line.startswith(job["name"] + ": "):
+            return job["name"] + ": failed"
+    for pattern, repl in VOLATILE:
+        line = pattern.sub(repl, line)
+    return line
+
+
+def post_on_change(problems, now):
+    """Post when the set of problems changes, and the standing list once a day.
+
+    Comparing the full joined text made any heartbeat age, live.json lag or
+    claim age a change, and unchanged text went out again every 6 hours, so
+    the same standing list reached the channel several times a day and
+    trained the reader to skip it. Lines are compared by problem_key instead.
+    A new key posts at once ('health new: <new lines> (+N standing)'), a key
+    that went away posts 'health cleared: <key>', and otherwise the standing
+    list goes out once a day at the first run at or after 07:05 UTC. A list
+    already posted in full as new within 24h is not repeated by the reminder.
+    ops/health_last.json holds what the channel was last told and is rewritten
+    only once the channel was told, so a post that failed is retried next hour.
+    post() raising is recorded in the result, never raised: the slot closes.
     """
-    import hashlib
-    state_path = os.path.join(ROOT, "ops", "health_last.json")
-    digest = hashlib.sha256(text.encode()).hexdigest()
+    lines = {}
+    for line in problems:
+        lines.setdefault(problem_key(line), line)
+    keys = list(lines)
+    path = os.path.join(ROOT, "ops", "health_last.json")
+    state = load(path)
+    if not isinstance(state, dict):
+        state = {}
+    known = state.get("keys") if isinstance(state.get("keys"), list) else []  # the old digest file has none
+    new = [k for k in keys if k not in known]
+    gone = [k for k in known if k not in lines]
+    today, ts = now.strftime("%Y-%m-%d"), now.timestamp()
+    parts, kinds = [], []
+    if new:
+        rest = len(keys) - len(new)
+        parts.append("health new: " + "; ".join(lines[k] for k in new) + (f" (+{rest} standing)" if rest else ""))
+        kinds.append("new")
+    if gone:
+        parts.append("health cleared: " + "; ".join(gone) + (f" ({len(keys)} standing)" if keys and not new else ""))
+        kinds.append("cleared")
+    full_now = bool(new) and len(new) == len(keys)  # this post carries the whole list
+    told_in_full = (state.get("full_keys") == sorted(keys) and ts - float(state.get("full_ts") or 0) < 24 * 3600)
+    daily_due = bool(keys) and state.get("daily_date") != today and now.strftime("%H:%M") >= DAILY_AT
+    if daily_due and not told_in_full and not full_now:
+        parts.append(f"health daily: {len(keys)} standing: " + "; ".join(lines.values()))
+        kinds.append("daily")
+    update = {"keys": sorted(keys)}
+    if daily_due:
+        update["daily_date"] = today
+    if full_now:
+        update.update(full_keys=sorted(keys), full_ts=ts)
+    if not parts:
+        result = {"posted": False, "reason": "unchanged" if keys else "no problems"}
+        if daily_due:
+            result["reason"] = "standing list posted in full within 24h"
+    else:
+        text = "\n".join(parts)
+        if len(text) > MAX_POST:
+            text = text[:MAX_POST - 4] + " ..."
+        try:
+            result = dict(post(text))
+        except Exception as exc:  # noqa: BLE001
+            result = {"posted": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
+        result["kind"] = "+".join(kinds)
+        if not result.get("posted"):
+            return result
+        update.update(ts=ts, text=text[:2000])
+    if all(state.get(k) == v for k, v in update.items()):
+        return result
+    new_state = {**{k: v for k, v in state.items() if k != "digest"}, **update}
     try:
-        last = json.load(open(state_path))
-    except (OSError, json.JSONDecodeError):
-        last = {}
-    now = time.time()
-    if last.get("digest") == digest and now - float(last.get("ts", 0)) < min_gap_sec:
-        return {"posted": False, "reason": "unchanged since last post"}
-    result = post(text)
-    with open(state_path, "w") as handle:
-        json.dump({"digest": digest, "ts": now, "text": text[:2000]}, handle)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        save(path, new_state)
+    except OSError as exc:
+        UNWRITTEN[path] = new_state  # save() keeps it too; makedirs failing does not reach save()
+        result["state_error"] = str(exc)[:200]
     return result
 
 
@@ -310,16 +531,29 @@ def post(text):
         return {"posted": False, "reason": "no token"}
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     data = urllib.parse.urlencode({"chat_id": "-1004361758177", "text": text}).encode()
-    with urllib.request.urlopen(url, data=data, timeout=30) as resp:
-        return {"posted": resp.status == 200}
+    try:
+        with urllib.request.urlopen(url, data=data, timeout=30) as resp:
+            return {"posted": resp.status == 200}
+    except Exception as exc:  # noqa: BLE001
+        # the URL carries the token and callers record the message, so it leaves here without it
+        raise RuntimeError(f"{type(exc).__name__}: {str(exc).replace(token, '<token>')}") from None
 
 
-def cycle(ctx):
-    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
-    ran = []
-    sweep_status()
+def run_due(now):
+    """One pass over JOBS at minute `now`: close the daily windows that passed, run what is due.
+
+    A record that cannot be written raises here, as before, so the cycle error
+    is logged; UNWRITTEN keeps it, so the next minute neither re-runs the job
+    nor posts again.
+    """
+    flush_unwritten()
+    ran, closed = [], []
     for job in JOBS:
-        if not due(job, now) or already_ran(job, now):
+        if job["script"] is not None and window_passed(job, now):
+            if close_window(job, now):
+                closed.append(job["name"])
+            continue
+        if not due(job, now) or already_ran(job, now) or too_soon(job, now):
             continue
         if job["name"] == "health":
             result = health(now)
@@ -327,8 +561,12 @@ def cycle(ctx):
             # returned. Without ok/exit, already_ran() treated every health slot as failed
             # and re-fired it every minute (2026-11-19: the same post 20 times an hour).
             result["ok"], result["exit"] = True, 0
-            if result["problems"]:
-                result["post"] = post_if_changed("health: " + "; ".join(result["problems"]))
+            # Called with an empty list too: that is how a cleared problem is posted. Whatever it raises (a
+            # hand-edited state file) is recorded, so the slot closes instead of re-running the audit every minute.
+            try:
+                result["post"] = post_on_change(result["problems"], now)
+            except Exception as exc:  # noqa: BLE001
+                result["post"] = {"posted": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
             # The stall line is the health check's record that it ran. The
             # hourly job reads the results file and does not run the script, so
             # the line is written here, where the slot actually fires.
@@ -338,10 +576,20 @@ def cycle(ctx):
             except Exception as exc:  # noqa: BLE001
                 result["stall_error"] = str(exc)
         else:
-            result = run_script(job["script"], job.get("timeout", 600))
+            result = run_script(job["script"], job.get("timeout", 600), job.get("args", ()),
+                                job.get("ok_codes", (0,)))
         record(job, now, result)
         ran.append(job["name"])
-    return {"ran": ran, "minute": now.strftime("%H:%M")}
+    out = {"ran": ran, "minute": now.strftime("%H:%M")}
+    if closed:
+        out["closed"] = closed
+    return out
+
+
+def cycle(ctx):
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    sweep_status()
+    return run_due(now)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,10 @@ Rule (fixed before any number was computed, see the pre-registration):
 Usage: python scripts/alt_ls_board.py [--mode xs|dashboard] [--asof YYYY-MM-DD]
   xs         Hermes's point-in-time panel (data/panel_xs/<venue>_<SYMBOL>USDT.csv with date, close, funding_rate, ...)
   dashboard  the 18-alt dashboard series in dashboard/data.json (the fallback used for the first run off the box)
+
+Exit 0 when the stamped result is written. When write_result fails, the dashboard key is still written, the
+record goes to results/<date>_ls_board.unstamped.json with its unstamped_reason, the reason is printed, and the
+exit is 3, so recover records the step as failed instead of OK.
 """
 
 from __future__ import annotations
@@ -270,6 +274,26 @@ def history(closes, fund, oi, btc, liquid=None):
     return out
 
 
+def write_atomic(path, write):
+    """write(handle) into a tmp file beside path, flushed and synced, then renamed over it.
+
+    The 2026-11-29 full disk truncated files written in place or without fsync; this way a reader (and the next
+    commit of results/ls_ledger.csv) sees the old file or the new one, never part of one.
+    """
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", newline="") as fh:
+            write(fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
 def update_ledger(asof, longs, shorts, closes, fund, btc):
     """Append this week's lists; fill realized outcomes for rows whose hold has ended."""
     os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
@@ -297,15 +321,35 @@ def update_ledger(asof, longs, shorts, closes, fund, btc):
         r["rel_ret_7d"] = f"{rel[r['symbol']]:.4f}"
         r["abs_ret_7d"] = f"{c.iloc[pos + 1 + HOLD] / c.iloc[pos + 1] - 1:.4f}"
         r["filled_at"] = closes.index[pos + 1 + HOLD].date().isoformat()
-    with open(LEDGER, "w", newline="") as fh:
+    def write(fh):
         w = csv.DictWriter(fh, fieldnames=["week", "side", "symbol", "rs30", "fund_pct", "rel_ret_7d", "abs_ret_7d", "filled_at"])
         w.writeheader(); w.writerows(rows)
+    write_atomic(LEDGER, write)  # the live record: a truncated rewrite would lose every past week
     filled = [r for r in rows if r["rel_ret_7d"]]
     def side_stats(side):
         v = [float(r["rel_ret_7d"]) * (1 if side == "long" else -1) for r in filled if r["side"] == side]
         return {"n": len(v), "mean_rel": float(np.mean(v)) if v else None, "hit": float(np.mean([x > 0 for x in v])) if v else None}
     weeks = sorted({r["week"] for r in filled})
     return {"rows": len(rows), "filled": len(filled), "weeks_filled": len(weeks), "long": side_stats("long"), "short": side_stats("short")}
+
+
+def write_board(payload, mode):
+    """The key, then the stamped result. Returns (result path, unstamped reason or None).
+
+    NaN and inf become null first: write_result hashes with allow_nan=False, so one NaN used to cost the stamp.
+    The key is written here rather than with dashboard_io.write_key, which does not fsync.
+    """
+    from dashboard_io import clean
+    payload = clean(payload)
+    write_atomic(KEY, lambda fh: json.dump(payload, fh, indent=1, allow_nan=False))
+    try:
+        from regime_tester.results_io import write_result
+        return write_result("ls_board", payload, inputs=["data/panel_xs"] if mode == "xs" else [os.path.relpath(DASH, ROOT)]), None
+    except Exception as exc:  # the board is on the dashboard either way; this record is not a result
+        reason = f"{type(exc).__name__}: {exc}"[:200]
+        path = os.path.join(ROOT, "results", f"{datetime.now(timezone.utc).date().isoformat()}_ls_board.unstamped.json")
+        write_atomic(path, lambda fh: json.dump({**payload, "unstamped_reason": reason}, fh, indent=1))
+        return path, reason
 
 
 def main():
@@ -338,7 +382,8 @@ def main():
     lm_longs, lm_shorts, _, _ = select(sig_m)
     ledger = update_ledger(last_monday.date().isoformat(), lm_longs, lm_shorts, closes, fund, btc)
     def rows(df):
-        return [{"symbol": s, "rs30": round(float(r["rs30"]) * 100, 2), "rs7": round(float(r["rs7"]) * 100, 2),
+        return [{"symbol": s, "rs30": round(float(r["rs30"]) * 100, 2),
+                 "rs7": None if pd.isna(r["rs7"]) else round(float(r["rs7"]) * 100, 2),  # NaN when the close 7 days back is missing
                  "fund_pct": None if pd.isna(r.get("fund_pct", np.nan)) else round(float(r["fund_pct"]), 2),
                  "fund_bps_day": None if pd.isna(r.get("fund_last", np.nan)) else round(float(r["fund_last"]) * 1e4, 2),
                  "oi_chg30": None if pd.isna(r.get("oi_chg30", np.nan)) else round(float(r["oi_chg30"]) * 100, 1)} for s, r in df.iterrows()]
@@ -354,21 +399,15 @@ def main():
         "history": hist, "ledger": {**ledger, "week": last_monday.date().isoformat()},
         "note": "A ranking with its measured record, not a signal. The history is the rule applied every Monday since the first week with a year of data; the ledger is the live record from the first week this script ran.",
     }
-    os.makedirs(os.path.dirname(KEY), exist_ok=True)
-    with open(KEY, "w") as fh:
-        json.dump(payload, fh, indent=1)
-    try:
-        from regime_tester.results_io import write_result
-        path = write_result("ls_board", payload, inputs=["data/panel_xs"] if a.mode == "xs" else [os.path.relpath(DASH, ROOT)])
-    except Exception as exc:  # off the box, or an older checkout
-        path = os.path.join(ROOT, "results", f"{datetime.now(timezone.utc).date().isoformat()}_ls_board.unstamped.json")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as fh:
-            json.dump({**payload, "unstamped_reason": str(exc)[:200]}, fh, indent=1)
+    path, unstamped = write_board(payload, a.mode)
     print(json.dumps({"as_of": payload["as_of"], "universe": payload["universe"], "longs": [r["symbol"] for r in payload["longs"]],
                       "shorts": [r["symbol"] for r in payload["shorts"]], "history_weeks": hist.get("weeks"),
                       "periods": {k: {kk: (round(vv, 4) if isinstance(vv, float) else vv) for kk, vv in v.items()} for k, v in hist.get("periods", {}).items()},
-                      "agreement": hist.get("agreement"), "ledger": ledger, "key": os.path.relpath(KEY, ROOT), "result": os.path.relpath(path, ROOT)}, indent=1))
+                      "agreement": hist.get("agreement"), "ledger": ledger, "key": os.path.relpath(KEY, ROOT), "result": os.path.relpath(path, ROOT),
+                      "unstamped_reason": unstamped}, indent=1))
+    if unstamped:
+        print(f"UNSTAMPED ls_board: {unstamped}")  # recover keeps the last lines of the output
+        sys.exit(3)
 
 
 if __name__ == "__main__":

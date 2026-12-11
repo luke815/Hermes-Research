@@ -4,15 +4,24 @@ Sources, no keys needed:
   FRED CSV endpoint  https://fred.stlouisfed.org/graph/fredgraph.csv?id=<ID>
       DTWEXBGS broad dollar index, DFII10 10y real yield, WALCL Fed balance sheet (weekly), SP500, NASDAQCOM, VIXCLS, DGS10
   DefiLlama          https://stablecoins.llama.fi/stablecoincharts/all?stablecoin=<1|2>   (1 = USDT, 2 = USDC) circulating supply
-Writes data/macro/<ID>.csv and data/macro/usdt.json, usdc.json (raw), then merges five daily readings into the dashboard
-file under series.macro_* aligned to the panel dates (forward-filled over weekends), with a units line each:
+Writes data/macro/<ID>.csv and data/macro/usdt.json, usdc.json (raw), then merges the readings into the dashboard
+file under series.macro_* aligned to the dates already in dashboard/data.json, with a units line each (UNITS below).
+A FRED value is carried forward from its last print with no limit (meant for weekends, holidays and WALCL's weekly
+cadence, so a series FRED stops printing keeps its last value; the printed 'last' is after the fill); the
+stablecoin supply is not carried forward:
   macro_stable_supply   USDT + USDC circulating, USD
   macro_dxy             broad dollar index level
   macro_real10          10y real yield, percent
-  macro_spx             S&P 500 close
+  macro_fed_bs          Fed balance sheet, weekly
+  macro_spx, macro_ndx  S&P 500 and Nasdaq closes
   macro_vix             VIX close
+  macro_us10y           10y nominal yield, percent
 Spot BTC ETF flows are NOT here: Farside blocks scripted reads and CoinGlass needs a key (see OBJECTIVE P1).
-Run daily after the panel build. Registered with data_guard.record_write so the health check does not flag the rewrite.
+Run daily after build_data_json. Exit 0 when every source was fetched, 2 when one or more failed (named in
+failed_sources; the previous file is used where there is one), anything else on failure. Raw files are written tmp,
+synced and renamed. The files in data/macro are declared to data_guard against data/macro (its manifest was taken on
+the box on 2026-12-10); a declaration that fails is reported in failed_sources (exit 2), never a dead run.
+dashboard/data.json lives in the dashboard repository and is not declared.
 """
 
 from __future__ import annotations
@@ -22,6 +31,7 @@ import os
 import sys
 import time
 import urllib.request
+from datetime import datetime, timezone
 
 import pandas as pd
 
@@ -41,6 +51,9 @@ def fetch(url, path, timeout=120, tries=3):
     """Download to path with retries; on repeated failure keep yesterday's file and report it, so one slow source
     (FRED timed out on the first scheduled run) does not fail the whole pull."""
     last = None
+    # tmp, synced, renamed: a write cut short (full disk, 2026-11-29) must leave yesterday's file whole, not a
+    # CSV missing its newest rows that the forward fill below would then paper over
+    tmp = f"{path}.{os.getpid()}.tmp"
     for attempt in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "hermes-macro-pull/1.0"})
@@ -48,11 +61,16 @@ def fetch(url, path, timeout=120, tries=3):
                 data = r.read()
             if len(data) < 200:
                 raise RuntimeError(f"{len(data)} bytes")
-            with open(path, "wb") as fh:
+            with open(tmp, "wb") as fh:
                 fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
             return True
         except Exception as exc:  # noqa: BLE001 - any network failure is retried, then reported
             last = exc
+            if os.path.exists(tmp):
+                os.remove(tmp)
             time.sleep(5 * (attempt + 1))
     FAILED.append(f"{os.path.basename(path)}: {type(last).__name__}: {str(last)[:120]}")
     return os.path.exists(path)  # stale file still usable
@@ -113,13 +131,16 @@ def main():
             cur = read(DASH)
             cur.setdefault("series", {}).update(series)
             cur["macro_units"] = UNITS
-            cur.setdefault("meta", {}).setdefault("as_of", {})["macro"] = pd.Timestamp.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+            cur.setdefault("meta", {}).setdefault("as_of", {})["macro"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             write_atomic(DASH, cur)
     except ImportError:  # older checkout without dashboard_io: write in place
         dash["series"].update(series)
         dash["macro_units"] = UNITS
         json.dump(dash, open(DASH, "w"))
-    declare_writes(OUT, DASH)
+    try:
+        declare_writes(OUT, DASH)
+    except (Exception, SystemExit) as exc:  # the files are written; a guard problem is reported, not a dead run
+        FAILED.append(f"data_guard: {exc}")
     last = {k: (v.dropna().index[-1].date().isoformat(), float(v.dropna().iloc[-1])) for k, v in out.items()}
     print(json.dumps({"written": list(series), "last": last, "failed_sources": FAILED, "stale_files_used": [f for f in FAILED]}, default=str))
     if FAILED:

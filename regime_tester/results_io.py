@@ -64,6 +64,13 @@ def payload_sha256(payload):
 
 
 def _describe_input(root, rel):
+    """Size, listing and content hashes of an input file or directory.
+
+    A live writer (append_panel_xs) writes <file>.tmp next to its files and renames
+    it, so a directory walk skips dot files and *.tmp, and a file that vanishes
+    between the listing, the stat and the hash is left out rather than failing
+    the stamp.
+    """
     path = os.path.join(root, rel)
     if os.path.isdir(path):
         listing, content, budget, partial = hashlib.sha256(), hashlib.sha256(), DIR_HASH_BUDGET, False
@@ -71,27 +78,34 @@ def _describe_input(root, rel):
         for dirpath, dirnames, filenames in os.walk(path):
             dirnames.sort()
             for name in sorted(filenames):
-                if name.startswith("."):
+                if name.startswith(".") or name.endswith(".tmp"):
                     continue
                 full = os.path.join(dirpath, name)
-                stat = os.stat(full)
+                try:
+                    stat = os.stat(full)
+                    digest = _sha256_file(full) if stat.st_size <= HASH_LIMIT and budget > 0 else None
+                except FileNotFoundError:
+                    continue
                 relname = os.path.relpath(full, path)
                 files += 1
                 size += stat.st_size
                 listing.update(f"{relname}\t{stat.st_size}\t{stat.st_mtime_ns}\n".encode())
-                if stat.st_size <= HASH_LIMIT and budget > 0:
-                    content.update(_sha256_file(full).encode())
+                if digest is not None:
+                    content.update(digest.encode())
                     budget -= stat.st_size
                 else:
                     partial = True
         return {"path": rel, "kind": "dir", "files": files, "bytes": size, "listing_sha256": listing.hexdigest(),
                 "content_sha256": content.hexdigest(), "content_partial": partial}
     if os.path.isfile(path):
-        stat = os.stat(path)
-        out = {"path": rel, "kind": "file", "bytes": stat.st_size, "mtime_ns": stat.st_mtime_ns}
-        if stat.st_size <= HASH_LIMIT:
-            out["sha256"] = _sha256_file(path)
-        return out
+        try:
+            stat = os.stat(path)
+            out = {"path": rel, "kind": "file", "bytes": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+            if stat.st_size <= HASH_LIMIT:
+                out["sha256"] = _sha256_file(path)
+            return out
+        except FileNotFoundError:
+            pass
     return {"path": rel, "kind": "missing"}
 
 
@@ -176,6 +190,8 @@ def write_result(name, payload, *, inputs=(), date=None, path=None, root=ROOT, a
     tmp = f"{out}.{os.getpid()}.tmp"
     with open(tmp, "w") as handle:
         json.dump(body, handle, indent=1, allow_nan=False)
+        handle.flush()
+        os.fsync(handle.fileno())  # the 2026-11-29 full disk truncated files renamed in without a sync
     os.replace(tmp, out)
     ledger = _ledger_path(root)
     os.makedirs(os.path.dirname(ledger), exist_ok=True)

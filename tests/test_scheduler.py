@@ -67,6 +67,13 @@ class FailedJob(unittest.TestCase):
         scheduler.already_ran = lambda job, n: False
         scheduler.due = lambda job, n: job["name"] == "health"
         scheduler.JOBS = [{"name": "health", "at": ":05", "script": None}]
+        # Kept off the real repo: on the box this ran the real audit and fetch, and post_on_change read and rewrote
+        # the real ops/health_last.json and posted to Telegram. With RESULTS in a temp dir failed_jobs sees no
+        # failures, so a standing '<job>: failed' went out as 'health cleared' and came back next hour as new.
+        scheduler.ROOT = self.tmp.name
+        scheduler.COUNTER = os.path.join(self.tmp.name, "no_counter.json")
+        scheduler.health = lambda n: {"problems": ["x broke"]}
+        scheduler.post = lambda text: {"posted": True}
         try:
             scheduler.cycle(None)
         finally:

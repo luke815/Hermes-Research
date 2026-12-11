@@ -6,12 +6,20 @@ research notes settled on after dropping the noisy 12.5 and 15 thresholds.
 """
 
 import json
+import os
 from pathlib import Path
 
 import pandas as pd
 
 RAW = Path(__file__).resolve().parent.parent / "data" / "raw"
 OUT = Path(__file__).resolve().parent.parent / "data" / "panel.csv"
+# Exact names, as build_data_json reads them. A glob such as coinalyze_ohlcv*.json
+# also took in coinalyze_ohlcv_1h.json (hourly, ends 2026-11-03), which sorts after
+# the daily file, so its 00:00 bar overrode the daily close and its extra tokens
+# joined the alt basket.
+OI_FILE = "coinalyze_open-interest-history.json"
+PRICE_FILE = "coinalyze_ohlcv-history.json"
+FUNDING_FILE = "coinalyze_funding-rate-history.json"
 
 
 def load_coinalyze(blob: str, field: str) -> pd.DataFrame:
@@ -47,19 +55,39 @@ def load_basis(token: str) -> pd.Series:
     return series.rename(f"basis_{token.lower()}")
 
 
-def build() -> pd.DataFrame:
-    oi = load_coinalyze("coinalyze_open-interest*.json", "c")
-    price = load_coinalyze("coinalyze_ohlcv*.json", "c")
-    funding = load_coinalyze("coinalyze_funding*.json", "c")
+def load_inputs() -> dict:
+    """The three Coinalyze frames build() combines, read once."""
+    return {
+        "oi": load_coinalyze(OI_FILE, "c"),
+        "price": load_coinalyze(PRICE_FILE, "c"),
+        "funding": load_coinalyze(FUNDING_FILE, "c"),
+    }
+
+
+def input_ends(inputs: dict) -> dict:
+    """Last bar of BTC price, funding and OI, so a stale panel names the input that lags."""
+    def end(frame):
+        last = frame["BTC"].last_valid_index() if "BTC" in frame else None
+        return None if last is None else last.date().isoformat()
+
+    return {"btc_price": end(inputs["price"]), "btc_funding": end(inputs["funding"]), "btc_oi": end(inputs["oi"])}
+
+
+def build(inputs=None) -> pd.DataFrame:
+    inputs = inputs or load_inputs()
+    oi, price, funding = inputs["oi"], inputs["price"], inputs["funding"]
 
     total_oi = oi.sum(axis=1)
     alt_oi = oi.drop(columns="BTC").sum(axis=1)
     spread = ((alt_oi - oi["BTC"]) / total_oi).rename("oi_spread")
 
     # OI-weighted funding across the alt basket. BTC and ETH funding are perps.
+    # An alt with OI but no funding that day leaves the weights as well as the
+    # sum, and a day with no alt funding at all is a gap, not 0.
     alt_weights = oi.drop(columns=["BTC", "ETH"])
-    alt_fund = funding.drop(columns=["BTC", "ETH"]).reindex(alt_weights.index)
-    weighted = (alt_fund * alt_weights).sum(axis=1) / alt_weights.sum(axis=1)
+    alt_fund = funding.drop(columns=["BTC", "ETH"]).reindex(index=alt_weights.index, columns=alt_weights.columns)
+    paired = alt_weights.where(alt_fund.notna())
+    weighted = (alt_fund * paired).sum(axis=1, min_count=1) / paired.sum(axis=1, min_count=1)
     alt_funding = weighted.rename("alt_funding")
 
     btc_share = (oi["BTC"] / total_oi).rename("btc_oi_share")
@@ -76,26 +104,71 @@ def build() -> pd.DataFrame:
         load_basis("ETH"),
     ], axis=1).sort_index()
 
-    # equal-weight alt basket price, for scoring the regime against the market
+    # equal-weight alt basket price, for scoring the regime against the market.
+    # fill_method=None, stated rather than left to the pandas version: a missing
+    # close is not carried forward, so an alt drops out of the mean on a missing
+    # day and the day after, and for good once its series ends, instead of
+    # counting as 0%. That is pandas 3's only rule; pandas 2 padded by default.
     alt_prices = price.drop(columns=["BTC", "ETH"])
-    panel["alt_price"] = (1 + alt_prices.pct_change().mean(axis=1).fillna(0)).cumprod()
+    panel["alt_price"] = (1 + alt_prices.pct_change(fill_method=None).mean(axis=1).fillna(0)).cumprod()
 
     # dispersion: how far apart the alts are moving. High dispersion preceded
     # stronger alt returns in both halves and is only moderately tied to momentum.
-    panel["dispersion_14"] = alt_prices.pct_change(14).std(axis=1)
+    panel["dispersion_14"] = alt_prices.pct_change(14, fill_method=None).std(axis=1)
     # only rows where price and funding are both present; a partial day is not a day
-    return panel.dropna(subset=["btc_price", "btc_funding"])
+    panel = panel.dropna(subset=["btc_price", "btc_funding"])
+    return drop_partial_tail(panel, {"oi": oi, "alt_price": alt_prices, "alt_funding": alt_fund})
+
+
+def drop_partial_tail(panel: pd.DataFrame, coverage: dict, share: float = 0.8, lookback: int = 8) -> pd.DataFrame:
+    """Drop trailing days whose alt coverage collapsed: a refresh that landed BTC and ETH but not yet the alts.
+
+    scripts/refresh_coinalyze.py saves BTC and ETH first and the alts in later chunks, so a run cut short can leave
+    the newest day with BTC price and funding (the row gate above) and few or no alts. Kept, that day would book the
+    alt basket at 0%, and oi_spread and btc_oi_share over BTC and ETH alone: values nobody observed. A trailing day
+    is dropped while any input's count of names with data falls below `share` of its median over the `lookback`
+    days before it. Only the tail is touched, so history never changes; the panel simply ends at the last complete
+    day, its age shows the lag, and the next refresh brings the day back.
+    """
+    counts = {name: frame.notna().sum(axis=1).reindex(panel.index, fill_value=0) for name, frame in coverage.items()}
+    end = len(panel)
+    while end > lookback:
+        at = panel.index[end - 1]
+        partial = False
+        for count in counts.values():
+            usual = count.iloc[end - 1 - lookback:end - 1].median()
+            if pd.notna(usual) and usual > 0 and count.loc[at] < share * usual:
+                partial = True
+        if not partial:
+            break
+        end -= 1
+    return panel.iloc[:end]
+
+
+def main(today=None) -> None:
+    """Write data/panel.csv (tmp, synced, renamed), then exit 1 with STALE when it ends over two days ago."""
+    from datetime import datetime, timezone
+    inputs = load_inputs()
+    panel = build(inputs)
+    tmp = OUT.with_name(f"{OUT.name}.{os.getpid()}.tmp")  # per process, so two builds cannot share one tmp
+    try:
+        with open(tmp, "w", newline="") as handle:
+            panel.to_csv(handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        tmp.replace(OUT)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    today = today or datetime.now(timezone.utc).date()
+    last = panel.dropna(subset=["btc_price"]).index.max().date()
+    age = (today - last).days
+    # recover keeps the last lines of the output, so both lines name every input's end
+    ends = ", ".join(f"{name} {day}" for name, day in input_ends(inputs).items())
+    print(f"today {today}  panel ends {last}  age {age} days  inputs end: {ends}")
+    if age > 2:
+        raise SystemExit(f"STALE: panel is {age} days behind ({ends})")
 
 
 if __name__ == "__main__":
-    from datetime import datetime, timezone
-    panel = build()
-    tmp = OUT.with_suffix(".csv.tmp")
-    panel.to_csv(tmp)
-    tmp.replace(OUT)
-    today = datetime.now(timezone.utc).date()
-    last = panel.dropna(subset=["btc_price"]).index.max().date()
-    age = (today - last).days
-    print(f"today {today}  panel ends {last}  age {age} days")
-    if age > 2:
-        raise SystemExit(f"STALE: panel is {age} days behind")
+    main()

@@ -3,33 +3,56 @@
 One page. When something is wrong, the answer is in here or in a script, not in an improvised command.
 
 ## The interpreter
-The box's default python3 has no pandas. Every command below uses the interpreter named in ops/python_path.
-If that file does not exist, run `python3 scripts/recover.py --check` once: it finds an interpreter with pandas,
-re-launches itself under it and writes the file.
+The box's default python3 (/opt/hermes/.venv/bin/python3) has no pandas of its own. Every command runs through the
+launcher, from the repo root: `sh scripts/py scripts/<name>.py [args]`. Never python3, never $(cat ops/python_path).
+- scripts/py uses the interpreter named in ops/python_path while it imports pandas (2 or later) and numpy. When the
+  file is missing, empty or names one that does not, it runs `scripts/recover.py --find-python` (stdlib only, any
+  python3), which searches, verifies in a fresh process and rewrites the file. A wrong file costs one search.
+- A candidate passes in a fresh shell's environment (tier 1, preferred) or with PYTHONUSERBASE=/opt/data/.local
+  added (tier 2, what scripts/py sets; it names the value it added in HERMES_USERBASE_ADDED, so a search started
+  under scripts/py still tests tier 1 without it). An interpreter that imports pandas only because PYTHONPATH
+  happens to be set is never recorded. `HERMES_PY=/path` is tried first.
+- An hourly run under an interpreter without pandas (an old prompt's $(cat ops/python_path)) still restarts dead
+  daemons, then runs `recover.py --find-python` to rewrite ops/python_path, and says so on its line.
+- ops/python_path is box state: gitignored, never committed. recover.py stops tracking it if a checkout still does
+  (one commit holding only that removal); the file stays on disk.
+- Exit 127 with a line starting "scripts/py:" means no interpreter on the box imports pandas: tell the owner.
 
 ## Something is down, stale or unclear
-    $(cat ops/python_path) scripts/recover.py --check     # read only: repos behind, disk, keys present, registry, daemons, panel
-    $(cat ops/python_path) scripts/recover.py             # repair: merge GitHub, restart, refresh, rebuild, push
+    sh scripts/py scripts/recover.py --check     # read only: repos behind, disk, keys present, registry, daemons, panel
+    sh scripts/py scripts/recover.py             # repair: merge GitHub, restart, refresh, rebuild, push
 Each step prints one OK or FAIL line; the last line is SUMMARY. Post those lines; do not paraphrase them.
-Exit 0 means the panel is at most two days old and both repos pushed.
+Exit 0 means the panel is at most two days old and both repos pushed. The record results/<date>_recover.json names
+the run's interpreter, the jobs' interpreter and its tier, and how the run reached pandas (PYTHONPATH set or not,
+PYTHONUSERBASE, HOME, user site), and is committed again with the push results once both pushes succeed.
 
 ## What the steps fix, and what they cannot
-- Daemons dead: procmgr supervise restarts everything in ops/daemons.json. A supervisor or scheduler still running
-  code older than the checkout is restarted too. If the registry is empty or unreadable it is restored from
-  ops/daemons.default.json, which procmgr writes beside every good save; commit it whenever it changes.
-- Panel stale: the committed pullers fetch only the missing days. A Coinalyze 429 is retried four times, two minutes
-  apart. When the panel is more than two days old, hourly_health.py starts recover.py in the background (at most
-  every six hours; log ops/logs/recover.log; `recover.py --last` prints how it ended). recover.py holds a lock, so two
-  runs never overlap, and the scheduler skips its own pullers while one runs.
+- Daemons dead: procmgr supervise restarts everything in ops/daemons.json. A daemon whose Python code changed since
+  it started is restarted onto the new code; the supervisor and the scheduler are restarted whenever HEAD moved. If
+  the registry is empty or unreadable it is restored from ops/daemons.default.json, which procmgr writes beside every
+  good save; commit it whenever it changes.
+- Panel stale: the committed pullers fetch only the missing days. refresh_coinalyze.py paces itself against the
+  vendor, waits for its own lock, and exits 75 with a SUMMARY line naming what is still behind; that is a FAIL line.
+  A pull still stopped after its last retry is a FAIL line too, whatever its exit code; it never reads OK.
+- Catch-up: hourly_health.py starts recover.py in the background when the panel is more than two days old or
+  unreadable, when a required column (btc/eth price and funding, alt price and funding, oi_spread, btc_oi_share) is
+  blank on its last day, or when ops/coinalyze_status.json has said "behind" for more than 30 minutes. At most every
+  six hours, counted only from a start that worked; log ops/logs/recover.log; `sh scripts/py scripts/recover.py --last`
+  prints how it ended. recover.py holds a lock, so two runs never overlap, and the scheduler skips its own pullers
+  while one runs.
+- WARN source_lag=col:date on the hourly line: that column is blank on the panel's last day and the date is its last
+  value. It is a source with no live producer (basis_btc and basis_eth since 2026-11-28), not a failure: nothing is
+  filled, heat does not use it, and no refresh can fill it. It is posted once when it changes.
 - GitHub behind or ahead: merged, never reset or forced. A conflict is aborted and reported, except on
   dashboard/data.json, where the box's freshly built copy wins.
 - Push rejected: the repo is merged with GitHub once and pushed again.
 - It cannot fix: a missing key (GITHUB_TOKEN, COINALYZE_API_KEY, LAEVITAS_API_KEY in /opt/data/.env), a full disk,
-  or a vendor outage. The keys line and the disk line say which; tell the owner and stop.
+  a vendor outage, or a box with no interpreter that imports pandas. The keys, disk and interpreter lines say which;
+  tell the owner and stop.
 
 ## After a pull request is merged on GitHub
 Nothing by hand: the research job's step 1 sees the box is behind and runs recover.py, which merges and restarts the
-long-running daemons that are on old code. To do it at once: `$(cat ops/python_path) scripts/recover.py`.
+long-running daemons that are on old code. To do it at once: `sh scripts/py scripts/recover.py`.
 
 ## Never
 - Pull data by hand (MCP or curl) to patch a failed puller. Report the puller's FAIL line instead.
@@ -38,12 +61,16 @@ long-running daemons that are on old code. To do it at once: `$(cat ops/python_p
   (scripts/push.py), never in a URL or on a command line.
 - Reset, force-push or delete a branch on either repo.
 - Write a note script. A note is one line in research/log.md.
+- Hand-write ops/python_path or any file under ops/manifests. scripts/py and recover.py --find-python write the
+  first; data_guard.py writes the second.
 
 ## Disk
 The disk filled on 2026-11-29 and took the daemons and the registry with it. recover.py prints usage and the largest
 directories; FAIL at 80 percent. Pruning is the owner's decision: post the list, do not delete.
 
 ## The scheduled jobs
-Their prompts are in ops/cron/. Install them verbatim with the Hermes cron tool, replacing the old ones:
-regime-hourly (every hour at :40), regime-daily-refresh (06:35 UTC), regime-research (08:00 and 20:00 UTC, not paused).
-The hourly job posts only when its script's last line starts with POST, so a quiet channel means nothing changed.
+Their prompts are in ops/cron/ and every command in them goes through scripts/py. Install them verbatim with the
+Hermes cron tool, replacing the old ones: regime-hourly (every hour at :40), regime-daily-refresh (06:35 UTC),
+regime-research (08:00 and 20:00 UTC, not paused). An installed prompt that still says $(cat ops/python_path) is an
+old one. The hourly job posts only when its script's last line starts with POST, so a quiet channel means nothing
+changed.
