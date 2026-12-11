@@ -500,6 +500,9 @@ def refresh() -> None:
     run("panel", [sys.executable, "-m", "regime_tester.panel"], timeout=600)
     record_panel_end(before)
     run("heat", script("rebuild_dashboard.py"), timeout=900)
+    # the newest heat day's forecast row into research/ledger.csv (box-only, written tmp, synced and renamed), before
+    # data_json scores the ledger onto the page
+    run("ledger", script("append_ledger.py"), timeout=120)
     run("data_json", script("build_data_json.py"), timeout=900)
     run("derivatives_key", script("build_derivatives_key.py"), timeout=600)
     run("heat_stats", script("build_heat_stats.py"), timeout=600, ok_codes=(0, 3))  # 3: panel stale, said above

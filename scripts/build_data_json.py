@@ -328,24 +328,40 @@ def data_health(dates, series=None):
     return rows
 
 
+# The research job's one-line note per run ("2026-12-11 N0: ..."), written under the last heading with no heading
+# of its own
+NOTE_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}) [A-Z][A-Za-z0-9]*:.*(?:\n|$)", re.M)
+
+
 def research_rows():
+    """The last 30 log entries in file order, newest first.
+
+    An entry is a '## ' heading with the text under it, or a one-line dated note. A note is its own row (what is
+    the line, why is empty) and is cut out of the heading above it, which used to swallow it into its body and cut
+    it at 600 characters, so the newest notes never showed.
+    """
     text = (ROOT / "research" / "log.md").read_text()
     heads = list(re.finditer(r"^## (.+)$", text, re.M))
-    rows = []
+    entries = []
     for i, match in enumerate(heads):
         start = match.end()
         end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
-        body = text[start:end].strip().replace("\n", " ")
+        body = NOTE_LINE.sub("", text[start:end]).strip().replace("\n", " ")
         title = match.group(1)
         date = title[:10]
-        rows.append({
+        entries.append((match.start(), {
             "date": date,
             "decision": (decision_of(title)
                          or decision_of(body[:600], prereg="verdict" not in title.lower())
                          or "note"),
             "what": title,
             "why": body[:600],
-        })
+        }))
+    for note in NOTE_LINE.finditer(text):
+        line = note.group(0).strip()
+        entries.append((note.start(), {"date": note.group(1), "decision": decision_of(line) or "note",
+                                       "what": line, "why": ""}))
+    rows = [row for _, row in sorted(entries, key=lambda entry: entry[0])]
     return list(reversed(rows[-30:]))
 
 
@@ -542,9 +558,13 @@ def score_ledger(rows, dates, btc, horizon=HORIZON):
 
 
 def job_line(now, panel_end):
-    """Status from the panel's actual age, not a hard-coded 'OK age=1d'."""
+    """Status from the panel's actual age, not a hard-coded 'OK age=1d'.
+
+    OK only at one day: yesterday's close is the newest a daily panel can have. Two days is LAG (the top bar's dot
+    is amber then, and this line said OK), more is STALE.
+    """
     age = (datetime.fromisoformat(now[:10]) - datetime.fromisoformat(panel_end)).days
-    status = "OK" if age <= 2 else "STALE"
+    status = "OK" if age <= 1 else "LAG" if age == 2 else "STALE"
     return {
         "name": "regime-daily-refresh",
         "last_run": now,
@@ -697,7 +717,9 @@ def main() -> None:
         "backlog": backlog_rows(),
         "jobs": [job_line(now, last)],
     }
-    update_keys(OUT, payload, stamp=now)
+    # series is replaced whole, so macro_pull's series.macro_* would vanish until it runs again; update_keys copies
+    # them over from the file under its lock, re-aligned by date (a new day is null until macro_pull writes it)
+    update_keys(OUT, payload, stamp=now, keep_series_prefix="macro_")
     print(f"wrote {OUT} bytes {OUT.stat().st_size} panel_end {last} series {len(series) - 1} dates {length}")
 
 

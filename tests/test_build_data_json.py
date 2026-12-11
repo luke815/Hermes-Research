@@ -1,9 +1,13 @@
 """The dashboard builders: ledger scored forward, backlog as objects, honest readings."""
 
+import inspect
+import io
+import json
 import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -108,6 +112,8 @@ def test_derivatives_block_has_both_assets():
 def test_job_line_reports_real_age():
     ok = b.job_line("2026-11-17T05:43:29Z", "2026-11-16")
     assert ok["status"] == "OK" and ok["age_days"] == 1
+    lag = b.job_line("2026-11-17T05:43:29Z", "2026-11-15")
+    assert lag["status"] == "LAG" and lag["age_days"] == 2
     stale = b.job_line("2026-11-17T05:43:29Z", "2026-11-10")
     assert stale["status"] == "STALE" and "age=7d" in stale["line"]
 
@@ -177,3 +183,97 @@ class CoverageNote(unittest.TestCase):
         # nothing on disk: no invented date, and a missing source is a lag
         self.assertTrue(all(r["last"] is None and r["raw_last"] is None for r in rows.values()))
         self.assertTrue(all(r["status"] == "lag" for r in rows.values()))
+
+
+class JobLineAge(unittest.TestCase):
+    """Dashboard audit 2026-12-11 item 20: a two-day-old panel said OK while the top bar's dot was amber."""
+
+    def test_ok_only_at_one_day_lag_at_two_stale_after(self):
+        now = "2026-12-11T06:50:23Z"
+        for panel_end, status in (("2026-12-10", "OK"), ("2026-12-09", "LAG"), ("2026-12-08", "STALE")):
+            line = b.job_line(now, panel_end)
+            self.assertEqual(line["status"], status, panel_end)
+            self.assertTrue(line["line"].startswith(f"STATUS {status} regime-daily-refresh panel_end={panel_end}"))
+
+
+class ResearchLogNotes(unittest.TestCase):
+    """Dashboard audit item 17: the research job's one-line dated notes were swallowed into the heading above."""
+
+    LOG = ("# Research log\n\n"
+           "## 2026-11-28 daily refresh row count\n\nrows 2,489.\n\n"
+           "## 2026-11-29, verdict: weekly round\n\nDecision: all three rejected, none admitted.\n"
+           "W38 is the same signal as btc_trend_stretch counted twice.\n"
+           "2026-12-10 N0: panel ends 2026-12-09 (results/2026-12-10_n0_state.json).\n"
+           "2026-12-11 N0: hosted panel_end 2026-12-09, not yesterday; daemons 14 alive.")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        (Path(self.tmp.name) / "research").mkdir()
+        (Path(self.tmp.name) / "research" / "log.md").write_text(self.LOG)
+        self.patch = mock.patch.object(b, "ROOT", Path(self.tmp.name))
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def test_a_dated_note_is_its_own_row_and_leaves_the_heading(self):
+        rows = b.research_rows()
+        self.assertEqual([r["date"] for r in rows], ["2026-12-11", "2026-12-10", "2026-11-29", "2026-11-28"])
+        self.assertEqual(rows[0]["what"], "2026-12-11 N0: hosted panel_end 2026-12-09, not yesterday; daemons 14 alive.")
+        self.assertEqual(rows[0]["why"], "")
+        self.assertEqual(rows[0]["decision"], "ops")  # "daemons" in the line, as the decision words read it
+        self.assertEqual(rows[1]["decision"], "note")
+        verdict = rows[2]
+        self.assertEqual(verdict["what"], "2026-11-29, verdict: weekly round")
+        self.assertNotIn("N0:", verdict["why"])
+        self.assertTrue(verdict["why"].endswith("counted twice."), verdict["why"])
+        self.assertEqual(verdict["decision"], "rejected")
+
+    def test_the_last_thirty_count_notes_in_file_order(self):
+        notes = "".join(f"2026-12-{d:02d} N0: note {d}.\n" for d in range(1, 31))
+        (Path(self.tmp.name) / "research" / "log.md").write_text(self.LOG + "\n" + notes)
+        rows = b.research_rows()
+        self.assertEqual(len(rows), 30)
+        self.assertEqual(rows[0]["what"], "2026-12-30 N0: note 30.")
+        # 34 entries: the two headings and the first two notes are the oldest four in the file, so they drop out
+        self.assertEqual(rows[-1]["what"], "2026-12-01 N0: note 1.")
+        self.assertFalse(any(r["date"] in ("2026-11-28", "2026-11-29") for r in rows))
+
+    def test_the_committed_log_shows_its_newest_note_as_a_row(self):
+        notes = [m.group(0).strip() for m in b.NOTE_LINE.finditer((REPO / "research" / "log.md").read_text())]
+        if not notes:
+            self.skipTest("no dated note in research/log.md")
+        with mock.patch.object(b, "ROOT", REPO):
+            rows = b.research_rows()
+        self.assertIn(notes[-1], [r["what"] for r in rows])
+        self.assertFalse(any(notes[-1] in r["why"] for r in rows))
+
+
+class MacroSeriesCarried(unittest.TestCase):
+    """Dashboard audit item 21: the rebuild replaces series whole; macro_pull's macro_* are carried under the lock."""
+
+    def test_main_asks_update_keys_to_keep_macro_series(self):
+        src = inspect.getsource(b.main)
+        self.assertIn('update_keys(OUT, payload, stamp=now, keep_series_prefix="macro_")', src)
+
+
+class UniverseRankAsOf(unittest.TestCase):
+    """Dashboard audit item 14: the ranking was stamped with the wall-clock day, whatever the age of its closes."""
+
+    def test_as_of_is_the_last_btc_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            panel = Path(tmp, "data", "panel_xs")
+            panel.mkdir(parents=True)
+            idx = days(120, start="2026-08-12")  # ends 2026-12-09
+            pd.DataFrame({"date": idx, "close": [100.0 + i for i in range(120)]}).to_csv(
+                panel / "binance_BTCUSDT.csv", index=False)
+            pd.DataFrame({"date": idx, "close": [1.0 + i / 10 for i in range(120)], "funding_rate": 0.0001}).to_csv(
+                panel / "binance_SOLUSDT.csv", index=False)
+            Path(tmp, "data", "book_universe.json").write_text(json.dumps(
+                {"rows": [{"base": "SOL", "oi_usd": 5e8, "volume_24h": 5e8}]}))
+            key = Path(tmp, "keys", "universe_rank.json")
+            with mock.patch.object(u, "ROOT", tmp), mock.patch.object(u, "PANEL", str(panel)), \
+                    mock.patch.object(u, "KEY", str(key)), redirect_stdout(io.StringIO()):
+                u.main()
+            self.assertEqual(json.loads(key.read_text())["as_of"], "2026-12-09")

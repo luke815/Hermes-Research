@@ -1,0 +1,238 @@
+"""refill_panel_xs fills the interior holes append_panel_xs never asks for again (dashboard audit 2026-12-11, item 13).
+
+The 2026-11-29..12-08 outage left a hole behind newer rows in data/panel_xs. The refill asks only for days a live
+file lacks between its first and last rows, adds them through append_panel_xs.write_rows (rows already there kept
+as read, nothing invented for a day with no bar), declares exactly the files it wrote, and stops on the budget or
+on errors in a row so a second run asks for what is left. No network: the getter is a fake.
+"""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+sys.path.insert(0, REPO)
+sys.path.insert(0, os.path.join(REPO, "scripts"))
+
+import pandas as pd  # noqa: E402
+
+import append_panel_xs as ap  # noqa: E402
+import data_guard  # noqa: E402
+import refill_panel_xs as rf  # noqa: E402
+
+HEADER = "date,close,high,low,volume_base,volume_usd,funding_rate,oi_usd\n"
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as handle:
+        handle.write(text)
+
+
+def read(path):
+    with open(path) as handle:
+        return handle.read()
+
+
+def ms(day):
+    return int(datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def bar(day, close):
+    return [ms(day), "1", "9", "0.5", close, "3", 0, "4"]
+
+
+def row(day, close):
+    return f"{day},{close},2.0,0.5,1.0,10.0,0.0003,50000000.0\n"
+
+
+class FakeGuard:
+    """Stands in for data_guard.record_write and keeps each call."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, rel, files, reason, root=None, manifests=None):
+        self.calls.append((rel, list(files), reason))
+        return {"declared": len(files)}
+
+    @property
+    def files(self):
+        return [name for _rel, files, _reason in self.calls for name in files]
+
+
+class Refill(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.panel = os.path.join(self.root, "panel_xs")
+        os.makedirs(self.panel)
+        self.guard = FakeGuard()
+        self.patches = [mock.patch.object(ap, "PANEL", self.panel),
+                        mock.patch.object(ap, "UNIVERSE", os.path.join(self.root, "universe.csv")),
+                        mock.patch.object(data_guard, "record_write", self.guard)]
+        for p in self.patches:
+            p.start()
+            self.addCleanup(p.stop)
+        write(ap.UNIVERSE, "exchange,symbol,delisted\nbinance,AAAUSDT,0\nbinance,BBBUSDT,0\nbinance,CCCUSDT,0\n"
+                           "binance,NEWUSDT,0\nbinance,OLDUSDT,1\n")
+        self.aaa = HEADER + row("2026-12-01", 1.0) + row("2026-12-02", 1.1) + row("2026-12-06", 1.5) + row("2026-12-07", 1.6)
+        self.bbb = HEADER + row("2026-12-06", 2.0) + row("2026-12-07", 2.1)
+        self.ccc = HEADER + row("2026-12-01", 3.0) + row("2026-12-04", 3.3)
+        self.old = HEADER + row("2026-11-01", 4.0) + row("2026-11-05", 4.4)
+        for name, text in (("AAAUSDT", self.aaa), ("BBBUSDT", self.bbb), ("CCCUSDT", self.ccc), ("OLDUSDT", self.old)):
+            write(os.path.join(self.panel, f"binance_{name}.csv"), text)
+        self.urls = []
+
+    def getter(self, url, timeout=30):
+        self.urls.append(url)
+        if "AAAUSDT" in url:  # 12-03 and 12-04 exist, 12-05 does not; a bar off midnight and one after the hole are dropped
+            return json.dumps([bar("2026-12-03", "1.2"), [ms("2026-12-03") + 3600000, "1", "1", "1", "7", "1", 0, "1"],
+                               bar("2026-12-04", "1.3"), bar("2026-12-06", "9.9")])
+        return "[]"  # CCC: the vendor has no bar for its hole
+
+    def test_holes_are_filled_from_the_vendor_and_nothing_else_moves(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            out = rf.refill(getter=self.getter)
+        symbols = [u.split("symbol=")[1].split("&")[0] for u in self.urls]
+        self.assertEqual(symbols, ["AAAUSDT", "CCCUSDT"])  # BBB has no hole, NEW has no file, OLD is delisted
+        self.assertIn(f"startTime={ms('2026-12-03')}&endTime={ms('2026-12-06') - 1}&limit=3", self.urls[0])
+        frame = pd.read_csv(os.path.join(self.panel, "binance_AAAUSDT.csv"))
+        self.assertEqual(frame["date"].tolist(), ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04",
+                                                  "2026-12-06", "2026-12-07"])
+        self.assertEqual(frame["close"].tolist(), [1.0, 1.1, 1.2, 1.3, 1.5, 1.6])  # each bar under its own day
+        added = frame[frame["date"].isin(["2026-12-03", "2026-12-04"])]
+        self.assertTrue(added[["funding_rate", "oi_usd"]].isna().all().all())  # a kline has neither: left empty
+        self.assertEqual(frame.loc[frame["date"] == "2026-12-06", "funding_rate"].tolist(), [0.0003])
+        for name, text in (("BBBUSDT", self.bbb), ("CCCUSDT", self.ccc), ("OLDUSDT", self.old)):
+            self.assertEqual(read(os.path.join(self.panel, f"binance_{name}.csv")), text, name)
+        self.assertFalse(os.path.exists(os.path.join(self.panel, "binance_NEWUSDT.csv")))
+        self.assertEqual(self.guard.files, ["binance_AAAUSDT.csv"])
+        self.assertEqual(self.guard.calls[0][0], "data/panel_xs")
+        self.assertIn("refill_panel_xs", self.guard.calls[0][2])
+        self.assertEqual((out["holes"], out["days_missing"], out["calls"], out["days_added"], out["files_written"]),
+                         (2, 5, 2, 2, 1))
+        self.assertEqual(out["no_bar"], ["CCCUSDT 2026-12-02..2026-12-03"])
+        self.assertEqual(out["partial"], ["AAAUSDT 2026-12-03..2026-12-05: 1 of 3 days no bar"])
+        self.assertIsNone(out["stopped"])
+
+        # a second dry run lists only what the vendor had no bar for, and makes no call
+        calls = len(self.urls)
+        again = rf.refill(getter=self.getter, dry_run=True)
+        self.assertEqual(len(self.urls), calls)
+        self.assertEqual(again["first_holes"], ["AAAUSDT 2026-12-05..2026-12-05", "CCCUSDT 2026-12-02..2026-12-03"])
+        self.assertEqual(again["days_missing"], 3)
+
+    def test_since_and_until_bound_the_holes(self):
+        out = rf.refill(getter=self.getter, since="2026-12-04", until="2026-12-05", dry_run=True)
+        self.assertEqual(out["first_holes"], ["AAAUSDT 2026-12-04..2026-12-05"])
+        self.assertEqual(self.urls, [])
+        self.assertEqual(rf.holes({"2026-01-01", "2026-01-05"}), [("2026-01-02", "2026-01-04")])
+        self.assertEqual(rf.holes({"2026-01-01", "2026-01-05"}, since="2026-01-04"), [("2026-01-04", "2026-01-04")])
+        self.assertEqual(rf.holes({"2026-01-01", "2026-01-05"}, until="2026-01-02"), [("2026-01-02", "2026-01-02")])
+        self.assertEqual(rf.holes({"2026-01-01"}), [])
+        self.assertEqual(rf.holes(set()), [])
+
+    def test_a_long_hole_is_asked_in_pages(self):
+        self.assertEqual(rf.pieces("2020-01-01", "2024-02-08"), [("2020-01-01", "2024-02-08")])  # 1,500 days: one call
+        spans = rf.pieces("2020-01-01", "2024-02-09")  # 1,501 days
+        self.assertEqual(spans, [("2020-01-01", "2024-02-08"), ("2024-02-09", "2024-02-09")])
+        self.assertEqual(rf.pieces("2026-12-03", "2026-12-03"), [("2026-12-03", "2026-12-03")])
+
+    def test_errors_in_a_row_stop_the_run_and_write_nothing(self):
+        names = [f"N{i}USDT" for i in range(6)]
+        write(ap.UNIVERSE, "exchange,symbol,delisted\n" + "".join(f"binance,{s},0\n" for s in names))
+        for s in names:
+            write(os.path.join(self.panel, f"binance_{s}.csv"), HEADER + row("2026-12-01", 1.0) + row("2026-12-03", 1.0))
+
+        def down(url, timeout=30):
+            self.urls.append(url)
+            raise OSError("HTTP Error 418: I'm a teapot")
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            out = rf.refill(getter=down)
+        self.assertEqual(len(self.urls), ap.BREAK_AFTER)  # a few requests, not one per name
+        self.assertIn("errors in a row", out["stopped"])
+        self.assertEqual((out["failed"], out["days_added"], self.guard.calls), (ap.BREAK_AFTER, 0, []))
+        self.assertEqual(out["no_bar"], [])  # a failed call is not "no bar"
+
+    def test_a_single_failed_call_is_named_and_the_run_asks_to_be_run_again(self):
+        def flaky(url, timeout=30):
+            self.urls.append(url)
+            if "AAAUSDT" in url:
+                raise OSError("timed out")
+            return "[]"
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            out = rf.refill(getter=flaky)
+        self.assertIsNone(out["stopped"])  # one error, then a good call: not a stop
+        self.assertEqual(out["failed"], 1)
+        self.assertEqual(out["failed_runs"], ["AAAUSDT 2026-12-03..2026-12-05: timed out"])
+        self.assertEqual(out["no_bar"], ["CCCUSDT 2026-12-02..2026-12-03"])  # the failed hole is not a no-bar run
+        with mock.patch.object(rf, "refill", return_value=out), \
+                mock.patch.object(rf, "record", return_value=("results/x.json", None)), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(rf.main([]), 75)  # exit 0 would read as done with the hole still open
+        self.assertIn("FAILED refill_panel_xs", printed.getvalue())
+
+    def test_every_no_bar_run_is_named_past_the_dry_run_cut(self):
+        names = [f"N{i:02d}USDT" for i in range(rf.SHOW + 5)]
+        write(ap.UNIVERSE, "exchange,symbol,delisted\n" + "".join(f"binance,{s},0\n" for s in names))
+        for s in names:
+            write(os.path.join(self.panel, f"binance_{s}.csv"), HEADER + row("2026-12-01", 1.0) + row("2026-12-03", 1.0))
+        with contextlib.redirect_stdout(io.StringIO()):
+            out = rf.refill(getter=lambda url, timeout=30: "[]")
+        self.assertEqual(out["no_bar_runs"], len(names))
+        self.assertEqual(len(out["no_bar"]), len(names))  # the record names each hole left open, not the first 40
+        self.assertEqual(len(rf.refill(dry_run=True)["first_holes"]), rf.SHOW)
+
+    def test_the_budget_saying_stop_ends_the_run(self):
+        def stop(url, timeout=30):
+            self.urls.append(url)
+            raise ap.BudgetStop("shared allowance full, retry in 30s")
+
+        out = rf.refill(getter=stop)
+        self.assertEqual(len(self.urls), 1)
+        self.assertEqual(out["stopped"], "shared allowance full, retry in 30s")
+        self.assertEqual(read(os.path.join(self.panel, "binance_AAAUSDT.csv")), self.aaa)
+
+    def test_a_file_without_a_date_column_is_left_alone(self):
+        path = os.path.join(self.panel, "binance_BBBUSDT.csv")
+        text = "Date,close\n2026-12-01,1\n2026-12-05,2\n"
+        write(path, text)
+        with contextlib.redirect_stdout(io.StringIO()):
+            out = rf.refill(getter=self.getter)
+        self.assertEqual(read(path), text)
+        self.assertIn("BBBUSDT: no date column", out["unreadable"])
+        self.assertNotIn("binance_BBBUSDT.csv", self.guard.files)
+
+    def test_exit_codes(self):
+        base = {"stopped": None, "holes": 0}
+        cases = [({**base}, ("results/x.json", None), 0), ({**base, "stopped": "budget"}, ("results/x.json", None), 75),
+                 ({**base}, (None, "RuntimeError: no git"), 3)]
+        for summary, recorded, code in cases:
+            with mock.patch.object(rf, "refill", return_value=summary), \
+                    mock.patch.object(rf, "record", return_value=recorded) as record, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rf.main([]), code)
+            record.assert_called_once()
+        with mock.patch.object(rf, "refill", return_value={"dry_run": True}) as refill, \
+                mock.patch.object(rf, "record") as record, contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(rf.main(["--dry-run", "--since", "2026-11-29"]), 0)
+        record.assert_not_called()
+        self.assertEqual(refill.call_args.kwargs, {"since": "2026-11-29", "until": None, "dry_run": True})
+        self.assertEqual(json.loads(printed.getvalue()), {"dry_run": True})
+        with self.assertRaises(ValueError):
+            rf.main(["--since", "29-11-2026"])
+
+
+if __name__ == "__main__":
+    unittest.main()
