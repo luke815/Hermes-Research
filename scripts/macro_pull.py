@@ -19,8 +19,9 @@ stablecoin supply is not carried forward:
 Spot BTC ETF flows are NOT here: Farside blocks scripted reads and CoinGlass needs a key (see OBJECTIVE P1).
 Run daily after build_data_json. Exit 0 when every source was fetched, 2 when one or more failed (named in
 failed_sources; the previous file is used where there is one), anything else on failure. Raw files are written tmp,
-synced and renamed. data/macro is not a data_guard directory and dashboard/data.json lives in the dashboard
-repository, so nothing here is declared to data_guard.
+synced and renamed. The files in data/macro are declared to data_guard against data/macro (its manifest was taken on
+the box on 2026-12-10); a declaration that fails is reported in failed_sources (exit 2), never a dead run.
+dashboard/data.json lives in the dashboard repository and is not declared.
 """
 
 from __future__ import annotations
@@ -91,6 +92,19 @@ def llama_series(name):
     return s[~s.index.duplicated(keep="last")].sort_index()
 
 
+def declare_writes(out_dir, dash_path):
+    """Record the files this pull rewrote, against the directory they live in.
+
+    record_write resolves names relative to the directory it is given, so the
+    directory has to be data/macro and the names have to be bare filenames.
+    Passing the script's own name, or absolute paths, raises and the daily
+    refresh reports macro as failed even though the files were written.
+    """
+    from data_guard import record_write
+    names = [f for f in os.listdir(out_dir) if os.path.isfile(os.path.join(out_dir, f))]
+    record_write("data/macro", names, "macro_pull: daily macro and stablecoin pull")
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     have = {}
@@ -123,6 +137,10 @@ def main():
         dash["series"].update(series)
         dash["macro_units"] = UNITS
         json.dump(dash, open(DASH, "w"))
+    try:
+        declare_writes(OUT, DASH)
+    except (Exception, SystemExit) as exc:  # the files are written; a guard problem is reported, not a dead run
+        FAILED.append(f"data_guard: {exc}")
     last = {k: (v.dropna().index[-1].date().isoformat(), float(v.dropna().iloc[-1])) for k, v in out.items()}
     print(json.dumps({"written": list(series), "last": last, "failed_sources": FAILED, "stale_files_used": [f for f in FAILED]}, default=str))
     if FAILED:

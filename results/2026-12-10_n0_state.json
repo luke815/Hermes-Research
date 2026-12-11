@@ -1,0 +1,47 @@
+{
+ "item": "N0",
+ "today": "2026-12-10",
+ "panel_end": "2026-12-09",
+ "panel_age_days": 1,
+ "coinalyze_ends": {
+  "coinalyze_ohlcv-history.json": "2026-12-09",
+  "coinalyze_funding-rate-history.json": "2026-12-09",
+  "coinalyze_open-interest-history.json": "2026-12-09",
+  "coinalyze_liquidation-history.json": "2026-12-09",
+  "coinalyze_long-short-ratio-history.json": "2026-12-09"
+ },
+ "macro_record_path": "data/macro",
+ "note": "macro_pull recorded writes against 'macro_pull', a directory with no manifest, so record_write raised and the daily refresh reported macro failed. It now records against data/macro. The panel stops where the Coinalyze funding file stops; the refresh was stopped by a 429.",
+ "provenance": {
+  "script": "scripts/n0_state.py",
+  "script_blob": "1f849cd9f4f955546382e9fad267da4418714826",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/n0_state.py"
+  ],
+  "commit": "a4a6f9eeed7286baf9ed4409234b96ea962f688f",
+  "written_at": "2026-12-10T21:14:06Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel.csv",
+    "kind": "file",
+    "bytes": 416741,
+    "mtime_ns": 1796937205704511963,
+    "sha256": "c95bb4913af3dd4e15f735d792e0e6c2352cdd485c6f17ed5ed2d3944a4485c1"
+   },
+   {
+    "path": "data/raw/coinalyze_funding-rate-history.json",
+    "kind": "file",
+    "bytes": 5701705,
+    "mtime_ns": 1796936526518455753,
+    "sha256": "266379ba756260f0f4710770eecd1d6719be216a66810eb6db9d6d950a4aec64"
+   }
+  ],
+  "payload_sha256": "285cabe7d55149f2452c0dc4032ce92fd560d8ff29d0b3774332af11818b2057"
+ }
+}

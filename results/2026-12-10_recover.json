@@ -1,21 +1,21 @@
 {
  "mode": "refresh",
- "interpreter": "/opt/hermes/.venv/bin/python3",
+ "interpreter": "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
  "panel_end": "2026-12-07",
  "steps": [
   {
    "step": "disk",
    "ok": true,
-   "detail": "/opt/data 25% used, 18.7G free; largest: data 4.3G, data/laevitas 1.2G, data/panel_xs_cache 0.9G, data/raw 0.2G, data/panel_xs_laevitas_fixed2 0.2G, data/panel_xs_laevitas 0.2G, data/panel_xs_laevitas.prev-20261121T221758Z 0.2G, data/panel_xs_laevitas_fixed 0.2G",
+   "detail": "/opt/data 25% used, 18.6G free; largest: data 4.3G, data/laevitas 1.2G, data/panel_xs_cache 0.9G, data/raw 0.2G, data/panel_xs_laevitas_fixed2 0.2G, data/panel_xs_laevitas 0.2G, data/panel_xs_laevitas.prev-20261121T221758Z 0.2G, data/panel_xs_laevitas_fixed 0.2G",
    "used_pct": 24.7,
    "largest": [
     [
      "/opt/data/workspace/regime-tester/data",
-     4254460703
+     4258835176
     ],
     [
      "/opt/data/workspace/regime-tester/data/laevitas",
-     1190333762
+     1193783797
     ],
     [
      "/opt/data/workspace/regime-tester/data/panel_xs_cache",
@@ -59,15 +59,15 @@
     ],
     [
      "/opt/data/workspace/regime-tester/dashboard",
-     144372021
+     150159619
     ],
     [
      "/opt/data/workspace/regime-tester/ops",
-     106834511
+     109732849
     ],
     [
      "/opt/data/workspace/regime-tester/ops/logs",
-     95627888
+     98501948
     ]
    ]
   },
@@ -118,21 +118,21 @@
   {
    "step": "restart:scheduler",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 3655, terminated) | scheduler: started pid 5314 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version a71b9fd",
+   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 13243, terminated) | scheduler: started pid 22005 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version 5fa98a7",
    "exit": 0,
    "attempts": 1
   },
   {
    "step": "restart:supervisor",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 3662, terminated) | supervisor: started pid 5354 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version a71b9fd",
+   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 13275, terminated) | supervisor: started pid 22011 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version 5fa98a7",
    "exit": 0,
    "attempts": 1
   },
   {
    "step": "coinalyze",
    "ok": true,
-   "detail": "exit 0, 5 attempt(s): 429, honoured Retry-After once (61s), then stopping | stopped: 429 twice on https://api.coinalyze.net/v1/funding-rate-history | stopped; rerun resumes from the files already current",
+   "detail": "exit 0, 5 attempt(s): 429, honoured Retry-After once (13s), then stopping | stopped: 429 twice on https://api.coinalyze.net/v1/funding-rate-history | stopped; rerun resumes from the files already current",
    "exit": 0,
    "attempts": 5
   },
@@ -159,15 +159,15 @@
   {
    "step": "data_json",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3404911 panel_end 2026-12-07 series 122 dates 2513",
+   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3404964 panel_end 2026-12-07 series 122 dates 2513",
    "exit": 0,
    "attempts": 1
   },
   {
    "step": "macro",
-   "ok": false,
-   "detail": "exit 1, 1 attempt(s): /opt/data/workspace/regime-tester/scripts/macro_pull.py:103: Pandas4Warning: Timestamp.utcnow is deprecated and will be removed in a future version. Use Timestamp.now('UTC') instead. | cur.setdefault(\"meta\", {}).setdefault(\"as_of\", {})[\"macro\"] = pd.Timestamp.utcnow().strftime(\"%Y-%m-%dT%H:%M:%SZ\") | macro_pull: no manifest; run data_guard.py snapshot macro_pull first",
-   "exit": 1,
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): {\"written\": [\"macro_dxy\", \"macro_real10\", \"macro_fed_bs\", \"macro_spx\", \"macro_ndx\", \"macro_vix\", \"macro_us10y\", \"macro_stable_supply\"], \"last\": {\"macro_dxy\": [\"2026-12-07\", 124.5892], \"macro_real10\": [\"2026-12-07\", 2.89], \"macro_fed_bs\": [\"2026-12-07\", 6737773.0], \"macro_spx\": [\"2026-12-07\", 7222.54], \"macro_ndx\": [\"2026-12-07\", 23826.04], \"macro_vix\": [\"2026-12-07\", 23.26], ",
+   "exit": 0,
    "attempts": 1
   },
   {
@@ -185,7 +185,7 @@
    "attempts": 1
   }
  ],
- "written_utc": "2026-12-10T06:47:12Z",
+ "written_utc": "2026-12-10T20:54:59Z",
  "provenance": {
   "script": "scripts/recover.py",
   "script_blob": "547962acb6aae47e3ed481dffcce70c35bb2a04c",
@@ -195,12 +195,12 @@
    "--refresh"
   ],
   "orig_argv": [
-   "/opt/hermes/.venv/bin/python3",
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
    "/opt/data/workspace/regime-tester/scripts/recover.py",
    "--refresh"
   ],
-  "commit": "a71b9fddb6f6148905f7611bcf0ea66a8ab0b454",
-  "written_at": "2026-12-10T06:47:12Z",
+  "commit": "5fa98a7435124c36e2bca3b6c8f1cf68cc69c5d7",
+  "written_at": "2026-12-10T20:54:59Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -208,7 +208,7 @@
     "path": "data/panel.csv",
     "kind": "file",
     "bytes": 416416,
-    "mtime_ns": 1796885186816618333,
+    "mtime_ns": 1796936053006652068,
     "sha256": "609f14db3dab6ee86839bfaf24710cfd20e31d5591ae35ebb0132bfc954decb9"
    },
    {
@@ -219,6 +219,6 @@
     "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
    }
   ],
-  "payload_sha256": "c7c870dc1d7053c7284a96c0e612a0d6b3bf4c23d33d03cab793d2e42ba81100"
+  "payload_sha256": "632e47d33d3c94e24c19dff59dc514337344e25c3f4b1c394233fc8764eecaee"
  }
 }

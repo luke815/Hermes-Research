@@ -346,7 +346,9 @@ class MacroPull(unittest.TestCase):
         self.dash = root / "data.json"
         self.dash.write_text(json.dumps({"series": {"date": ["2026-12-01", "2026-12-02", "2026-12-03"]}}))
         self.patches = [mock.patch.object(mp, "OUT", str(root / "macro")), mock.patch.object(mp, "DASH", str(self.dash)),
-                        mock.patch.object(mp, "FAILED", [])]
+                        mock.patch.object(mp, "FAILED", []),
+                        # never declare to the real ops/manifests: the box's data/macro manifest is tracked in git
+                        mock.patch.object(mp, "declare_writes", lambda *_a, **_k: None)]
         for p in self.patches:
             p.start()
 
@@ -371,15 +373,24 @@ class MacroPull(unittest.TestCase):
             return True
         return fetch
 
-    def test_no_data_guard_declaration_and_no_utcnow(self):
+    def test_no_utcnow(self):
         tree = ast.parse((REPO / "scripts" / "macro_pull.py").read_text())
         names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | \
-                {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)} | \
-                {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names} | \
-                {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-        self.assertNotIn("record_write", names)
-        self.assertNotIn("data_guard", names)
+                {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
         self.assertNotIn("utcnow", names)
+
+    def test_a_failed_declaration_is_a_partial_not_a_dead_run(self):
+        # the files are written before the declaration; data_guard raising SystemExit (no manifest) used to kill the
+        # run with exit 1, and recover reported macro as failed every day (2026-12-08 to 12-10)
+        def refuse(*_a, **_k):
+            raise SystemExit("data/macro: no manifest")
+        with mock.patch.object(self.mp, "fetch", self.fake_fetch()), mock.patch.object(self.mp, "declare_writes", refuse), \
+                redirect_stdout(io.StringIO()) as out:
+            with self.assertRaises(SystemExit) as stop:
+                self.mp.main()
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("data_guard: data/macro: no manifest", out.getvalue())
+        self.assertEqual(json.loads(self.dash.read_text())["series"]["macro_dxy"], [1.5, 2.5, 2.5])
 
     def test_all_fresh_exits_zero_and_stamps_the_dashboard(self):
         with mock.patch.object(self.mp, "fetch", self.fake_fetch()), redirect_stdout(io.StringIO()):
