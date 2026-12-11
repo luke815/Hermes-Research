@@ -1,3 +1,8 @@
+
+## 2026-12-11, N2 partly on the page, not closed
+
+Hosted index.html matches local dashboard/index.html, sha256 726ea9e94d8fd0916e4a73106b72a5e80a74d57a6658657d06b94af2bdde6bfa, last-modified Fri, 11 Dec 2026 20:08:39 GMT. The positioning chip, the withdrawn book and the heat-card foot (trend composite, context only) are on https://luke815.github.io/Hermes-Dashboard-1/. Commit 861081e is on origin/main. done_check refused: it requires a unittest module and a provenance-stamped results file, and the Done-when clause names neither. The line stays open.
+
 ## 2026-11-17, generated, not tested: pooled_drawdown_90_bottom and pooled_funding_pct_bottom
 
 L6 stays blocked. The derivatives panel, the rest of the positioning cross-section, C5 and R1 to R6 need the options store and the per-name funding and open-interest history, and a research run does not pull. Options are 1,040 contract files of 16,602 listed, 240 maturities, and laevitas_pull reports remaining 15,742. The sweep work-list part is not the block: ops/sweep_status read scored 13,212 of 168,600 at 09:10 UTC, up from 12,312 at 06:28 UTC.
