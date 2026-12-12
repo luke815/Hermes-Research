@@ -1,4 +1,8 @@
 
+## 2026-12-12, N0d posted, N0e blocked on the pull
+
+N0d: box_report --only data_guard at 44392be, exit 0. Manifest and binance_CAKEUSDT.csv agree (71893 bytes, sha256 d9e553808fdf37d9c6e035ebe9d85fe8300b81f2e74264bedbd80534d8df16bc, span 2023-11-02..2026-12-11); shrunk 0. Awaiting the owner's decision. N0e: dry-run lists 892 live names, 1784 holes, 7136 days missing. The refill itself is a vendor pull, and a research run does not pull.
+
 ## 2026-12-11, N2 partly on the page, not closed
 
 Hosted index.html matches local dashboard/index.html, sha256 726ea9e94d8fd0916e4a73106b72a5e80a74d57a6658657d06b94af2bdde6bfa, last-modified Fri, 11 Dec 2026 20:08:39 GMT. The positioning chip, the withdrawn book and the heat-card foot (trend composite, context only) are on https://luke815.github.io/Hermes-Dashboard-1/. Commit 861081e is on origin/main. done_check refused: it requires a unittest module and a provenance-stamped results file, and the Done-when clause names neither. The line stays open.
