@@ -29,7 +29,7 @@
    "largest": [
     [
      "/opt/data/workspace/regime-tester/data",
-     4262786140
+     4262855537
     ],
     [
      "/opt/data/workspace/regime-tester/data/laevitas",
@@ -73,7 +73,7 @@
     ],
     [
      "/opt/data/workspace/regime-tester/dashboard",
-     181070211
+     185076130
     ],
     [
      "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261119T130750Z",
@@ -81,11 +81,11 @@
     ],
     [
      "/opt/data/workspace/regime-tester/ops",
-     116558093
+     116788593
     ],
     [
      "/opt/data/workspace/regime-tester/ops/logs",
-     105262361
+     105489890
     ]
    ]
   },
@@ -137,7 +137,7 @@
   {
    "step": "restart:scheduler",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 11858, terminated) | scheduler: started pid 17756 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version b221e89",
+   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 17756, terminated) | scheduler: started pid 18854 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version 88663cd",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -145,7 +145,7 @@
   {
    "step": "restart:supervisor",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 11864, terminated) | supervisor: started pid 17762 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version b221e89",
+   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 17762, terminated) | supervisor: started pid 18860 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version 88663cd",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -199,7 +199,7 @@
   {
    "step": "data_json",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3581464 panel_end 2026-12-09 series 122 dates 2515",
+   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3581485 panel_end 2026-12-09 series 122 dates 2515",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -243,19 +243,9 @@
    "exit": 0,
    "attempts": 1,
    "gave_up": false
-  },
-  {
-   "step": "push:dashboard",
-   "ok": true,
-   "detail": "   9ee7625..7c9e193  HEAD -> main"
-  },
-  {
-   "step": "push:research",
-   "ok": true,
-   "detail": "   b221e89..b2bbcb3  HEAD -> main"
   }
  ],
- "written_utc": "2026-12-12T06:51:52Z",
+ "written_utc": "2026-12-12T07:56:53Z",
  "provenance": {
   "script": "scripts/recover.py",
   "script_blob": "fcd4b6942588a75de682b1df4246a54883c24b75",
@@ -273,8 +263,8 @@
    "--lock-wait",
    "30"
   ],
-  "commit": "b2bbcb3ea9df63996c9a9e66280852d422641e6d",
-  "written_at": "2026-12-12T06:51:52Z",
+  "commit": "88663cd37be38ef4029e72ac376551291ea0094d",
+  "written_at": "2026-12-12T07:56:53Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -293,6 +283,6 @@
     "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
    }
   ],
-  "payload_sha256": "2075f3029ea4ba41356334c90764f21c2d9d00d00471bf6f5a94d70b5d2be0c0"
+  "payload_sha256": "55a6e22b7029cb02b78f7a96100eb1de04f8f983e6877c75a081d3b812f908e8"
  }
 }
