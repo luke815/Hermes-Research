@@ -42,6 +42,9 @@ class SweepStopped(unittest.TestCase):
                 off = n1.record("sweep_xs")
             self.assertFalse(off["disabled"])
             self.assertFalse(off["running"])
+            # a running sweep, or one that is not disabled, is not stopped
+            self.assertFalse(row["disabled"] and not row["running"])
+            self.assertFalse(off["disabled"] and not off["running"])
 
 
 if __name__ == "__main__":

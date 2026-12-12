@@ -52,12 +52,14 @@ def record(name):
 def main():
     names = sweep_names()
     rows = [record(name) for name in names]
+    stopped = all(row["disabled"] and not row["running"] for row in rows) and bool(rows)
     payload = {
         "item": "N1",
         "sweep_names": names,
         "daemons": rows,
         "disabled": all(row["disabled"] for row in rows) and bool(rows),
         "running": any(row["running"] for row in rows),
+        "stopped": stopped,
     }
     path = write_result(
         "n1_sweep_stopped",
@@ -65,10 +67,12 @@ def main():
         inputs=["ops/daemons.log", "ops/disabled", "ops/daemons.default.json"],
     )
     print(path)
-    print("disabled", payload["disabled"], "running", payload["running"])
+    print("disabled", payload["disabled"], "running", payload["running"], "stopped", stopped)
     for row in rows:
         print(row["name"], "disabled", row["disabled"], "running", row["running"])
-    return 0 if payload["disabled"] and not payload["running"] else 2
+    if not names:
+        print("no sweep daemon in the registry")
+    return 0 if stopped else 2
 
 
 if __name__ == "__main__":
