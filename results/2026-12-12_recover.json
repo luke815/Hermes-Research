@@ -331,9 +331,24 @@
    "exit": 0,
    "attempts": 1,
    "gave_up": false
+  },
+  {
+   "step": "untrack:ops/python_path",
+   "ok": true,
+   "detail": "committed 0adfb2642e: ops/python_path is no longer tracked; the file stays on disk"
+  },
+  {
+   "step": "push:dashboard",
+   "ok": true,
+   "detail": "   861081e..9ee7625  HEAD -> main"
+  },
+  {
+   "step": "push:research",
+   "ok": true,
+   "detail": "   6f66aeb..0adfb26  HEAD -> main"
   }
  ],
- "written_utc": "2026-12-12T01:08:38Z",
+ "written_utc": "2026-12-12T01:08:42Z",
  "provenance": {
   "script": "scripts/recover.py",
   "script_blob": "fcd4b6942588a75de682b1df4246a54883c24b75",
@@ -351,8 +366,8 @@
    "--lock-wait",
    "30"
   ],
-  "commit": "6f66aeba81d00067376244ad8a69cdcf7b86ccf8",
-  "written_at": "2026-12-12T01:08:38Z",
+  "commit": "0adfb2642ee4fcd93658b405bfbd2efdd8dbf532",
+  "written_at": "2026-12-12T01:08:42Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -371,6 +386,6 @@
     "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
    }
   ],
-  "payload_sha256": "e64323932a24ad50beb124ceed3330968d3302ae466938edf3c997eab72ed899"
+  "payload_sha256": "b1ac631bf54a012c34e8cf3e0f50078ac821c865f5e7dd6cb3b4d88d5ee9f406"
  }
 }
