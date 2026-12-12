@@ -1,0 +1,58 @@
+{
+ "item": "N1",
+ "sweep_names": [
+  "sweep_xs"
+ ],
+ "daemons": [
+  {
+   "name": "sweep_xs",
+   "disabled": true,
+   "running": false,
+   "disable_line": "2026-12-12T08:03:27Z DISABLE sweep_xs: N1: sweep retired 2026-11-26 (DIRECTION_2026-11-25); flag lost after the 2026-11-29 disk-full"
+  }
+ ],
+ "disabled": true,
+ "running": false,
+ "stopped": true,
+ "provenance": {
+  "script": "scripts/n1_sweep_stopped.py",
+  "script_blob": "e7cc64ec184f459d2714d758066779cd9abb9a55",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/n1_sweep_stopped.py"
+  ],
+  "commit": "96c3a0b2c78fa7549107f77ae82675778f9b25e0",
+  "written_at": "2026-12-12T08:04:18Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "ops/daemons.log",
+    "kind": "file",
+    "bytes": 1008,
+    "mtime_ns": 1797062607963202493,
+    "sha256": "827814dc5493fb9346b3bad613241cac29639cec5dee78add9c23c609a7bbef3"
+   },
+   {
+    "path": "ops/disabled",
+    "kind": "dir",
+    "files": 3,
+    "bytes": 591,
+    "listing_sha256": "9ba6af37a69653fbe3a5dd4201bf81f9b04da1051c1405d9542efcc811fa7e4b",
+    "content_sha256": "e0c15dedd7a7544c4c612873971a54943ca637a7e56ea035999bc966b8066384",
+    "content_partial": false
+   },
+   {
+    "path": "ops/daemons.default.json",
+    "kind": "file",
+    "bytes": 1145,
+    "mtime_ns": 1796739154355545339,
+    "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
+   }
+  ],
+  "payload_sha256": "399986dec70afa6209c83caa513278ebe19973d94eeb3b937fe44d7dbd6acbce"
+ }
+}

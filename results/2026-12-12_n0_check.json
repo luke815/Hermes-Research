@@ -1,0 +1,120 @@
+{
+ "item": "N0",
+ "today": "2026-12-12",
+ "yesterday": "2026-12-11",
+ "local_panel_end": "2026-12-09",
+ "local_age_days": 3,
+ "hosted": {
+  "url": "https://luke815.github.io/Hermes-Dashboard-1/data.json",
+  "http": 200,
+  "bytes": 3581485,
+  "panel_end": "2026-12-09",
+  "generated_at": "2026-12-12T07:41:11Z"
+ },
+ "hosted_panel_end_is_yesterday": false,
+ "daemons": {
+  "exit": 0,
+  "registered": 14,
+  "alive": [
+   "delisted_pull",
+   "funding_sum",
+   "high_low",
+   "laevitas_pull",
+   "liq_daily_sum",
+   "liq_history",
+   "listed_pull",
+   "live",
+   "market_backfill",
+   "okx_funding_sum",
+   "panel_append",
+   "scheduler",
+   "supervisor",
+   "sweep_xs"
+  ],
+  "dead": [],
+  "disabled": [],
+  "every_registered_alive": true
+ },
+ "jobs": [
+  {
+   "name": "regime-hourly",
+   "present": true,
+   "schedule": "40 * * * *",
+   "schedule_wanted": "40 * * * *",
+   "schedule_matches": true,
+   "paused": false,
+   "enabled": true,
+   "state": "scheduled",
+   "prompt_matches_ops_cron": true,
+   "prompt_chars": 1160,
+   "ops_cron_chars": 1160
+  },
+  {
+   "name": "regime-daily-refresh",
+   "present": true,
+   "schedule": "35 6 * * *",
+   "schedule_wanted": "35 6 * * *",
+   "schedule_matches": true,
+   "paused": false,
+   "enabled": true,
+   "state": "scheduled",
+   "prompt_matches_ops_cron": true,
+   "prompt_chars": 980,
+   "ops_cron_chars": 980
+  },
+  {
+   "name": "regime-research",
+   "present": true,
+   "schedule": "0 8,20 * * *",
+   "schedule_wanted": "0 8,20 * * *",
+   "schedule_matches": true,
+   "paused": false,
+   "enabled": true,
+   "state": "scheduled",
+   "prompt_matches_ops_cron": true,
+   "prompt_chars": 1645,
+   "ops_cron_chars": 1645
+  }
+ ],
+ "three_jobs_match_ops_cron": true,
+ "note": "Read only. A research run does not pull, so a panel that is not yesterday is recorded, not patched.",
+ "provenance": {
+  "script": "scripts/n0_check.py",
+  "script_blob": "9919aaefbb95845dec36daed6b915737640e5866",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/n0_check.py"
+  ],
+  "commit": "a3d92b9f4a833e76e2b988eae7d16d3b41cfe3a8",
+  "written_at": "2026-12-12T08:02:59Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel.csv",
+    "kind": "file",
+    "bytes": 416741,
+    "mtime_ns": 1796971821050670451,
+    "sha256": "c95bb4913af3dd4e15f735d792e0e6c2352cdd485c6f17ed5ed2d3944a4485c1"
+   },
+   {
+    "path": "ops/cron/regime-research.md",
+    "kind": "file",
+    "bytes": 1823,
+    "mtime_ns": 1797019777239245030,
+    "sha256": "2d909d16e7a5278d792c526971c7480a757a11e67d043073d39329ae56c919e0"
+   },
+   {
+    "path": "ops/daemons.default.json",
+    "kind": "file",
+    "bytes": 1145,
+    "mtime_ns": 1796739154355545339,
+    "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
+   }
+  ],
+  "payload_sha256": "e4cb5a5885892b8a023aea1cb885093a24875ce2a6a29a2557ded150a9a80e6c"
+ }
+}

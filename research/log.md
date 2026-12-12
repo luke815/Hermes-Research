@@ -1342,3 +1342,4 @@ W36 and W37 do not restate a live factor and keep their sign across the two halv
 W38 keeps its sign in both halves and in all three periods, and it is the same signal as btc_trend_stretch counted twice.
 2026-12-10 N0: panel ends 2026-12-09 (results/2026-12-10_n0_state.json); macro_pull records writes against data/macro (commit 5fa98a7).
 2026-12-11 N0: hosted panel_end 2026-12-09, not yesterday 2026-12-10 (results/2026-12-11_n0_check.json); daemons 14 alive, three jobs match ops/cron. A research run does not pull.
+2026-12-12 N0: hosted panel_end 2026-12-09, not yesterday 2026-12-11 (results/2026-12-12_n0_check.json); daemons 14 alive, three jobs match ops/cron. A research run does not pull.
