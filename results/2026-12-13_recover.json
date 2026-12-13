@@ -29,11 +29,11 @@
    "largest": [
     [
      "/opt/data/workspace/regime-tester/data",
-     4265024129
+     4266359753
     ],
     [
      "/opt/data/workspace/regime-tester/data/laevitas",
-     1196146879
+     1197261784
     ],
     [
      "/opt/data/workspace/regime-tester/data/panel_xs_cache",
@@ -41,11 +41,11 @@
     ],
     [
      "/opt/data/workspace/regime-tester/data/raw",
-     242837269
+     242870094
     ],
     [
      "/opt/data/workspace/regime-tester/dashboard",
-     205914089
+     210337364
     ],
     [
      "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed2",
@@ -81,11 +81,11 @@
     ],
     [
      "/opt/data/workspace/regime-tester/ops",
-     120696483
+     121263937
     ],
     [
      "/opt/data/workspace/regime-tester/ops/logs",
-     109355537
+     109917882
     ]
    ]
   },
@@ -136,7 +136,7 @@
   {
    "step": "restart:scheduler",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 2786, terminated) | scheduler: started pid 8015 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version aa9ff83",
+   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 8015, terminated) | scheduler: started pid 10958 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version 5ea77ae",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -144,7 +144,7 @@
   {
    "step": "restart:supervisor",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 2792, terminated) | supervisor: started pid 8021 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version aa9ff83",
+   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 8021, terminated) | supervisor: started pid 10964 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version 5ea77ae",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -152,7 +152,7 @@
   {
    "step": "coinalyze",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): SUMMARY coinalyze status=current behind={} requests=41 symbol_calls=360 | long-short-ratio-history: 1797033600 -> 1797033600 (10 symbols) 2026-12-12..2026-12-12, 1 days, saved 10 bars: ADAUSDT_PERP.A,APTUSDT_PERP.A,ARBUSDT_PERP.A,ATOMUSDT_PERP.A,AVAXUSDT_PERP.A,BCHUSDT_PERP.A,BNBUSDT_PERP.A,DOGEUSDT_PERP.A,DOTUSDT_PERP.A,FILUSDT_PERP.A | long-short-ratio-history: 1797033600 -",
+   "detail": "exit 0, 1 attempt(s): SUMMARY coinalyze status=current behind={} requests=0 symbol_calls=0 | liquidation-history: 20 series, 20 live, 0 dead, 0 behind, complete through 2026-12-12 | long-short-ratio-history: 20 series, 20 live, 0 dead, 0 behind, complete through 2026-12-12",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -160,7 +160,7 @@
   {
    "step": "laevitas",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): {\"date\": \"2026-12-13\", \"gaps\": {\"rr_btc\": [\"2026-12-12\"], \"rr_eth\": [\"2026-12-12\"], \"skew_btc\": [\"2026-12-12\"], \"skew_eth\": [\"2026-12-12\"], \"atm_iv_btc\": [\"2026-12-12\"], \"atm_iv_eth\": [\"2026-12-12\"], \"dvol_btc\": [\"2026-12-12\"], \"dvol_eth\": [\"2026-12-12\"], \"iv_rv_btc\": [\"2026-12-12\"], \"iv_rv_eth\": [\"2026-12-12\"]}, \"wrote\": \"/opt/data/workspace/regime-tester/results/2026-12-13_",
+   "detail": "exit 0, 1 attempt(s): {\"date\": \"2026-12-13\", \"gaps\": {}, \"wrote\": \"/opt/data/workspace/regime-tester/results/2026-12-13_l10_refresh.json\"}",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -198,7 +198,7 @@
   {
    "step": "data_json",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3581010 panel_end 2026-12-09 series 122 dates 2515",
+   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3580904 panel_end 2026-12-09 series 122 dates 2515",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -242,19 +242,9 @@
    "exit": 0,
    "attempts": 1,
    "gave_up": false
-  },
-  {
-   "step": "push:dashboard",
-   "ok": true,
-   "detail": "   b1bac67..20affbb  HEAD -> main"
-  },
-  {
-   "step": "push:research",
-   "ok": true,
-   "detail": "   aa9ff83..945d300  HEAD -> main"
   }
  ],
- "written_utc": "2026-12-13T04:07:54Z",
+ "written_utc": "2026-12-13T06:51:47Z",
  "provenance": {
   "script": "scripts/recover.py",
   "script_blob": "fcd4b6942588a75de682b1df4246a54883c24b75",
@@ -272,8 +262,8 @@
    "--lock-wait",
    "30"
   ],
-  "commit": "945d3002a86cf75b97fa10a8b881012639c64be1",
-  "written_at": "2026-12-13T04:07:54Z",
+  "commit": "5ea77aec117525efc840a8e06194fb9e1b902627",
+  "written_at": "2026-12-13T06:51:47Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -292,6 +282,6 @@
     "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
    }
   ],
-  "payload_sha256": "8853c3f3da14654d012aabafaf8510cbabba82186b8ed3d20954a1ddc3333df0"
+  "payload_sha256": "1c20e3efbe520c8e82742f1d32297afce9a8e88bfe3b37313c554c208927034e"
  }
 }
