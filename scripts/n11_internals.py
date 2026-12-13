@@ -19,14 +19,11 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def live_binance(path):
-    """Live Binance names: a binance row whose stopped column is empty."""
+    """Live Binance names: exchange binance and delisted not 1."""
     count = 0
     with open(path, newline="") as handle:
         for row in csv.DictReader(handle):
-            venue = (row.get("venue") or row.get("exchange") or "").lower()
-            name = row.get("symbol") or row.get("name") or ""
-            stopped = (row.get("stopped") or row.get("delisted") or "").strip()
-            if (venue == "binance" or name.lower().startswith("binance_")) and not stopped:
+            if row.get("exchange", "").lower() == "binance" and row.get("delisted", "").strip() != "1":
                 count += 1
     return count
 
