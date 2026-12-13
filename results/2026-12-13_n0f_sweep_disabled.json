@@ -1,0 +1,59 @@
+{
+ "item": "N0f",
+ "name": "sweep_xs",
+ "in_disabled": true,
+ "in_alive": false,
+ "disabled": [
+  "sweep_xs"
+ ],
+ "alive": [
+  "delisted_pull",
+  "funding_sum",
+  "high_low",
+  "laevitas_pull",
+  "liq_daily_sum",
+  "liq_history",
+  "listed_pull",
+  "live",
+  "market_backfill",
+  "okx_funding_sum",
+  "panel_append",
+  "scheduler",
+  "supervisor"
+ ],
+ "stopped": true,
+ "provenance": {
+  "script": "scripts/n0f_sweep_disabled.py",
+  "script_blob": "c0d442ee60637fff5268f2ade5cdced1e1312cba",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/n0f_sweep_disabled.py"
+  ],
+  "commit": "41d682a6af4b9ea436e259ab97f5a237bf86f8cb",
+  "written_at": "2026-12-13T08:02:10Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "ops/disabled",
+    "kind": "dir",
+    "files": 3,
+    "bytes": 591,
+    "listing_sha256": "9ba6af37a69653fbe3a5dd4201bf81f9b04da1051c1405d9542efcc811fa7e4b",
+    "content_sha256": "e0c15dedd7a7544c4c612873971a54943ca637a7e56ea035999bc966b8066384",
+    "content_partial": false
+   },
+   {
+    "path": "ops/daemons.default.json",
+    "kind": "file",
+    "bytes": 1145,
+    "mtime_ns": 1796739154355545339,
+    "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
+   }
+  ],
+  "payload_sha256": "e1655211e05ba23971dee9ad6c72531df651486e112c6ea06216f88790e35487"
+ }
+}

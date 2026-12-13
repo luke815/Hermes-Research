@@ -1,4 +1,8 @@
 
+## 2026-12-13, N0f sweep_xs disabled and not alive
+
+procmgr status lists sweep_xs disabled true, alive false. scripts/n0f_sweep_disabled.py wrote results/2026-12-13_n0f_sweep_disabled.json: in_disabled true, in_alive false, stopped true. The disable itself was already in ops/disabled; this run recorded it.
+
 ## 2026-12-12, N0d posted, N0e blocked on the pull
 
 N0d: box_report --only data_guard at 44392be, exit 0. Manifest and binance_CAKEUSDT.csv agree (71893 bytes, sha256 d9e553808fdf37d9c6e035ebe9d85fe8300b81f2e74264bedbd80534d8df16bc, span 2023-11-02..2026-12-11); shrunk 0. Awaiting the owner's decision. N0e: dry-run lists 892 live names, 1784 holes, 7136 days missing. The refill itself is a vendor pull, and a research run does not pull.
