@@ -29,11 +29,11 @@
    "largest": [
     [
      "/opt/data/workspace/regime-tester/data",
-     4269187202
+     4270674337
     ],
     [
      "/opt/data/workspace/regime-tester/data/laevitas",
-     1199476382
+     1200391886
     ],
     [
      "/opt/data/workspace/regime-tester/data/panel_xs_cache",
@@ -45,7 +45,7 @@
     ],
     [
      "/opt/data/workspace/regime-tester/dashboard",
-     228760074
+     237521341
     ],
     [
      "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed2",
@@ -81,11 +81,11 @@
     ],
     [
      "/opt/data/workspace/regime-tester/ops",
-     123088291
+     124445053
     ],
     [
      "/opt/data/workspace/regime-tester/ops/logs",
-     111723378
+     113065906
     ]
    ]
   },
@@ -136,7 +136,7 @@
   {
    "step": "restart:delisted_pull",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): delisted_pull: stopped (pid 4992, terminated) | delisted_pull: started pid 10837 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/delisted_pull.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): delisted_pull: stopped (pid 10837, terminated) | delisted_pull: started pid 20092 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/delisted_pull.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -144,7 +144,7 @@
   {
    "step": "restart:funding_sum",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): funding_sum: stopped (pid 5009, terminated) | funding_sum: started pid 10845 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/funding_sum.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): funding_sum: stopped (pid 10845, terminated) | funding_sum: started pid 20099 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/funding_sum.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -152,7 +152,7 @@
   {
    "step": "restart:high_low",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): high_low: stopped (pid 5017, terminated) | high_low: started pid 10853 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/high_low.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): high_low: stopped (pid 10853, terminated) | high_low: started pid 20107 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/high_low.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -160,7 +160,7 @@
   {
    "step": "restart:laevitas_pull",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): laevitas_pull: stopped (pid 5025, terminated) | laevitas_pull: started pid 10861 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/laevitas_pull.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): laevitas_pull: stopped (pid 10861, terminated) | laevitas_pull: started pid 20115 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/laevitas_pull.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -168,7 +168,7 @@
   {
    "step": "restart:liq_daily_sum",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): liq_daily_sum: stopped (pid 5032, terminated) | liq_daily_sum: started pid 10868 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/liq_daily_sum.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): liq_daily_sum: stopped (pid 10868, terminated) | liq_daily_sum: started pid 20122 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/liq_daily_sum.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -176,7 +176,7 @@
   {
    "step": "restart:liq_history",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): liq_history: stopped (pid 5039, terminated) | liq_history: started pid 10875 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/liq_history.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): liq_history: stopped (pid 10875, terminated) | liq_history: started pid 20129 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/liq_history.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -184,7 +184,7 @@
   {
    "step": "restart:listed_pull",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): listed_pull: stopped (pid 5046, terminated) | listed_pull: started pid 10882 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/listed_pull.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): listed_pull: stopped (pid 10882, terminated) | listed_pull: started pid 20136 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/listed_pull.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -192,7 +192,7 @@
   {
    "step": "restart:live",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): live: stopped (pid 5054, terminated) | live: started pid 10890 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/live.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): live: stopped (pid 10890, terminated) | live: started pid 20144 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/live.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -200,7 +200,7 @@
   {
    "step": "restart:market_backfill",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): market_backfill: stopped (pid 5061, terminated) | market_backfill: started pid 10904 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/market_backfill.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): market_backfill: stopped (pid 10904, terminated) | market_backfill: started pid 20151 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/market_backfill.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -208,7 +208,7 @@
   {
    "step": "restart:okx_funding_sum",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): okx_funding_sum: stopped (pid 5068, terminated) | okx_funding_sum: started pid 10914 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/okx_funding_sum.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): okx_funding_sum: stopped (pid 10914, terminated) | okx_funding_sum: started pid 20158 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/okx_funding_sum.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -216,7 +216,7 @@
   {
    "step": "restart:panel_append",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): panel_append: stopped (pid 5086, terminated) | panel_append: started pid 10922 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/panel_append.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): panel_append: stopped (pid 10922, terminated) | panel_append: started pid 20176 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/panel_append.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -224,7 +224,7 @@
   {
    "step": "restart:scheduler",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 7501, terminated) | scheduler: started pid 10929 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 10929, terminated) | scheduler: started pid 20183 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -232,7 +232,7 @@
   {
    "step": "restart:supervisor",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 7507, terminated) | supervisor: started pid 10935 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version dbc6f78",
+   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 10935, terminated) | supervisor: started pid 20189 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version 4d7cb55",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -332,7 +332,7 @@
    "gave_up": false
   }
  ],
- "written_utc": "2026-12-13T16:57:08Z",
+ "written_utc": "2026-12-13T23:57:03Z",
  "provenance": {
   "script": "scripts/recover.py",
   "script_blob": "fcd4b6942588a75de682b1df4246a54883c24b75",
@@ -350,8 +350,8 @@
    "--lock-wait",
    "30"
   ],
-  "commit": "dbc6f78f8424dac0ba270bf0053844fff6116b99",
-  "written_at": "2026-12-13T16:57:08Z",
+  "commit": "4d7cb55caaa98bf9b18b07f71a990a0c44659f20",
+  "written_at": "2026-12-13T23:57:03Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -370,6 +370,6 @@
     "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
    }
   ],
-  "payload_sha256": "e75439ad5ece130b22eef65b18e0a74d6d00281526dc8dcd73342ae740c76689"
+  "payload_sha256": "75d03a4c6c727eca096ac6f65a339c4d5f0f0ef11fee2028b645a4634f2c9e38"
  }
 }
