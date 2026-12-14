@@ -27,10 +27,13 @@ dashboard/data.json lives in the dashboard repository and is not declared.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import sys
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
@@ -49,32 +52,70 @@ UNITS = {"macro_stable_supply": "USDT + USDC circulating, USD (DefiLlama)", "mac
 FILL_DAYS = 7  # a FRED print is carried at most this many days: a weekend, a holiday, WALCL's week, never longer
 
 
-def fetch(url, path, timeout=120, tries=3):
+DEADLINE = 300  # seconds for the whole pull: from 2026-12-12 FRED stopped answering the box, and 9 sources x 3 tries
+# x 120 s ran every recover macro step into its 900 s kill with nothing printed
+STARTED = None  # set by main(); a fetch outside a run has no deadline
+DOWN = {}  # host -> why, once a host failed every try over the network: its other series are not asked again
+
+
+def past_deadline():
+    return STARTED is not None and time.monotonic() - STARTED > DEADLINE
+
+
+def unreachable(exc):
+    """The request never got an answer: a timeout, a refused or reset connection, DNS, TLS, a cut-off body. An HTTP
+    status (a 404 for one series id, a 429) or a short body is an answer about that one series, not the host."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return False
+    return isinstance(exc, (OSError, http.client.HTTPException))
+
+
+def fetch(url, path, timeout=30, tries=2):
     """Download to path with retries; on repeated failure keep yesterday's file and report it, so one slow source
-    (FRED timed out on the first scheduled run) does not fail the whole pull."""
-    last = None
+    (FRED timed out on the first scheduled run) does not fail the whole pull. A host that gave no answer on every try
+    is not asked again in this run, and no request (a retry included) is started after DEADLINE: the stale files are
+    used and the exit is 2. Worst case: DEADLINE plus one try of a fetch started just before it."""
+    host = urllib.parse.urlsplit(url).hostname
+    name = os.path.basename(path)
+    if host in DOWN or past_deadline():
+        why = DOWN.get(host) or f"pull deadline {DEADLINE}s reached"
+        FAILED.append(f"{name}: skipped, {why}")
+        print(f"macro_pull: {name} skipped ({why})", flush=True)
+        return os.path.exists(path)
+    last, made, no_answer = None, 0, 0
     # tmp, synced, renamed: a write cut short (full disk, 2026-11-29) must leave yesterday's file whole, not a
     # CSV missing its newest rows that the forward fill below would then paper over
     tmp = f"{path}.{os.getpid()}.tmp"
     for attempt in range(tries):
+        network = True
+        made += 1
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "hermes-macro-pull/1.0"})
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 data = r.read()
             if len(data) < 200:
                 raise RuntimeError(f"{len(data)} bytes")
+            network = False  # from here a failure is the box's disk, not the host
             with open(tmp, "wb") as fh:
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp, path)
+            print(f"macro_pull: {name} {len(data)} bytes", flush=True)
             return True
         except Exception as exc:  # noqa: BLE001 - any network failure is retried, then reported
             last = exc
+            no_answer += network and unreachable(exc)
             if os.path.exists(tmp):
                 os.remove(tmp)
-            time.sleep(5 * (attempt + 1))
-    FAILED.append(f"{os.path.basename(path)}: {type(last).__name__}: {str(last)[:120]}")
+            if attempt + 1 < tries:
+                if past_deadline():
+                    break
+                time.sleep(5 * (attempt + 1))
+    FAILED.append(f"{name}: {type(last).__name__}: {str(last)[:120]}")
+    if no_answer == made:
+        DOWN[host] = f"{host} gave no answer on {made} tr{'y' if made == 1 else 'ies'} ({type(last).__name__})"
+    print(f"macro_pull: {name} failed, {type(last).__name__}: {str(last)[:120]}", flush=True)
     return os.path.exists(path)  # stale file still usable
 
 
@@ -113,6 +154,8 @@ def declare_writes(out_dir, dash_path):
 
 
 def main():
+    global STARTED
+    STARTED = time.monotonic()
     os.makedirs(OUT, exist_ok=True)
     have = {}
     for fid in FRED:

@@ -31,7 +31,9 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import glob
+import io
 import json
 import os
 import re
@@ -235,8 +237,13 @@ def run(name: str, cmd: list, *, timeout: int = 900, retries: int = 0, wait: int
             p = subprocess.run(cmd, cwd=str(cwd or ROOT), capture_output=True, text=True, timeout=timeout,
                                env={**os.environ, **(env or {})})
             code, out = p.returncode, (p.stdout or "") + (p.stderr or "")
-        except subprocess.TimeoutExpired:
-            code, out = -9, f"timed out after {timeout}s"
+        except subprocess.TimeoutExpired as exc:
+            # what it printed before the kill says where it hung (macro sat at 900 s for three days, silent). On
+            # POSIX the exception carries the raw bytes read so far even under text=True (None when nothing came),
+            # and both streams: refresh_coinalyze.py and the tracebacks write to stderr
+            partial = "\n".join(s.decode(errors="replace") if isinstance(s, bytes) else (s or "")
+                                for s in (exc.stdout, exc.stderr))
+            code, out = -9, f"timed out after {timeout}s; last output: {tail(partial, 2) or 'none'}"
         except FileNotFoundError as exc:
             code, out = -2, f"missing: {exc}"
         if retry_if and attempts <= retries and retry_if(out, code):
@@ -511,32 +518,83 @@ def refresh() -> None:
     run("assemble", script("assemble_dashboard.py") + ["--no-push"], timeout=300)  # commit_and_push pushes it
 
 
-def push_repo(name: str) -> tuple:
-    """scripts/push.py's push() for one repo, its stderr captured and redacted. Returns (ok, detail)."""
-    import contextlib
-    import io
+def push_attempt(name: str) -> tuple:
+    """scripts/push.py's push() for one repo. (ok, detail, stderr): the detail carries the last lines of git's stderr
+    (redacted when recorded); the whole stderr is returned for git_damaged only and never recorded."""
     sys.path.insert(0, str(ROOT / "scripts"))
     err = io.StringIO()
     try:
         import push as pushmod
         with contextlib.redirect_stderr(err):
             line = pushmod.push(name)
-        return True, str(line)
+        return True, str(line), err.getvalue()
     except SystemExit as exc:
-        return False, f"{exc} {tail(err.getvalue())}"
+        return False, f"{exc} {tail(err.getvalue())}", err.getvalue()
     except Exception as exc:  # noqa: BLE001
-        return False, f"{type(exc).__name__}: {exc} {tail(err.getvalue())}"
+        return False, f"{type(exc).__name__}: {exc} {tail(err.getvalue())}", err.getvalue()
 
 
-def commit_and_push(label: str) -> None:
-    pe = panel_end()
-    # dashboard: data.json only
-    if (DASH / ".git").exists():
-        git(DASH, "add", "--", "data.json")
-        c = git(DASH, "commit", "-q", "-m", f"{label}: data panel_end {pe}", "--", "data.json")
-        if git(DASH, "status", "--porcelain", "--", "data.json").stdout.strip():
-            record("commit:dashboard", False, f"data.json not committed: {tail(c.stdout + c.stderr)}")
-    # research: only the files this run wrote (ops/python_path is box state and is never committed)
+def push_repo(name: str) -> tuple:
+    """push_attempt without the stderr: (ok, detail)."""
+    return push_attempt(name)[:2]
+
+
+GIT_DAMAGE = ("empty", "corrupt", "unable to read", "bad object", "invalid object", "missing blob", "missing tree",
+              "loose object", "inflate", "unable to unpack")
+
+
+def git_damaged(repo: Path, stderr: str) -> bool:
+    """A failed push that a damaged object store explains: git's words for it anywhere in the push's stderr, or an
+    empty loose object in the checkout. The whole stderr, not the detail's tail: a push that cannot read an object
+    names it first ('object file ... is empty', 'unable to read <sha>') and ends with 'remote rejected (unpacker
+    error)' and 'failed to push some refs', so the last three lines (all the detail keeps) do not carry it."""
+    if any(w in (stderr or "").lower() for w in GIT_DAMAGE):
+        return True
+    try:
+        import repair_git
+        return bool(repair_git.empty_objects(repo))
+    except Exception:  # noqa: BLE001 - a failed look is not damage; the merge-and-retry path still runs
+        return False
+
+
+def run_repair(name: str, repo: Path) -> tuple:
+    """scripts/repair_git.py's repair on one checkout, its lines captured. (ok, last lines). It never raises: a fetch
+    past its timeout or a refused quarantine move is a FAIL with its message, and the steps after it still run."""
+    out = io.StringIO()
+    try:
+        import repair_git
+        with contextlib.redirect_stdout(out):
+            ok = repair_git.repair(name, repo)
+        return bool(ok), tail(out.getvalue(), 3)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"{type(exc).__name__}: {str(exc)[:160]}; {tail(out.getvalue(), 2) or 'no step finished'}"
+
+
+def check_git(repair: bool) -> None:
+    """An empty loose object in the dashboard checkout (2026-12-13) failed every push for two days while the box was
+    current. Look for one in each checkout (cheap: file sizes only) and, when repair is set, run scripts/repair_git.py's
+    repair on that checkout, which never resets work that is not the box's own. Without repair (--check) nothing is
+    written. A failure here is recorded and the run goes on."""
+    for name, repo in (("research", ROOT), ("dashboard", DASH)):
+        if not (repo / ".git").exists():
+            continue
+        try:
+            import repair_git
+            empty = repair_git.empty_objects(repo)
+        except Exception as exc:  # noqa: BLE001 - e.g. an object file renamed by a concurrent git write mid-scan
+            record(f"git:{name}", False, f"could not look for empty loose objects: {type(exc).__name__}: {exc}")
+            continue
+        if not empty:
+            record(f"git:{name}", True, "no empty loose object")
+        elif not repair:
+            record(f"git:{name}", False, f"{len(empty)} empty loose object(s); run sh scripts/py scripts/repair_git.py --repair")
+        else:
+            ok, how = run_repair(name, repo)
+            record(f"git:{name}", ok, f"{len(empty)} empty loose object(s); repair: {how}")
+
+
+def commit_research(label: str, pe: str | None) -> None:
+    """Commit only the files this run wrote (ops/python_path is box state and is never committed)."""
     today = datetime.now(timezone.utc).date().isoformat()
     # reports/heat_data.json is tracked and only the box can build it (the heat step): committed here, so the box
     # copy never sits dirty and a later merge cannot be refused over it
@@ -547,6 +605,18 @@ def commit_and_push(label: str) -> None:
         git(ROOT, "add", "-f", "--", *mine)
         if git(ROOT, "diff", "--cached", "--name-only", "--", *mine).stdout.strip():
             git(ROOT, "commit", "-q", "-m", f"{label}: recovery record, panel_end {pe}", "--", *mine)
+
+
+def commit_and_push(label: str) -> None:
+    pe = panel_end()
+    # dashboard: data.json only
+    if (DASH / ".git").exists():
+        git(DASH, "add", "--", "data.json")
+        c = git(DASH, "commit", "-q", "-m", f"{label}: data panel_end {pe}", "--", "data.json")
+        if git(DASH, "status", "--porcelain", "--", "data.json").stdout.strip():
+            record("commit:dashboard", False, f"data.json not committed: {tail(c.stdout + c.stderr)}")
+    # research: only the files this run wrote
+    commit_research(label, pe)
     if (ROOT / ".git").exists():
         untrack_box_local(ROOT)
     # each repo on its own, so a rejected research push cannot stop the dashboard push; a rejection usually means
@@ -559,7 +629,20 @@ def commit_and_push(label: str) -> None:
         if branch != "main":
             record(f"push:{name}", False, f"{repo} is on {branch!r}, not main; push.py pushes HEAD:main, so not pushed")
             continue
-        ok, detail = push_repo(name)
+        ok, detail, err = push_attempt(name)
+        if not ok and git_damaged(repo, err):  # one repair, one push: no loop
+            fixed, how = run_repair(name, repo)
+            record(f"repair:{name}", fixed, how)
+            if fixed:
+                # a repair that pointed the branch at origin/main dropped the local commits of the box's own files and
+                # kept them in the working tree: commit them again, the same named files and nothing else
+                if name == "dashboard":
+                    git(DASH, "add", "--", "data.json")
+                    git(DASH, "commit", "-q", "-m", f"{label}: data panel_end {pe} (after a git repair)", "--", "data.json")
+                else:
+                    commit_research(f"{label} (after a git repair)", pe)
+                ok, detail = push_repo(name)
+                detail = f"after the repair: {detail}"
         if not ok:
             sync(name, repo, keep_local=keep)
             ok, detail = push_repo(name)
@@ -722,6 +805,7 @@ def main(argv=None) -> int:
             save_python_path(interpreter)  # again: a merge that deleted a still-tracked copy leaves a verified one
     check_disk()
     check_env()
+    check_git(repair=mode != "check")
     if mode == "check":
         reg = read_json(REG)
         record("registry", isinstance(reg, dict) and len(reg) > 0, f"{len(reg) if isinstance(reg, dict) else 'unreadable'} daemons registered")
