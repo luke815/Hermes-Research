@@ -29,7 +29,13 @@ def load_coinalyze(blob: str, field: str) -> pd.DataFrame:
         inverse = {v: k for k, v in payload["symbols"].items()}
         columns = {}
         for series in payload["data"]:
-            token = inverse[series["symbol"]]
+            # The funding and open-interest files carry series the map does not
+            # name (131 of them on 2026-12-14). A KeyError here stops the daily
+            # rebuild, so the panel stays at its last good day. The map names
+            # the 20 tokens the panel uses; an unnamed series is not one of them.
+            token = inverse.get(series["symbol"])
+            if token is None:
+                continue
             columns[token] = pd.Series(
                 {bar["t"]: bar.get(field) for bar in series["history"]}, dtype=float
             )

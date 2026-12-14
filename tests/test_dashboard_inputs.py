@@ -259,6 +259,19 @@ class PanelInputs(unittest.TestCase):
         self.write("coinalyze_open-interest-history.json", {"BTC": lambda i: 100.0, "ETH": lambda i: 50.0,
                                                            "A1": lambda i: 10.0, "A2": lambda i: 10.0}, oi_days)
 
+    def test_a_series_the_map_does_not_name_is_skipped(self):
+        self.standard()
+        path = self.raw / "coinalyze_funding-rate-history.json"
+        payload = json.loads(path.read_text())
+        payload["data"].append({"symbol": "1000PEPEUSDT_PERP.A",
+                                 "history": [{"t": self.start + i * DAY, "c": 9.0} for i in range(30)]})
+        path.write_text(json.dumps(payload))
+        inputs = self.p.load_inputs()
+        self.assertNotIn("1000PEPEUSDT_PERP.A", inputs["funding"].columns)
+        self.assertIn("BTC", inputs["funding"].columns)
+        panel = self.p.build()
+        self.assertEqual(float(panel["btc_funding"].iloc[-1]), 0.01)
+
     def test_exact_names_ignore_the_hourly_file(self):
         self.standard()
         # the hourly file sorts after the daily one and carries other closes and a token of its own
