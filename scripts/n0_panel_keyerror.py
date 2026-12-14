@@ -4,10 +4,13 @@ Reads the recover record for the day and the panel the rebuild wrote. Writes
 nothing else.
 """
 import json
+import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from regime_tester.results_io import write_result
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from regime_tester.results_io import write_result  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
