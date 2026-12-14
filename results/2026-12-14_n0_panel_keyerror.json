@@ -1,0 +1,41 @@
+{
+ "item": "N0",
+ "today": "2026-12-14",
+ "recover_written_utc": "2026-12-14T07:56:28Z",
+ "panel_step_ok": false,
+ "panel_step_detail": "exit 1, 1 attempt(s): token = inverse[series[\"symbol\"]] | ~~~~~~~^^^^^^^^^^^^^^^^^^ | KeyError: '1000PEPEUSDT_PERP.A'",
+ "panel_end_before": "2026-12-09",
+ "panel_end_after_rebuild": "2026-12-13",
+ "provenance": {
+  "script": "scripts/n0_panel_keyerror.py",
+  "script_blob": "2ae63f069e99a2f5a6218b1c133d458d42c3e431",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/n0_panel_keyerror.py"
+  ],
+  "commit": "2dada8ec8928d987cfe81374ec91aec5f3b85672",
+  "written_at": "2026-12-14T08:04:16Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel.csv",
+    "kind": "file",
+    "bytes": 417391,
+    "mtime_ns": 1797235418459852798,
+    "sha256": "87f96ba5da4fea75ad90a87bbc32b6fcfeb14cb2bcd4109d518a92ae644e5edd"
+   },
+   {
+    "path": "results/2026-12-14_recover.json",
+    "kind": "file",
+    "bytes": 8718,
+    "mtime_ns": 1797234988993801185,
+    "sha256": "da229f6b7aef4edde1a3b35be6f863777dbed69ece7d783de99873d8f4ac0dc4"
+   }
+  ],
+  "payload_sha256": "17ff76e622ead15f30eeaafb62157692a809174fe058ce865a4d412563d2f497"
+ }
+}

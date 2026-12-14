@@ -1,4 +1,8 @@
 
+## 2026-12-14, N0 still blocked: the panel rebuild raised
+
+The daily refresh's panel step raised KeyError on 1000PEPEUSDT_PERP.A, so data/panel.csv stayed at 2026-12-09 (results/2026-12-14_n0_panel_keyerror.json). regime_tester/panel.py now skips a series the symbol map does not name, the same as sweep.py and confirm.py already did. A rebuild in this run ends the panel at 2026-12-13, and verify_panel.py printed PASS, age 1 day. The hosted page still ends 2026-12-09, generated 2026-12-13T06:36:05Z. Publishing it is the daily refresh's job, which already ran today; a research run does not publish. N0 stays blocked until the next refresh pushes and the hosted panel_end is yesterday.
+
 ## 2026-12-13, N0f sweep_xs disabled and not alive
 
 procmgr status lists sweep_xs disabled true, alive false. scripts/n0f_sweep_disabled.py wrote results/2026-12-13_n0f_sweep_disabled.json: in_disabled true, in_alive false, stopped true. The disable itself was already in ops/disabled; this run recorded it.
