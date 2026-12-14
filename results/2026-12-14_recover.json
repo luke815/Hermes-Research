@@ -24,28 +24,28 @@
   {
    "step": "disk",
    "ok": true,
-   "detail": "/opt/data 29% used, 17.5G free; largest: data 4.3G, data/laevitas 1.2G, data/panel_xs_cache 0.9G, data/raw 0.2G, dashboard 0.2G, data/panel_xs_laevitas_fixed2 0.2G, data/panel_xs_laevitas 0.2G, data/panel_xs_laevitas.prev-20261121T221758Z 0.2G",
+   "detail": "/opt/data 29% used, 17.5G free; largest: data 4.3G, data/laevitas 1.2G, data/panel_xs_cache 0.9G, dashboard 0.2G, data/raw 0.2G, data/panel_xs_laevitas_fixed2 0.2G, data/panel_xs_laevitas 0.2G, data/panel_xs_laevitas.prev-20261121T221758Z 0.2G",
    "used_pct": 29.1,
    "largest": [
     [
      "/opt/data/workspace/regime-tester/data",
-     4272530760
+     4273129343
     ],
     [
      "/opt/data/workspace/regime-tester/data/laevitas",
-     1201834772
+     1202118372
     ],
     [
      "/opt/data/workspace/regime-tester/data/panel_xs_cache",
      906079908
     ],
     [
-     "/opt/data/workspace/regime-tester/data/raw",
-     242902652
+     "/opt/data/workspace/regime-tester/dashboard",
+     246886040
     ],
     [
-     "/opt/data/workspace/regime-tester/dashboard",
-     242879993
+     "/opt/data/workspace/regime-tester/data/raw",
+     242902652
     ],
     [
      "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed2",
@@ -81,11 +81,11 @@
     ],
     [
      "/opt/data/workspace/regime-tester/ops",
-     125785759
+     126000352
     ],
     [
      "/opt/data/workspace/regime-tester/ops/logs",
-     114387352
+     114598727
     ]
    ]
   },
@@ -136,7 +136,7 @@
   {
    "step": "restart:scheduler",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 20183, terminated) | scheduler: started pid 26065 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version 1e33de6",
+   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 26065, terminated) | scheduler: started pid 27061 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version 79cb37f",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -144,7 +144,7 @@
   {
    "step": "restart:supervisor",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 20189, terminated) | supervisor: started pid 26072 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version 1e33de6",
+   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 26072, terminated) | supervisor: started pid 27067 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version 79cb37f",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -198,7 +198,7 @@
   {
    "step": "data_json",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3580835 panel_end 2026-12-09 series 122 dates 2515",
+   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3580881 panel_end 2026-12-09 series 122 dates 2515",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -244,7 +244,7 @@
    "gave_up": false
   }
  ],
- "written_utc": "2026-12-14T06:51:30Z",
+ "written_utc": "2026-12-14T07:56:26Z",
  "provenance": {
   "script": "scripts/recover.py",
   "script_blob": "fcd4b6942588a75de682b1df4246a54883c24b75",
@@ -262,8 +262,8 @@
    "--lock-wait",
    "30"
   ],
-  "commit": "1e33de697f5908f6387836e7491e66b6fc515926",
-  "written_at": "2026-12-14T06:51:30Z",
+  "commit": "79cb37f0d92c32eb027b59df93d38b6d89fbbabd",
+  "written_at": "2026-12-14T07:56:26Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -282,6 +282,6 @@
     "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
    }
   ],
-  "payload_sha256": "cbecd47549972766ac19ac420447418e0c663f9378d1264b117aa2ff521b3432"
+  "payload_sha256": "620cc566ff3b8426d2dcdd1ffa7cb6b1ea90fd43ca116327cb22d3e8857b3116"
  }
 }
