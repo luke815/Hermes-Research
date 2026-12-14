@@ -278,7 +278,8 @@ def run_script(script, timeout=600, args=(), ok_codes=(0,)):
         proc = subprocess.run([PY, script, *args], cwd=ROOT, env=ENV, capture_output=True, text=True,
                               timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        return {"exit": None, "ok": False, "tail": f"timeout after {timeout}s: {str(exc.stdout or '')[-200:]}"}
+        partial = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        return {"exit": None, "ok": False, "tail": f"timeout after {timeout}s: {partial[-200:]}"}
     return {"exit": proc.returncode, "ok": proc.returncode in ok_codes, "tail": (proc.stdout + proc.stderr)[-300:]}
 
 

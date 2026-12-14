@@ -853,5 +853,178 @@ class LauncherFindsAWorkingPython(unittest.TestCase):
             self.assertTrue(p.stdout.startswith("ub=/home/agent/.local mark= pp= "), p.stdout)
 
 
+def sh(cwd, *args):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=str(cwd),
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+def empty_the_blob(repo, rev_path):
+    """Empty the loose object file of a blob, as the cut-short write on the box did (2026-12-13)."""
+    sha = sh(repo, "rev-parse", rev_path)
+    obj = pathlib.Path(sh(repo, "rev-parse", "--absolute-git-dir")) / "objects" / sha[:2] / sha[2:]
+    os.chmod(obj, 0o644)
+    obj.write_bytes(b"")
+    return obj
+
+
+class AStepThatTimesOutSaysWhereItHung(unittest.TestCase):
+    def test_partial_output_of_both_streams(self):
+        # macro sat at 900 s for three days with 'timed out after 900s' and nothing else; the exception carries bytes
+        # even under text=True, and a puller's progress may be on stderr
+        import recover
+        recover.STEPS.clear()
+        code = ("import sys, time; print('macro_pull: DGS10.csv 4100 bytes', flush=True); "
+                "sys.stderr.write('stuck on VIXCLS\\n'); sys.stderr.flush(); time.sleep(30)")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(recover, "ROOT", pathlib.Path(tmp)):
+            row = recover.run("macro", [sys.executable, "-c", code], timeout=3)
+        self.assertFalse(row["ok"])
+        self.assertIn("timed out after 3s; last output: macro_pull: DGS10.csv 4100 bytes | stuck on VIXCLS",
+                      row["detail"])
+
+
+class GitDamageIsRepairedOnceAndNothingElseIsCommitted(unittest.TestCase):
+    """2026-12-13: an empty loose object in the dashboard checkout failed every push. git names the damage first and
+    ends with 'remote rejected (unpacker error)' and 'failed to push some refs', so the three-line tail the push detail
+    keeps never matched GIT_DAMAGE and the repair never ran."""
+
+    def setUp(self):
+        import push
+        import recover
+        self.r = recover
+        self.tmp = tempfile.TemporaryDirectory()
+        base = pathlib.Path(self.tmp.name)
+        self.remote = base / "remote.git"
+        sh(base, "init", "-q", "--bare", "-b", "main", str(self.remote))
+        seed = base / "seed"
+        sh(base, "clone", "-q", str(self.remote), str(seed))
+        (seed / "data.json").write_text('{"panel_end": "2026-12-09"}\n')
+        (seed / "index.html").write_text("<html></html>\n")
+        sh(seed, "add", ".")
+        sh(seed, "commit", "-q", "-m", "seed")
+        sh(seed, "push", "-q", "origin", "HEAD:main")
+        self.dash = base / "dashboard"
+        sh(base, "clone", "-q", "--no-local", "-b", "main", str(self.remote), str(self.dash))  # objects not shared
+        self.research = base / "research"  # not a checkout here: only the dashboard is pushed
+
+        def real_push(name):  # scripts/push.py's push(), against the local remote
+            p = subprocess.run(["git", "push", "origin", "HEAD:main"], cwd=str(self.dash), capture_output=True,
+                               text=True)
+            if p.returncode != 0:
+                sys.stderr.write(p.stderr)
+                raise SystemExit(f"{name} push failed")
+            return p.stderr.strip().splitlines()[-1]
+        self.patches = [mock.patch.object(recover, "ROOT", self.research), mock.patch.object(recover, "DASH", self.dash),
+                        mock.patch.object(recover, "ENV", base / "no.env"),
+                        mock.patch.object(recover, "panel_end", return_value="2026-12-14"),
+                        mock.patch.object(push, "push", side_effect=real_push)]
+        for p in self.patches:
+            p.start()
+        recover.STEPS.clear()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def step(self, name):
+        return next(s for s in self.r.STEPS if s["step"] == name)
+
+    def test_a_push_failed_by_an_empty_object_is_repaired_and_data_json_alone_committed_again(self):
+        # yesterday's data commit never reached GitHub and its blob is now an empty file
+        (self.dash / "data.json").write_text('{"panel_end": "2026-12-13"}\n')
+        sh(self.dash, "commit", "-q", "-am", "recover: data panel_end 2026-12-13")
+        empty_the_blob(self.dash, "HEAD:data.json")
+        (self.dash / "data.json").write_text('{"panel_end": "2026-12-14"}\n')  # today's build
+        (self.dash / "notes.txt").write_text("not the box's to commit\n")  # untracked: must stay so
+        self.r.commit_and_push("recover refresh")
+        self.assertTrue(self.step("repair:dashboard")["ok"], self.r.STEPS)
+        push = self.step("push:dashboard")
+        self.assertTrue(push["ok"], self.r.STEPS)
+        self.assertIn("after the repair", push["detail"])
+        self.assertEqual(sh(self.remote, "show", "main:data.json"), '{"panel_end": "2026-12-14"}')
+        self.assertEqual(sh(self.dash, "show", "--name-only", "--format=", "HEAD"), "data.json")
+        self.assertIn("after a git repair", sh(self.dash, "log", "-1", "--format=%s"))
+        self.assertEqual(sh(self.dash, "status", "--porcelain"), "?? notes.txt")
+        self.assertEqual(sum(s["step"].startswith("repair:") for s in self.r.STEPS), 1)  # once, no loop
+
+    def test_a_rejected_push_is_not_taken_for_damage(self):
+        # GitHub ahead (a merged pull request) is the merge-and-retry path, not an fsck
+        clean = self.r.git_damaged(self.dash, " ! [rejected]        HEAD -> main (fetch first)\n"
+                                   "error: failed to push some refs to 'https://github.com/luke815/Hermes-Dashboard-1.git'\n"
+                                   "hint: Updates were rejected because the remote contains work that you do not\n")
+        self.assertFalse(clean)
+
+    def test_a_repair_that_raises_is_a_fail_and_the_run_goes_on(self):
+        import repair_git
+        (self.dash / "data.json").write_text('{"panel_end": "2026-12-13"}\n')
+        sh(self.dash, "commit", "-q", "-am", "recover: data panel_end 2026-12-13")
+        empty_the_blob(self.dash, "HEAD:data.json")  # unpushed, so the push needs it
+        timeout = subprocess.TimeoutExpired(["git", "fetch", "--refetch", "origin", "main"], 1800)
+        with mock.patch.object(repair_git, "repair", side_effect=timeout):
+            self.r.check_git(repair=True)  # does not raise
+            self.r.commit_and_push("recover refresh")  # nor here: the merge-and-retry path still runs
+        self.assertFalse(self.step("git:dashboard")["ok"])
+        self.assertIn("TimeoutExpired", self.step("git:dashboard")["detail"])
+        self.assertFalse(self.step("repair:dashboard")["ok"])
+        self.assertIn("push:dashboard", [s["step"] for s in self.r.STEPS])
+
+    def test_check_finds_an_empty_object_and_writes_nothing(self):
+        import repair_git
+        (self.dash / "data.json").write_text('{"panel_end": "2026-12-13"}\n')
+        sh(self.dash, "commit", "-q", "-am", "recover: data panel_end 2026-12-13")  # a loose blob, as on the box
+        obj = empty_the_blob(self.dash, "HEAD:data.json")
+        git_dir = self.dash / ".git"
+
+        def snapshot():
+            return sorted((str(p), p.stat().st_size, p.stat().st_mtime_ns) for p in git_dir.rglob("*") if p.is_file())
+        before = snapshot()
+        with mock.patch.object(repair_git, "repair", side_effect=AssertionError("check must not repair")):
+            self.r.check_git(repair=False)
+        self.assertEqual(snapshot(), before)
+        self.assertTrue(obj.exists())
+        row = self.step("git:dashboard")
+        self.assertFalse(row["ok"])
+        self.assertIn("1 empty loose object", row["detail"])
+
+
+class AResearchRepairCommitsTheRunsFilesAgain(unittest.TestCase):
+    def test_files_dropped_by_the_reset_are_committed_again(self):
+        # a repair that pointed research at origin/main dropped today's recovery commit and kept the files on disk;
+        # the push after it went out without them, and the ledger and board sat uncommitted until the next run
+        import recover
+        from datetime import datetime, timezone
+        today = datetime.now(timezone.utc).date().isoformat()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            sh(root, "init", "-q", "-b", "main")
+            (root / "README").write_text("r\n")
+            sh(root, "add", ".")
+            sh(root, "commit", "-q", "-m", "start")
+            (root / "results").mkdir()
+            (root / "results" / f"{today}_ls_board.json").write_text("{}\n")
+            (root / "results" / "ls_ledger.csv").write_text("date,x\n")
+            (root / "other.txt").write_text("someone's edit\n")
+            sh(root, "add", "other.txt")  # staged by someone else: never part of the box's commit
+
+            def repair(name, repo):
+                sh(repo, "reset", "-q", "--soft", "HEAD~1")  # the box's own commit dropped, the files kept
+                sh(repo, "reset", "-q", "--", f"results/{today}_ls_board.json", "results/ls_ledger.csv")
+                return True, "OK   repair:research fsck clean"
+            pushes = [(False, "research push failed", "error: object file .git/objects/ab/cdef is empty\n"),
+                      (True, "abc..def  HEAD -> main", "")]
+            recover.STEPS.clear()
+            with mock.patch.object(recover, "ROOT", root), mock.patch.object(recover, "DASH", root / "nodash"), \
+                    mock.patch.object(recover, "ENV", root / "no.env"), \
+                    mock.patch.object(recover, "panel_end", return_value="2026-12-14"), \
+                    mock.patch.object(recover, "push_attempt", side_effect=pushes), \
+                    mock.patch.object(recover, "run_repair", side_effect=repair):
+                recover.commit_and_push("recover refresh")
+            self.assertTrue(next(s for s in recover.STEPS if s["step"] == "push:research")["ok"], recover.STEPS)
+            self.assertEqual(sorted(sh(root, "show", "--name-only", "--format=", "HEAD").split()),
+                             sorted([f"results/{today}_ls_board.json", "results/ls_ledger.csv"]))
+            self.assertIn("after a git repair", sh(root, "log", "-1", "--format=%s"))
+            self.assertEqual(sh(root, "diff", "--cached", "--name-only"), "other.txt")  # still staged, not committed
+
+
 if __name__ == "__main__":
     unittest.main()
