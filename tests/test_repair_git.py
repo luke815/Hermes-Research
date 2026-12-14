@@ -274,6 +274,204 @@ class RepairGit(unittest.TestCase):
         self.assertEqual(sh(self.box, "rev-parse", "HEAD"), head)
         self.assertNotIn("reset:dashboard", out)
 
+    def obj(self, sha):
+        return Path(sh(self.box, "rev-parse", "--absolute-git-dir")) / "objects" / sha[:2] / sha[2:]
+
+    def live_snapshot(self, text, repo=None):
+        """What the live daemon does every 5 minutes: a blob, a one-file tree and an orphan commit no ref names.
+        (commit, tree, blob) ids."""
+        repo = repo or self.box
+        blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=str(repo), input=text,
+                              capture_output=True, text=True, check=True).stdout.strip()
+        tree = subprocess.run(["git", "mktree"], cwd=str(repo), input=f"100644 blob {blob}\tlive.json\n",
+                              capture_output=True, text=True, check=True).stdout.strip()
+        return sh(repo, "commit-tree", tree, "-m", "live"), tree, blob
+
+    def github_live_moves_on(self):
+        other = self.base / "other"
+        sh(self.base, "clone", "-q", "--no-local", str(self.remote), str(other))
+        newer = self.live_snapshot('{"as_of": "new"}\n', other)[0]
+        sh(other, "push", "-q", "--force", "origin", f"{newer}:refs/heads/live")
+        return newer
+
+    def assert_left_alone(self, ok, out, *shas):
+        self.assertFalse(ok)
+        self.assertIn("owner decides", out)
+        self.assertNotIn("remotes:dashboard", out)
+        for sha in shas:
+            self.assertTrue(self.obj(sha).exists(), f"{sha} was moved")
+
+    def test_an_unreachable_live_snapshot_needs_only_the_quarantine(self):
+        # fsck ignores a missing object nothing reaches: with the empty blob moved aside it is clean, and the tree and
+        # the commit that name the blob stay where they are
+        self.explode_pack()
+        commit, tree, blob = self.live_snapshot('{"as_of": "2026-12-13T07:55:00Z"}\n')
+        empty(self.obj(blob))
+        head = sh(self.box, "rev-parse", "HEAD")
+        ok, out = self.run_repair()
+        self.assertTrue(ok, out)
+        self.assertNotIn("reset:dashboard", out)
+        self.assertNotIn("remotes:dashboard", out)
+        self.assertEqual(sh(self.box, "rev-parse", "HEAD"), head)
+        self.assertTrue(self.obj(tree).exists() and self.obj(commit).exists())
+        self.assertEqual(self.push().returncode, 0)
+
+    def test_a_cached_remote_ref_to_a_damaged_snapshot_is_fetched_again(self):
+        # the live branch on GitHub moved on; the box's refs/remotes/origin/live still names the damaged snapshot
+        commit, tree, blob = self.live_snapshot('{"as_of": "old"}\n')
+        sh(self.box, "push", "-q", "--force", "origin", f"{commit}:refs/heads/live")  # records origin/live
+        newer = self.github_live_moves_on()
+        self.explode_pack()
+        empty(self.obj(blob))
+        ok, out = self.run_repair()
+        self.assertTrue(ok, out)
+        self.assertIn("remotes:dashboard", out)
+        self.assertEqual(sh(self.box, "rev-parse", "refs/remotes/origin/live"), newer)
+        self.assertTrue(repair_git.fsck(self.box)[0])
+
+    def test_a_cached_remote_ref_whose_own_tip_commit_is_emptied_is_fetched_again(self):
+        # --ignore-missing skipped the missing tip: the ref read as whole and fsck went on failing on "invalid sha1
+        # pointer". Whether GitHub moved on or still has that snapshot, the ref comes back whole
+        for moved_on in (True, False):
+            with self.subTest(moved_on=moved_on):
+                self.tearDown()
+                self.setUp()
+                commit = self.live_snapshot('{"as_of": "old"}\n')[0]
+                sh(self.box, "push", "-q", "--force", "origin", f"{commit}:refs/heads/live")
+                want = self.github_live_moves_on() if moved_on else commit
+                self.explode_pack()
+                empty(self.obj(commit))
+                ok, out = self.run_repair()
+                self.assertTrue(ok, out)
+                self.assertIn("dropped the cached refs/remotes/origin/live", out)
+                self.assertEqual(sh(self.box, "rev-parse", "refs/remotes/origin/live"), want)
+                self.assertTrue(repair_git.fsck(self.box)[0])
+
+    def test_a_cached_reflog_naming_a_damaged_snapshot_is_expired_and_the_ref_kept(self):
+        old = self.live_snapshot('{"as_of": "1"}\n')
+        sh(self.box, "push", "-q", "--force", "origin", f"{old[0]}:refs/heads/live")
+        new = self.live_snapshot('{"as_of": "2"}\n')[0]
+        sh(self.box, "push", "-q", "--force", "origin", f"{new}:refs/heads/live")
+        self.explode_pack()
+        empty(self.obj(old[2]))
+        ok, out = self.run_repair()
+        self.assertTrue(ok, out)
+        self.assertIn("expired the reflog of refs/remotes/origin/live", out)
+        self.assertEqual(sh(self.box, "rev-parse", "refs/remotes/origin/live"), new)
+
+    def test_a_sha256_checkout_is_repaired_too(self):
+        # the refetch's scratch repository was always sha1: "mismatched algorithms", and no sha256 checkout got past
+        # step 2. Its ids are 64 characters, in the reflog files and in rev-list's "?" lines alike
+        remote, seed, box = (self.base / n for n in ("remote256.git", "seed256", "box256"))
+        try:
+            sh(self.base, "init", "-q", "--bare", "-b", "main", "--object-format=sha256", str(remote))
+            sh(self.base, "clone", "-q", str(remote), str(seed))
+            (seed / "data.json").write_text("{}\n")
+            sh(seed, "add", ".")
+            sh(seed, "commit", "-q", "-m", "seed")
+            sh(seed, "push", "-q", "origin", "HEAD:main")
+            sh(self.base, "clone", "-q", "--no-local", "-b", "main", str(remote), str(box))
+        except subprocess.CalledProcessError:
+            self.skipTest("this git cannot host a sha256 repository")
+        self.box = box
+        commit, tree, blob = self.live_snapshot('{"as_of": "old"}\n')
+        sh(box, "push", "-q", "--force", "origin", f"{commit}:refs/heads/live")
+        self.explode_pack()
+        empty(self.obj(commit))
+        ok, out = self.run_repair()
+        self.assertTrue(ok, out)
+        self.assertEqual(len(commit), 64)
+        self.assertEqual(sh(box, "rev-parse", "refs/remotes/origin/live"), commit)
+
+    def test_a_local_live_branch_is_named_and_left_alone(self):
+        # the snapshots held by a local branch are work: nothing deleted or moved, whichever object was emptied
+        for part in ("blob", "commit"):
+            with self.subTest(emptied=part):
+                self.tearDown()
+                self.setUp()
+                commit, tree, blob = self.live_snapshot('{"as_of": "old"}\n')
+                sh(self.box, "update-ref", "refs/heads/live", commit)
+                self.explode_pack()
+                empty(self.obj(blob if part == "blob" else commit))
+                ok, out = self.run_repair()
+                self.assert_left_alone(ok, out, tree, *([commit] if part == "blob" else [blob]))
+                self.assertIn("refs/heads/live", out.splitlines()[-1].split(". fsck:")[0])
+                self.assertEqual(sh(self.box, "rev-parse", "refs/heads/live"), commit)
+
+    def test_recovers_record_keeps_the_holder(self):
+        # the box had three empty snapshot objects: the quarantine line ate recover's 400 characters before the name
+        commit = None
+        blobs = []
+        for i in range(3):
+            commit, tree, blob = self.live_snapshot(f'{{"as_of": "{i}"}}\n')
+            blobs.append(blob)
+        sh(self.box, "update-ref", "refs/heads/live", commit)
+        self.explode_pack()
+        for blob in blobs:
+            empty(self.obj(blob))
+        recover.STEPS.clear()
+        try:
+            with mock.patch.object(recover, "DASH", self.box), redirect_stdout(StringIO()):
+                recover.check_git(repair=True)
+            row = next(r for r in recover.STEPS if r["step"] == "git:dashboard")
+        finally:
+            recover.STEPS.clear()
+        self.assertFalse(row["ok"])
+        self.assertIn("refs/heads/live", row["detail"])
+
+    def test_a_missing_commit_in_heads_reflog_is_named(self):
+        # git log -g skips a reflog entry whose commit is missing: the damage read as none
+        self.local_data_commit()
+        amended = sh(self.box, "rev-parse", "HEAD")
+        sh(self.box, "commit", "-q", "--amend", "-m", "amended")
+        self.explode_pack()
+        empty(self.obj(amended))
+        logs = self.box / ".git" / "logs"
+        entries = [(logs / f).read_text() for f in ("HEAD", "refs/heads/main")]  # git 2.39 cannot show them now
+        ok, out = self.run_repair()
+        self.assert_left_alone(ok, out)
+        self.assertIn("HEAD", out.splitlines()[-1].split(". fsck:")[0])
+        self.assertEqual([(logs / f).read_text() for f in ("HEAD", "refs/heads/main")], entries)
+
+    def test_refs_outside_githubs_cache_are_named_not_deleted(self):
+        # a filter-branch backup, another remote's ref, a worktree's detached HEAD: none is origin's cache
+        commit, tree, blob = self.live_snapshot('{"as_of": "kept"}\n')
+        sh(self.box, "update-ref", "refs/original/refs/heads/main", commit)
+        sh(self.box, "update-ref", "refs/remotes/backup/live", commit)
+        sh(self.box, "worktree", "add", "-q", "--detach", str(self.base / "wt"), commit)
+        self.explode_pack()
+        empty(self.obj(blob))
+        ok, out = self.run_repair()
+        self.assert_left_alone(ok, out, tree, commit)
+        for holder in ("refs/original/refs/heads/main", "refs/remotes/backup/live", "worktrees/wt/HEAD"):
+            self.assertIn(holder, out)
+        self.assertEqual(sh(self.box, "rev-parse", "refs/remotes/backup/live"), commit)
+
+    def test_a_replaced_commits_own_tree_is_never_moved(self):
+        # rev-list follows a replace ref, fsck does not: the replaced commit's tree read as unreachable and was moved
+        (self.box / "index.html").write_text("<html>c1</html>\n")
+        sh(self.box, "commit", "-q", "-am", "c1")
+        c1, c1_tree, c1_blob = (sh(self.box, "rev-parse", r) for r in ("HEAD", "HEAD^{tree}", "HEAD:index.html"))
+        (self.box / "index.html").write_text("<html>c2</html>\n")
+        sh(self.box, "commit", "-q", "-am", "c2")
+        sh(self.box, "replace", c1, sh(self.box, "commit-tree", "HEAD~2^{tree}", "-p", "HEAD~2", "-m", "graft"))
+        self.explode_pack()
+        empty(self.obj(c1_blob))
+        ok, out = self.run_repair()
+        self.assertFalse(ok)
+        self.assertTrue(self.obj(c1_tree).exists() and self.obj(c1).exists())
+        self.assertIn("refs/heads/main", out)
+
+    def test_damage_in_the_stash_is_named_and_left_alone(self):
+        (self.box / "index.html").write_text("<html>stashed</html>\n")
+        sh(self.box, "stash", "-q")
+        stashed = blob_path(self.box, "index.html", rev="stash@{0}")
+        empty(stashed)
+        ok, out = self.run_repair()
+        self.assert_left_alone(ok, out)
+        self.assertIn("refs/stash", out)
+        self.assertEqual(len(sh(self.box, "stash", "list").splitlines()), 1)
+
     def test_a_failed_fetch_resets_nothing(self):
         obj = self.local_data_commit()
         empty(obj)
