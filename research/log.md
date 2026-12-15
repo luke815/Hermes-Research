@@ -1355,3 +1355,4 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-10 N0: panel ends 2026-12-09 (results/2026-12-10_n0_state.json); macro_pull records writes against data/macro (commit 5fa98a7).
 2026-12-11 N0: hosted panel_end 2026-12-09, not yesterday 2026-12-10 (results/2026-12-11_n0_check.json); daemons 14 alive, three jobs match ops/cron. A research run does not pull.
 2026-12-12 N0: hosted panel_end 2026-12-09, not yesterday 2026-12-11 (results/2026-12-12_n0_check.json); daemons 14 alive, three jobs match ops/cron. A research run does not pull.
+2026-12-15 N0b: box_report exit 0 at commit 72d04a7; full output posted in the 20:00 research delivery.
