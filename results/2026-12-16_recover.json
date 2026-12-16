@@ -1,0 +1,305 @@
+{
+ "mode": "refresh",
+ "interpreter": "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+ "jobs_python": "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+ "jobs_python_tier": 1,
+ "launch_env": {
+  "pythonpath_set": false,
+  "pythonuserbase": "/opt/data/.local",
+  "pythonuserbase_added": true,
+  "home": "/opt/data",
+  "enable_user_site": true,
+  "venv": false,
+  "relaunched_from": null
+ },
+ "panel_end": "2026-12-15",
+ "steps": [
+  {
+   "step": "interpreter",
+   "ok": true,
+   "detail": "jobs: /opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3 (tier 1: a fresh shell); this run: /opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "jobs_python": "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "tier": 1
+  },
+  {
+   "step": "disk",
+   "ok": true,
+   "detail": "/opt/data 29% used, 17.4G free; largest: data 4.3G, data/laevitas 1.2G, data/panel_xs_cache 0.9G, dashboard 0.3G, data/raw 0.2G, data/panel_xs_laevitas_fixed2 0.2G, data/panel_xs_laevitas 0.2G, data/panel_xs_laevitas.prev-20261121T221758Z 0.2G",
+   "used_pct": 29.4,
+   "largest": [
+    [
+     "/opt/data/workspace/regime-tester/data",
+     4276360637
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/laevitas",
+     1202896181
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_cache",
+     906079908
+    ],
+    [
+     "/opt/data/workspace/regime-tester/dashboard",
+     284849572
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/raw",
+     242935346
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed2",
+     198875225
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas",
+     195559713
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261121T221758Z",
+     195441301
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed",
+     195417443
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261121T210441Z",
+     195417443
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed3",
+     195412716
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261121T042846Z",
+     194597289
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261119T130750Z",
+     177607406
+    ],
+    [
+     "/opt/data/workspace/regime-tester/ops",
+     133801656
+    ],
+    [
+     "/opt/data/workspace/regime-tester/ops/logs",
+     122338739
+    ]
+   ]
+  },
+  {
+   "step": "keys",
+   "ok": true,
+   "detail": "GITHUB_TOKEN present, COINALYZE_API_KEY present, LAEVITAS_API_KEY present",
+   "keys": {
+    "GITHUB_TOKEN": "present",
+    "COINALYZE_API_KEY": "present",
+    "LAEVITAS_API_KEY": "present"
+   }
+  },
+  {
+   "step": "git:research",
+   "ok": true,
+   "detail": "no empty loose object"
+  },
+  {
+   "step": "git:dashboard",
+   "ok": true,
+   "detail": "no empty loose object"
+  },
+  {
+   "step": "registry",
+   "ok": true,
+   "detail": "14 daemons registered; default holds 14"
+  },
+  {
+   "step": "supervise",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): laevitas_pull: started pid 1120 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/laevitas_pull.log, version b9126fb | supervise: checked 14, started ['laevitas_pull'], skipped disabled ['sweep_xs']",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "daemons",
+   "ok": true,
+   "detail": "13 alive; dead: none",
+   "alive": [
+    "delisted_pull",
+    "funding_sum",
+    "high_low",
+    "laevitas_pull",
+    "liq_daily_sum",
+    "liq_history",
+    "listed_pull",
+    "live",
+    "market_backfill",
+    "okx_funding_sum",
+    "panel_append",
+    "scheduler",
+    "supervisor"
+   ],
+   "dead": []
+  },
+  {
+   "step": "restart:liq_history",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): liq_history: stopped (pid 658, terminated) | liq_history: started pid 1129 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/liq_history.log, version b9126fb",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "restart:market_backfill",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): market_backfill: stopped (pid 666, terminated) | market_backfill: started pid 1141 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/market_backfill.log, version b9126fb",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "restart:okx_funding_sum",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): okx_funding_sum: stopped (pid 670, terminated) | okx_funding_sum: started pid 1231 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/okx_funding_sum.log, version b9126fb",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "coinalyze",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): SUMMARY coinalyze status=current behind={} requests=41 symbol_calls=360 | long-short-ratio-history: 1797292800 -> 1797292800 (10 symbols) 2026-12-15..2026-12-15, 1 days, saved 10 bars: ADAUSDT_PERP.A,APTUSDT_PERP.A,ARBUSDT_PERP.A,ATOMUSDT_PERP.A,AVAXUSDT_PERP.A,BCHUSDT_PERP.A,BNBUSDT_PERP.A,DOGEUSDT_PERP.A,DOTUSDT_PERP.A,FILUSDT_PERP.A | long-short-ratio-history: 1797292800 -",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "laevitas",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): {\"date\": \"2026-12-16\", \"gaps\": {\"rr_btc\": [\"2026-12-15\"], \"rr_eth\": [\"2026-12-15\"], \"skew_btc\": [\"2026-12-15\"], \"skew_eth\": [\"2026-12-15\"], \"atm_iv_btc\": [\"2026-12-15\"], \"atm_iv_eth\": [\"2026-12-15\"], \"dvol_btc\": [\"2026-12-15\"], \"dvol_eth\": [\"2026-12-15\"], \"iv_rv_btc\": [\"2026-12-15\"], \"iv_rv_eth\": [\"2026-12-15\"]}, \"wrote\": \"/opt/data/workspace/regime-tester/results/2026-12-16_",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "panel",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): today 2026-12-16  panel ends 2026-12-15  age 1 days  inputs end: btc_price 2026-12-15, btc_funding 2026-12-15, btc_oi 2026-12-15",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "panel_end",
+   "ok": true,
+   "detail": "panel ends 2026-12-15 (was 2026-12-14)",
+   "panel_end": "2026-12-15"
+  },
+  {
+   "step": "heat",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): ledger_forecast -0.02898 | ledger_price 44281.3 | prior_date 2026-12-05 prior_forecast -0.04623 realized 0.02833",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "ledger",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): appended 2026-12-15,-0.1831,-0.02898,44281.3,2026-12-05,-0.04623,, | rows 2492",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "data_json",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3586672 panel_end 2026-12-15 series 122 dates 2521",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "derivatives_key",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/keys/derivatives.json as_of=2026-12-15 built=2026-12-16 series={'BTC': 26, 'ETH': 26}",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "heat_stats",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): cold 30d  train      mean=-22.1953 hit=0.0 n=2 | cold 30d  validation mean=None hit=None n=0 | cold 30d  test       mean=-23.1363 hit=0.0 n=1",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "macro",
+   "ok": true,
+   "detail": "exit 2, 1 attempt(s): macro_pull: usdt.json 428639 bytes | macro_pull: usdc.json 362878 bytes | {\"written\": [\"macro_dxy\", \"macro_real10\", \"macro_fed_bs\", \"macro_spx\", \"macro_ndx\", \"macro_vix\", \"macro_us10y\", \"macro_stable_supply\"], \"last\": {\"macro_dxy\": [\"2026-12-11\", 124.5892], \"macro_real10\": [\"2026-12-15\", 2.81], \"macro_fed_bs\": [\"2026-12-15\", 6743107.0], \"macro_spx\": [\"2026-12-15\", 7258.07], \"",
+   "exit": 2,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "ls_board",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): \"result\": \"results/2026-12-16_ls_board.json\", | \"unstamped_reason\": null | }",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "assemble",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): keys ['candidates', 'cycle', 'derivatives', 'extremes', 'heat_stats', 'internals', 'ls_board', 'pair_inputs', 'pairs_board', 'q1', 'risk', 'sweep', 'universe_rank']",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  }
+ ],
+ "written_utc": "2026-12-16T14:16:27Z",
+ "provenance": {
+  "script": "scripts/recover.py",
+  "script_blob": "8cfa676f2caef0fff99ac12de4a275820bdc4461",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [
+   "--refresh",
+   "--lock-wait",
+   "30"
+  ],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "/opt/data/workspace/regime-tester/scripts/recover.py",
+   "--refresh",
+   "--lock-wait",
+   "30"
+  ],
+  "commit": "dd8fe5de72011f15c03494266e46b26114fa9cf5",
+  "written_at": "2026-12-16T14:16:27Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel.csv",
+    "kind": "file",
+    "bytes": 417715,
+    "mtime_ns": 1797430464798132083,
+    "sha256": "2e0bcc1afc870106091d2bc52ef08dac760e608ac815ba2224bdee31c6061d3f"
+   },
+   {
+    "path": "ops/daemons.json",
+    "kind": "file",
+    "bytes": 1145,
+    "mtime_ns": 1796665084872401770,
+    "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
+   }
+  ],
+  "payload_sha256": "0f2253af95a9e52a1ab6ea7c7975f319f0489ebd686a30d92587405f0399109d"
+ }
+}

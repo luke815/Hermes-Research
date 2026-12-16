@@ -1,0 +1,216 @@
+{
+ "as_of": "2026-12-14",
+ "universe": 62,
+ "mode": "xs",
+ "liquidity_floor": "point in time: 30-day median volume_usd >= $15M and oi_usd >= $20M where present, on each date",
+ "funding_units": "xs daily sum of settlements as a fraction (median 0.000300)",
+ "dated_readings": "fund_bps_day and oi_chg30 read funding and OI carried forward at most 2 days, because they land on the panel after the close; fund_date and oi_date name the day each value is from, and an older value is not shown; oi_chg30 is OI on oi_date over OI 30 days before it",
+ "rule": "top decile by 30-day return vs BTC with funding percentile < 0.8 = long; bottom decile with funding percentile > 0.2 = short; entered the close after the Monday close, equal weight, held 7 days; 30 bps round trip per name plus funding carry",
+ "prereg": "research/outside/ALT_LS_PREREG.md",
+ "longs": [
+  {
+   "symbol": "PIEVERSE",
+   "rs30": 199.03,
+   "rs7": 24.62,
+   "fund_pct": 0.31,
+   "fund_bps_day": null,
+   "fund_date": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "INIT",
+   "rs30": 93.65,
+   "rs7": 40.92,
+   "fund_pct": 0.03,
+   "fund_bps_day": null,
+   "fund_date": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "SKYAI",
+   "rs30": 90.06,
+   "rs7": 55.17,
+   "fund_pct": 0.38,
+   "fund_bps_day": null,
+   "fund_date": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "STRK",
+   "rs30": 55.61,
+   "rs7": -17.31,
+   "fund_pct": 0.63,
+   "fund_bps_day": null,
+   "fund_date": null,
+   "oi_chg30": null,
+   "oi_date": null
+  }
+ ],
+ "shorts": [
+  {
+   "symbol": "ZRO",
+   "rs30": -28.18,
+   "rs7": -4.73,
+   "fund_pct": 0.46,
+   "fund_bps_day": null,
+   "fund_date": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "JCT",
+   "rs30": -32.46,
+   "rs7": -2.0,
+   "fund_pct": 0.63,
+   "fund_bps_day": null,
+   "fund_date": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "EVAA",
+   "rs30": -33.66,
+   "rs7": 32.66,
+   "fund_pct": 0.72,
+   "fund_bps_day": null,
+   "fund_date": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "WLFI",
+   "rs30": -57.65,
+   "rs7": -7.16,
+   "fund_pct": 0.34,
+   "fund_bps_day": null,
+   "fund_date": null,
+   "oi_chg30": null,
+   "oi_date": null
+  }
+ ],
+ "decile_size": 6,
+ "excluded": {
+  "longs_crowded": [
+   "ICNT",
+   "IDOL"
+  ],
+  "shorts_washed": [
+   "BULLA",
+   "AKE"
+  ]
+ },
+ "history": {
+  "weeks": 163,
+  "first_week": "2023-10-09",
+  "last_week": "2026-11-16",
+  "periods": {
+   "train": {
+    "weeks": 38,
+    "spread_mean": -0.0024988678532113008,
+    "spread_t": -0.21695627117046362,
+    "spread_hit": 0.5526315789473685,
+    "long_mean": 0.003172060268007596,
+    "long_hit": 0.47368421052631576,
+    "short_mean": -0.005670928121218899,
+    "short_hit": 0.5526315789473685,
+    "spread_raw_mean": -0.000804282725045017,
+    "spread_raw_t": -0.06907181891105846,
+    "worst_week": -0.16358838892238406,
+    "best_week": 0.20544360940920509,
+    "universe_mean": -0.0010882659374428783,
+    "universe_hit_below_zero": 0.5789473684210527,
+    "short_vs_universe": -0.004067857021783147,
+    "long_vs_universe": 0.007568989168571847
+   },
+   "validation": {
+    "weeks": 79,
+    "spread_mean": 0.0019455298453256197,
+    "spread_t": 0.1770675050118783,
+    "spread_hit": 0.5316455696202531,
+    "long_mean": -0.016594081953292712,
+    "long_hit": 0.26582278481012656,
+    "short_mean": 0.018539611798618332,
+    "short_hit": 0.6708860759493671,
+    "spread_raw_mean": 0.003483322628449411,
+    "spread_raw_t": 0.31121544826175285,
+    "worst_week": -0.26445849117955295,
+    "best_week": 0.4339223762714334,
+    "universe_mean": -0.010498635038168324,
+    "universe_hit_below_zero": 0.620253164556962,
+    "short_vs_universe": 0.011120810104595237,
+    "long_vs_universe": -0.0031752802592696153
+   },
+   "test": {
+    "weeks": 46,
+    "spread_mean": -0.017775357640422193,
+    "spread_t": -0.9252622932098127,
+    "spread_hit": 0.4888888888888889,
+    "long_mean": -0.03178051707047503,
+    "long_hit": 0.3695652173913043,
+    "short_mean": 0.013557052263133211,
+    "short_hit": 0.7555555555555555,
+    "spread_raw_mean": -0.02211782775813089,
+    "spread_raw_t": -1.4851935429588548,
+    "worst_week": -0.4279569835697427,
+    "best_week": 0.31610680115430156,
+    "universe_mean": -0.011451388490014227,
+    "universe_hit_below_zero": 0.717391304347826,
+    "short_vs_universe": 0.007242004467903724,
+    "long_vs_universe": -0.020044883216442915
+   }
+  },
+  "agreement": "mixed"
+ },
+ "ledger": {
+  "rows": 16,
+  "filled": 0,
+  "weeks_filled": 0,
+  "long": {
+   "n": 0,
+   "mean_rel": null,
+   "hit": null
+  },
+  "short": {
+   "n": 0,
+   "mean_rel": null,
+   "hit": null
+  },
+  "week": "2026-12-14"
+ },
+ "note": "A ranking with its measured record, not a signal. The history is the rule applied every Monday since the first week with a year of data; the ledger is the live record from the first week this script ran.",
+ "provenance": {
+  "script": "scripts/alt_ls_board.py",
+  "script_blob": "91f2a8658542f3c5c6d3def5e9e0fd4f7bbdc643",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [
+   "--mode",
+   "xs"
+  ],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "/opt/data/workspace/regime-tester/scripts/alt_ls_board.py",
+   "--mode",
+   "xs"
+  ],
+  "commit": "dd8fe5de72011f15c03494266e46b26114fa9cf5",
+  "written_at": "2026-12-16T14:16:21Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel_xs",
+    "kind": "dir",
+    "files": 2568,
+    "bytes": 65158424,
+    "listing_sha256": "a7f7345964ea94bac1e2544b2c0ff380ce73863993bbb18d4a33218c73a4bd25",
+    "content_sha256": "0b98a94b1114ffe357449fdbfee6ee718ee4d5739aa95867051b362e8240d2b1",
+    "content_partial": false
+   }
+  ],
+  "payload_sha256": "20c0d0bb9fb5ed06f0b4cd09c6779b70aad16d1614ce086168b5828af77f3523"
+ }
+}
