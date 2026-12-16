@@ -194,6 +194,9 @@ def main():
     last = {k: (v.dropna().index[-1].date().isoformat(), float(v.dropna().iloc[-1])) if v.notna().any() else None
             for k, v in out.items()}
     print(json.dumps({"written": list(series), "last": last, "failed_sources": FAILED, "stale_files_used": [f for f in FAILED]}, default=str))
+    # last, and first in recover's record: which sources failed and why, in a line the record never cuts
+    names = sorted({f.split(":", 1)[0] for f in FAILED})
+    print(f"SUMMARY macro_pull failed={','.join(names) or 'none'}" + (f" first={FAILED[0][:160]}" if FAILED else ""))
     if FAILED:
         sys.exit(2)  # partial: the health line shows which source failed; files on disk are the previous day's
 
