@@ -1358,3 +1358,4 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-15 N0b: box_report exit 0 at commit 72d04a7; full output posted in the 20:00 research delivery.
 2026-12-16 N4: two_research_runs false (results/2026-12-16_n4_cadence.json); active jobs regime-research and regime-weekly-research.
 2026-12-16 N5: A2, A3, A4 and A6 already carry Done 2026-11-18, not this week; the sweep-closed mark was not written.
+2026-12-16 N6: hosted ls_board mode xs as_of 2026-12-14; results/ls_ledger.csv has no filled rel_ret_7d.
