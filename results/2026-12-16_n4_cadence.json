@@ -1,0 +1,102 @@
+{
+ "item": "N4",
+ "today": "2026-12-16",
+ "jobs_path": "/opt/data/cron/jobs.json",
+ "research_jobs": [
+  {
+   "name": "regime-weekly-research",
+   "schedule": "0 16 * * 0",
+   "paused": false,
+   "enabled": true,
+   "state": "scheduled",
+   "is_run": true
+  },
+  {
+   "name": "regime-research",
+   "schedule": "0 8,20 * * *",
+   "paused": false,
+   "enabled": true,
+   "state": "scheduled",
+   "is_run": true
+  },
+  {
+   "name": "regime-research-08",
+   "schedule": "0 7 * * *",
+   "paused": true,
+   "enabled": false,
+   "state": "paused",
+   "is_run": false
+  },
+  {
+   "name": "regime-research-14",
+   "schedule": "0 13 * * *",
+   "paused": true,
+   "enabled": false,
+   "state": "paused",
+   "is_run": false
+  },
+  {
+   "name": "regime-research-20",
+   "schedule": "0 19 * * *",
+   "paused": true,
+   "enabled": false,
+   "state": "paused",
+   "is_run": false
+  }
+ ],
+ "active_research_count": 2,
+ "active_research_names": [
+  "regime-weekly-research",
+  "regime-research"
+ ],
+ "active_research_schedules": [
+  "0 16 * * 0",
+  "0 8,20 * * *"
+ ],
+ "two_research_runs": false,
+ "wanted_hours": [
+  "8",
+  "20"
+ ],
+ "hourly": {
+  "present": true,
+  "schedule": "40 * * * *",
+  "paused": false,
+  "prompt_matches_ops_cron": true,
+  "health_only": true
+ },
+ "hourly_is_health_only": true,
+ "last_ten_commits": {
+  "exit": 0,
+  "last_n": 10,
+  "note_scripts": [],
+  "count": 0
+ },
+ "no_note_scripts_in_last_ten": true,
+ "note": "Read only. A research run is an enabled, unpaused cron job whose name contains research. Paused jobs are listed and do not count.",
+ "provenance": {
+  "script": "scripts/n4_cadence.py",
+  "script_blob": "beb9a2513faec6f55f0cd19170f095bd4cf2b4ac",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/n4_cadence.py"
+  ],
+  "commit": "6a34db1ccd8d6109d0cb2e178b43969b37f7e13a",
+  "written_at": "2026-12-16T14:05:39Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "ops/cron/regime-hourly.md",
+    "kind": "file",
+    "bytes": 1251,
+    "mtime_ns": 1797019777239245030,
+    "sha256": "6fb394456a3ed5280ac7c85480894bff0bc37339b9a4ea853dcda86694d1e4a9"
+   }
+  ],
+  "payload_sha256": "cbe25e5ea6f0d71b98156296d2d0aa722c503237334defd6e72ab0d504ab8cff"
+ }
+}
