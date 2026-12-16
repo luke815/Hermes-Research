@@ -1,0 +1,176 @@
+{
+ "item": "N7",
+ "prereg": "research/outside/PREREG_RA.md",
+ "scored_cells": false,
+ "panel_end": "2026-12-14",
+ "rows": [
+  {
+   "period": "train",
+   "regime": "calm-up",
+   "days": 259,
+   "share": 0.15958102279728897,
+   "episodes": 20,
+   "persistence_14d": 0.5714285714285714,
+   "persistence_n": 259
+  },
+  {
+   "period": "train",
+   "regime": "calm-down",
+   "days": 163,
+   "share": 0.1004313000616143,
+   "episodes": 6,
+   "persistence_14d": 0.6441717791411042,
+   "persistence_n": 163
+  },
+  {
+   "period": "train",
+   "regime": "wild-up",
+   "days": 272,
+   "share": 0.16759088108441159,
+   "episodes": 14,
+   "persistence_14d": 0.7058823529411765,
+   "persistence_n": 272
+  },
+  {
+   "period": "train",
+   "regime": "wild-down",
+   "days": 132,
+   "share": 0.08133086876155268,
+   "episodes": 9,
+   "persistence_14d": 0.5606060606060606,
+   "persistence_n": 132
+  },
+  {
+   "period": "train",
+   "regime": "other",
+   "days": 401,
+   "share": 0.24707332101047444,
+   "episodes": 41,
+   "persistence_14d": 0.6034912718204489,
+   "persistence_n": 401
+  },
+  {
+   "period": "validation",
+   "regime": "calm-up",
+   "days": 242,
+   "share": 0.4408014571948998,
+   "episodes": 13,
+   "persistence_14d": 0.8181818181818182,
+   "persistence_n": 242
+  },
+  {
+   "period": "validation",
+   "regime": "calm-down",
+   "days": 14,
+   "share": 0.025500910746812388,
+   "episodes": 1,
+   "persistence_14d": 0.0,
+   "persistence_n": 14
+  },
+  {
+   "period": "validation",
+   "regime": "wild-up",
+   "days": 80,
+   "share": 0.14571948998178508,
+   "episodes": 14,
+   "persistence_14d": 0.2375,
+   "persistence_n": 80
+  },
+  {
+   "period": "validation",
+   "regime": "wild-down",
+   "days": 24,
+   "share": 0.04371584699453552,
+   "episodes": 1,
+   "persistence_14d": 0.4166666666666667,
+   "persistence_n": 24
+  },
+  {
+   "period": "validation",
+   "regime": "other",
+   "days": 189,
+   "share": 0.3442622950819672,
+   "episodes": 27,
+   "persistence_14d": 0.5132275132275133,
+   "persistence_n": 189
+  },
+  {
+   "period": "test",
+   "regime": "calm-up",
+   "days": 41,
+   "share": 0.11781609195402298,
+   "episodes": 2,
+   "persistence_14d": 0.6585365853658537,
+   "persistence_n": 41
+  },
+  {
+   "period": "test",
+   "regime": "calm-down",
+   "days": 100,
+   "share": 0.28735632183908044,
+   "episodes": 3,
+   "persistence_14d": 0.58,
+   "persistence_n": 100
+  },
+  {
+   "period": "test",
+   "regime": "wild-up",
+   "days": 17,
+   "share": 0.04885057471264368,
+   "episodes": 1,
+   "persistence_14d": 0.17647058823529413,
+   "persistence_n": 17
+  },
+  {
+   "period": "test",
+   "regime": "wild-down",
+   "days": 123,
+   "share": 0.35344827586206895,
+   "episodes": 5,
+   "persistence_14d": 0.6178861788617886,
+   "persistence_n": 123
+  },
+  {
+   "period": "test",
+   "regime": "other",
+   "days": 67,
+   "share": 0.1925287356321839,
+   "episodes": 9,
+   "persistence_14d": 0.1044776119402985,
+   "persistence_n": 67
+  }
+ ],
+ "current": {
+  "date": "2026-12-14",
+  "regime": "wild-down",
+  "fifth": 5,
+  "above": false,
+  "rising": false
+ },
+ "note": "Occupancy only. No cell is scored until the owner has read this table.",
+ "provenance": {
+  "script": "scripts/score_ra.py",
+  "script_blob": "e9460c9a0cc64b0a07e6bd99d8d30c64067a21b4",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/score_ra.py"
+  ],
+  "commit": "e1084c3f16f530e62678d45389b90143819f7091",
+  "written_at": "2026-12-16T14:07:59Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel.csv",
+    "kind": "file",
+    "bytes": 417551,
+    "mtime_ns": 1797316559128368427,
+    "sha256": "aa31356a4424a879dcac9b16b2ede7499727153db7c197d9a708f139eaafe207"
+   }
+  ],
+  "payload_sha256": "b4d6d24311afd2140a08b0df679d03664427c49e10068d7939be8ae437b33e02"
+ }
+}
