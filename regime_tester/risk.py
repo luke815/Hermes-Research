@@ -330,6 +330,11 @@ def run_states(frame, breadth=None):
     optional: without it the breadth rules do not fire and the input is
     marked unavailable by the caller.
     """
+    # the job passes the raw panel, which has prices but not the trend columns;
+    # readings() derives them from the close. a frame that already carries them
+    # (the tests, a precomputed frame) is used as it stands.
+    if "btc_vs_200d" not in frame.columns and "btc_price" in frame.columns:
+        frame = readings(frame, frame)
     states, dials, rules, cuts = [], [], [], []
     current, current_since = None, None
     for i, (stamp, row) in enumerate(frame.iterrows()):
