@@ -1,5 +1,5 @@
 {
- "as_of": "2026-12-14",
+ "as_of": "2026-12-15",
  "universe": 62,
  "mode": "xs",
  "liquidity_floor": "point in time: 30-day median volume_usd >= $15M and oi_usd >= $20M where present, on each date",
@@ -10,8 +10,8 @@
  "longs": [
   {
    "symbol": "PIEVERSE",
-   "rs30": 199.03,
-   "rs7": 24.62,
+   "rs30": 167.6,
+   "rs7": 11.23,
    "fund_pct": 0.31,
    "fund_bps_day": null,
    "fund_date": null,
@@ -20,8 +20,8 @@
   },
   {
    "symbol": "INIT",
-   "rs30": 93.65,
-   "rs7": 40.92,
+   "rs30": 78.41,
+   "rs7": 15.58,
    "fund_pct": 0.03,
    "fund_bps_day": null,
    "fund_date": null,
@@ -30,8 +30,8 @@
   },
   {
    "symbol": "SKYAI",
-   "rs30": 90.06,
-   "rs7": 55.17,
+   "rs30": 71.73,
+   "rs7": 48.67,
    "fund_pct": 0.38,
    "fund_bps_day": null,
    "fund_date": null,
@@ -40,8 +40,8 @@
   },
   {
    "symbol": "STRK",
-   "rs30": 55.61,
-   "rs7": -17.31,
+   "rs30": 57.51,
+   "rs7": -4.27,
    "fund_pct": 0.63,
    "fund_bps_day": null,
    "fund_date": null,
@@ -52,8 +52,8 @@
  "shorts": [
   {
    "symbol": "ZRO",
-   "rs30": -28.18,
-   "rs7": -4.73,
+   "rs30": -24.88,
+   "rs7": 1.09,
    "fund_pct": 0.46,
    "fund_bps_day": null,
    "fund_date": null,
@@ -62,8 +62,8 @@
   },
   {
    "symbol": "JCT",
-   "rs30": -32.46,
-   "rs7": -2.0,
+   "rs30": -30.72,
+   "rs7": 0.96,
    "fund_pct": 0.63,
    "fund_bps_day": null,
    "fund_date": null,
@@ -72,8 +72,8 @@
   },
   {
    "symbol": "EVAA",
-   "rs30": -33.66,
-   "rs7": 32.66,
+   "rs30": -48.6,
+   "rs7": 17.9,
    "fund_pct": 0.72,
    "fund_bps_day": null,
    "fund_date": null,
@@ -82,8 +82,8 @@
   },
   {
    "symbol": "WLFI",
-   "rs30": -57.65,
-   "rs7": -7.16,
+   "rs30": -54.82,
+   "rs7": -10.5,
    "fund_pct": 0.34,
    "fund_bps_day": null,
    "fund_date": null,
@@ -103,9 +103,9 @@
   ]
  },
  "history": {
-  "weeks": 163,
+  "weeks": 164,
   "first_week": "2023-10-09",
-  "last_week": "2026-11-16",
+  "last_week": "2026-12-07",
   "periods": {
    "train": {
     "weeks": 38,
@@ -144,39 +144,39 @@
     "long_vs_universe": -0.0031752802592696153
    },
    "test": {
-    "weeks": 46,
-    "spread_mean": -0.017775357640422193,
-    "spread_t": -0.9252622932098127,
-    "spread_hit": 0.4888888888888889,
-    "long_mean": -0.03178051707047503,
-    "long_hit": 0.3695652173913043,
-    "short_mean": 0.013557052263133211,
-    "short_hit": 0.7555555555555555,
-    "spread_raw_mean": -0.02211782775813089,
-    "spread_raw_t": -1.4851935429588548,
+    "weeks": 47,
+    "spread_mean": -0.016912990954694136,
+    "spread_t": -0.8958125981522859,
+    "spread_hit": 0.5,
+    "long_mean": -0.030315061617480717,
+    "long_hit": 0.3829787234042553,
+    "short_mean": 0.012931847228778371,
+    "short_hit": 0.7391304347826086,
+    "spread_raw_mean": -0.02134108024811542,
+    "spread_raw_t": -1.4557432606612744,
     "worst_week": -0.4279569835697427,
     "best_week": 0.31610680115430156,
-    "universe_mean": -0.011451388490014227,
-    "universe_hit_below_zero": 0.717391304347826,
-    "short_vs_universe": 0.007242004467903724,
-    "long_vs_universe": -0.020044883216442915
+    "universe_mean": -0.0108039722705658,
+    "universe_hit_below_zero": 0.7021276595744681,
+    "short_vs_universe": 0.007231847729620436,
+    "long_vs_universe": -0.019169061969365492
    }
   },
   "agreement": "mixed"
  },
  "ledger": {
   "rows": 16,
-  "filled": 0,
-  "weeks_filled": 0,
+  "filled": 8,
+  "weeks_filled": 1,
   "long": {
-   "n": 0,
-   "mean_rel": null,
-   "hit": null
+   "n": 4,
+   "mean_rel": 0.040124999999999994,
+   "hit": 0.5
   },
   "short": {
-   "n": 0,
-   "mean_rel": null,
-   "hit": null
+   "n": 4,
+   "mean_rel": -0.012199999999999999,
+   "hit": 0.5
   },
   "week": "2026-12-14"
  },
@@ -196,8 +196,8 @@
    "--mode",
    "xs"
   ],
-  "commit": "dd8fe5de72011f15c03494266e46b26114fa9cf5",
-  "written_at": "2026-12-16T14:16:21Z",
+  "commit": "bfe561d4c875c423d14a660b0676bc35991615e5",
+  "written_at": "2026-12-16T20:03:43Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -205,12 +205,12 @@
     "path": "data/panel_xs",
     "kind": "dir",
     "files": 2568,
-    "bytes": 65158424,
-    "listing_sha256": "a7f7345964ea94bac1e2544b2c0ff380ce73863993bbb18d4a33218c73a4bd25",
-    "content_sha256": "0b98a94b1114ffe357449fdbfee6ee718ee4d5739aa95867051b362e8240d2b1",
+    "bytes": 65190350,
+    "listing_sha256": "40f3a949824eeaa7fbd8ac6d64a25ad17d6a05ad4b805b77c607fe1d25088258",
+    "content_sha256": "71f0859c91b363002335a9be6fe2e9a932766f72bdef4d1d1f7e80f56cd3912a",
     "content_partial": false
    }
   ],
-  "payload_sha256": "20c0d0bb9fb5ed06f0b4cd09c6779b70aad16d1614ce086168b5828af77f3523"
+  "payload_sha256": "4fce202e574b1ed5838a4289a7adfe13f8592f3f85f1ebb7423569208b3a6145"
  }
 }
