@@ -1360,3 +1360,4 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-16 N5: A2, A3, A4 and A6 already carry Done 2026-11-18, not this week; the sweep-closed mark was not written.
 2026-12-16 N6: hosted ls_board mode xs as_of 2026-12-14; results/ls_ledger.csv has no filled rel_ret_7d.
 2026-12-16 N7: occupancy posted, no cell scored (results/2026-12-16_ra_regimes.json); current regime wild-down.
+2026-12-16 N9: no key. /opt/data/.env has no COINGLASS, GLASSNODE or ETF name.
