@@ -33,6 +33,21 @@ Repair, per checkout on main, each step printed as one OK or FAIL line:
    main alone are expired, so fsck stops walking into the dropped commits; the stash and other branches keep theirs.
    The reset line names the old tip: git keeps its objects for two weeks. Anything else is left alone and the FAIL
    line says why: the owner decides;
+4b. when the commits GitHub lacks are whole (so no reset), the damage is placed by what reaches it (added
+   2026-12-14: on the box the three empty objects were live.json snapshots, and after they were moved aside fsck still
+   failed on "broken link from tree 053d4ed... missing blob 95fdc18..."). fsck ignores a missing object that nothing
+   reaches (its source says so; tried on git 2.39 and 2.48: a snapshot no ref names, blob gone, fsck clean), so that
+   line means a root reaches the tree: a ref, a reflog, the index or a worktree's HEAD. The live daemon commits a
+   snapshot with commit-tree and pushes it to the URL, which no local ref records; a `git fetch origin` (or a clone)
+   does record it, in refs/remotes/origin/live and its reflog. Every root is walked as fsck walks it (replace refs
+   not followed; a ref whose own tip is missing is damage, never skipped; reflog files read, both ids of each entry):
+   - damage reached from HEAD, a worktree's HEAD, the index, or any ref outside refs/remotes/origin/ (a branch such
+     as a local live, a tag, the stash, notes, another remote's refs) or its reflog: not touched, FAIL naming each;
+   - damage reached only from refs/remotes/origin/* (a cache of where GitHub's branches were) or their reflogs: a
+     ref whose own history is whole has its reflog expired; any other is deleted with its reflog, and origin is
+     fetched again to recreate it;
+   - nothing reaches a missing object: the damage is in an object itself (a corrupt packed one); not touched, FAIL.
+   No object is moved in this step, and nothing outside refs/remotes/origin/ is changed;
 5. core.fsync is set (first, so what the repair writes is synced too), and git syncs objects and refs from now on.
 Exit 0 when every checkout ends clean, 1 otherwise. A failing git step is a FAIL line, never an exception: recover
 calls repair() in the middle of its run. A key is never printed: fetches authenticate through git's environment, as
@@ -280,7 +295,11 @@ def refetch(repo: Path) -> subprocess.CompletedProcess:
         shutil.rmtree(left, ignore_errors=True)
     scratch = Path(tempfile.mkdtemp(prefix="repair-refetch-", dir=str(objects.parent)))
     try:
-        i = recover.git(repo, "init", "-q", "--bare", str(scratch))
+        # the checkout's object format: a sha1 scratch fetching from a sha256 remote fails ("mismatched algorithms").
+        # Only sha256 is passed on: a git before 2.29 echoes the unknown --show-object-format back
+        fmt = recover.git(repo, "rev-parse", "--show-object-format").stdout.strip()
+        i = recover.git(repo, "init", "-q", "--bare", *(["--object-format=sha256"] if fmt == "sha256" else []),
+                        str(scratch))
         if i.returncode != 0:
             return i
         on_scratch = (f"--git-dir={scratch}",)
@@ -358,6 +377,145 @@ def check(name: str, repo: Path) -> bool:
     return line(clean is True and not empty, f"git:{name}", detail)
 
 
+CACHE = "refs/remotes/origin/"  # where GitHub's branches were at the last fetch: a cache, fetched again at will
+HEX_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def git_common(repo: Path) -> Path:
+    """The git dir the checkout and its linked worktrees share (refs, logs, objects)."""
+    p = recover.git(repo, "rev-parse", "--git-common-dir")
+    out = Path(p.stdout.strip()) if p.returncode == 0 and p.stdout.strip() else Path(".git")
+    return out if out.is_absolute() else repo / out
+
+
+def reflog_ids(common: Path) -> dict:
+    """{reflog: every object id its entries name, old and new}, read from the log files as fsck reads them: logs/ of
+    the shared git dir ("HEAD", "refs/...") and of each linked worktree ("worktrees/<id>/HEAD"). Not `git log -g`: it
+    skips an entry whose commit is missing and fails outright on a ref whose own tip is, so damage read as none."""
+    out = {}
+    bases = [(common / "logs", "")] + [(wt / "logs", f"worktrees/{wt.name}/")
+                                       for wt in sorted((common / "worktrees").glob("*"))]
+    for base, prefix in bases:
+        if not base.is_dir():
+            continue
+        for f in sorted(base.rglob("*")):
+            try:
+                if not f.is_file():
+                    continue
+                text = f.read_text(errors="replace")
+            except OSError:
+                continue
+            ids = dict.fromkeys(oid for ln in text.splitlines() for oid in ln.split(" ", 2)[:2]
+                                if HEX_ID.fullmatch(oid) and oid.strip("0"))
+            out[prefix + f.relative_to(base).as_posix()] = list(ids)
+    return out
+
+
+def worktree_heads(common: Path) -> dict:
+    """{"worktrees/<id>/HEAD": id} for each linked worktree on a detached HEAD (one on a branch is that branch)."""
+    out = {}
+    for wt in sorted((common / "worktrees").glob("*")):
+        try:
+            head = (wt / "HEAD").read_text().strip()
+        except OSError:
+            continue
+        if HEX_ID.fullmatch(head):
+            out[f"worktrees/{wt.name}/HEAD"] = head
+    return out
+
+
+def missing_from(repo: Path, args: list, roots: list) -> set | None:
+    """The objects these roots reach that the store lacks: args are rev-list's own (--all, --indexed-objects), roots
+    are ref names or object ids, fed on stdin. None when the walk cannot finish (before git 2.44 a missing root or a
+    missing commit on the way; on any git an unreadable object, or the timeout): not known to be whole, so the caller
+    counts it as damage. A missing root is never skipped: --ignore-missing skipped a ref whose own tip commit was the
+    emptied object, and the ref read as whole. Replace refs are not followed, as fsck does not follow them: with one,
+    a replaced commit's own tree read as unreachable while fsck walked it."""
+    if not args and not roots:
+        return set()
+    try:
+        p = subprocess.run(["git", "rev-list", "--objects", "--quiet", "--missing=print", *args, "--stdin"],
+                           cwd=str(repo), input="".join(f"{r}\n" for r in roots), capture_output=True, text=True,
+                           timeout=FSCK_TIMEOUT, env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"})
+    except subprocess.TimeoutExpired:
+        return None
+    if p.returncode != 0:
+        return None
+    return {ln[1:].strip() for ln in p.stdout.splitlines() if ln.startswith("?")}
+
+
+def place_damage(name: str, repo: Path) -> tuple:
+    """Step 4b. (handled, detail): handled is True when fsck ends clean. Nothing outside refs/remotes/origin/ is
+    changed and no object is moved: a root that reaches the damage and is not GitHub's cache is named, for the owner."""
+    if git_version(repo) < (2, 17):
+        return False, "this git has no rev-list --missing (git 2.17), so the damage cannot be placed; not touched"
+    common = git_common(repo)
+    logs = reflog_ids(common)
+    listed = recover.git(repo, "for-each-ref", "--format=%(refname) %(symref)")
+    if listed.returncode != 0:
+        return False, f"the refs cannot be listed ({recover.tail(listed.stderr, 1)}); not touched"
+    refs = [ln.split()[0] for ln in listed.stdout.splitlines() if len(ln.split()) == 1]  # symrefs name another ref
+    # work: every root but GitHub's cache. --all also gives HEAD and each worktree's HEAD; fsck walks the same roots
+    work = missing_from(repo, [f"--exclude={CACHE}*", "--all", "--indexed-objects"],
+                        [i for log, ids in logs.items() if not log.startswith(CACHE) for i in ids])
+    if work != set():
+        groups = {r: [r] for r in ["HEAD"] + refs if not r.startswith(CACHE)}
+        for log, head in worktree_heads(common).items():
+            groups.setdefault(log, []).append(head)
+        for log, ids in logs.items():
+            if not log.startswith(CACHE):
+                groups.setdefault(log, []).extend(ids)
+        holders = [g for g, roots in groups.items() if missing_from(repo, [], roots) != set()]
+        if missing_from(repo, ["--indexed-objects"], []) != set():
+            holders.append("the index")
+        what = (", ".join(i[:12] for i in sorted(work)[:3]) + (f" +{len(work) - 3}" if len(work) > 3 else "")
+                if work else "an object that is missing or cannot be read")
+        # the holders first: recover keeps the first 400 characters of the last three lines, quarantine's included
+        return False, (f"damage reached from {', '.join(holders[:6]) or 'a root of another worktree'}"
+                       f"{' ...' if len(holders) > 6 else ''} or a reflog of theirs: work or not GitHub's cache, "
+                       f"not touched, the owner decides (missing: {what})")
+    caches = [r for r in refs if r.startswith(CACHE)]
+    cache_logs = {log: ids for log, ids in logs.items() if log.startswith(CACHE)}
+    if missing_from(repo, [], caches + [i for ids in cache_logs.values() for i in ids]) == set():
+        return False, ("no ref, reflog, worktree HEAD or index reaches a missing object (fsck ignores one nothing "
+                       "reaches), so the damage is in an object itself; not touched")
+    dropped, cleared, stuck = [], [], []
+    for ref in sorted(set(caches) | set(cache_logs)):
+        tip = missing_from(repo, [], [ref]) if ref in caches else set()
+        if tip == set() and missing_from(repo, [], cache_logs.get(ref, [])) == set():
+            continue
+        if tip == set():  # the ref's own history is whole: only where GitHub was before is forgotten
+            recover.git(repo, "reflog", "expire", "--expire=now", "--expire-unreachable=now", ref,
+                        timeout=FSCK_TIMEOUT)
+            if missing_from(repo, [], reflog_ids(common).get(ref, [])) == set():
+                cleared.append(ref)
+                continue
+            if ref not in caches:  # a symref's or an orphan reflog: no ref of its own to delete
+                stuck.append(f"the reflog of {ref} could not be expired")
+                continue
+        d = recover.git(repo, "update-ref", "-d", ref)  # the ref and its reflog; the fetch below recreates it
+        if d.returncode != 0:
+            stuck.append(f"{ref} could not be deleted ({recover.tail(d.stderr, 1)})")
+            continue
+        dropped.append(ref)
+    if not cleared and not dropped and not stuck:  # the walk of them all did not finish, each alone was whole
+        return False, "the cached refs could not be walked to the end; not touched"
+    did = [f"expired the reflog of {', '.join(cleared)}"] if cleared else []
+    fetched = True
+    if dropped:
+        f = recover.git(repo, "fetch", "origin", auth=True, timeout=FETCH_TIMEOUT)
+        fetched = f.returncode == 0
+        did.append(f"dropped the cached {', '.join(dropped)} and " + ("fetched origin again" if fetched else
+                   f"the fetch to recreate them failed ({recover.tail(f.stderr, 1)}); the next fetch does"))
+    did += stuck
+    line(fetched and not stuck, f"remotes:{name}", "; ".join(did))
+    clean, _, problems = fsck(repo)
+    if clean:
+        return True, "GitHub's cached refs: " + "; ".join(did)
+    return False, (f"{'; '.join(did)}, and fsck still " + ("did not finish" if clean is None else
+                   "fails: " + " | ".join(problems[:3])))
+
+
 def repair(name: str, repo: Path, stamp: str | None = None) -> bool:
     """The five steps in the module docstring. Returns True when the checkout ends clean. Never raises."""
     try:
@@ -396,8 +554,11 @@ def _repair(name: str, repo: Path, stamp: str) -> bool:
         return line(False, f"repair:{name}", f"not reset: the fetch failed, so origin/main may be stale. fsck: {why}")
     if recover.git(repo, "rev-list", "--objects", "HEAD", "--not", "origin/main",
                    timeout=FSCK_TIMEOUT).returncode == 0:
-        return line(False, f"repair:{name}", f"not reset: the commits GitHub lacks are whole, so the damage is "
-                    f"elsewhere (a stash, another ref, a pack) and a reset would not mend it. fsck: {why}")
+        handled, detail = place_damage(name, repo)
+        if handled:
+            return line(True, f"repair:{name}", f"fsck clean; {detail}; {fs}")
+        return line(False, f"repair:{name}", f"{detail}. Not reset: the commits GitHub lacks are whole, so a reset "
+                    f"would not mend it. fsck: {why}")  # detail first: recover's record keeps 400 characters
     diff = differs_from_origin(repo)
     if diff is None:
         return line(False, f"repair:{name}", f"origin/main or the index cannot be read; not touched. fsck: {why}")
