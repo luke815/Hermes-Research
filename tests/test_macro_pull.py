@@ -206,7 +206,9 @@ class ADownHostStillExitsTwoWithTheStaleFiles(unittest.TestCase):
         self.assertEqual(stop.exception.code, 2)
         self.assertEqual(sum("fred" in c for c in calls), 2)  # two tries for DTWEXBGS, then the host is down
         self.assertEqual(sum("llama" in c for c in calls), 2)
-        report = json.loads(stdout.getvalue().strip().splitlines()[-1])
+        lines = stdout.getvalue().strip().splitlines()
+        self.assertTrue(lines[-1].startswith("SUMMARY macro_pull failed="))  # last: what failed, in one line
+        report = json.loads(lines[-2])
         self.assertEqual(sum("skipped" in f for f in report["failed_sources"]), len(macro_pull.FRED) - 1)
         self.assertEqual(written["macro_us10y"][-1], 10.5)  # the stale file is used
         self.assertIsNotNone(written["macro_stable_supply"][-1])

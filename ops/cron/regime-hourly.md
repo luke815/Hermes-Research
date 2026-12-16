@@ -1,21 +1,18 @@
-# regime-hourly (Hermes cron job prompt; install verbatim, every hour at :40)
+# regime-hourly (Hermes no-agent cron job: no model, no tokens; every hour at :40)
 
-cd /opt/data/workspace/regime-tester. Then run exactly this, nothing else:
+Since 2026-12-16 this job is a script, not a prompt. From 2026-12-15 15:05 to 12-16 14:03 UTC the model's weekly limit
+stopped every LLM cron job; the hourly job is the step that restarts dead daemons, so the supervisor and the scheduler
+stayed dead and a day of scheduled jobs was missed. A no-agent job runs without the model and spends no credit.
 
-    sh scripts/py scripts/hourly_health.py
+Install (once, from /opt/data/workspace/regime-tester; check `hermes cron create --help` lists --no-agent and
+--script first, and stop and post the help text if it does not):
 
-(scripts/py finds the interpreter with pandas itself; never call python3 or $(cat ops/python_path) directly.)
+    sh scripts/install_cron_scripts.sh
+    hermes cron create "40 * * * *" --no-agent --script regime_hourly.sh --name regime-hourly-script --deliver <the delivery target the current regime-hourly job uses, from hermes cron list>
+    hermes cron run <the new job's id>        # once: it posts a STATUS line, or nothing when nothing changed
+    hermes cron remove <the old regime-hourly job's id>
 
-The script does the work: it restarts dead daemons first, checks the panel, and starts scripts/recover.py in the
-background when the panel is more than two days old, when a required column (prices, funding, OI) is blank on its
-last day, or when ops/coinalyze_status.json has said "behind" for more than 30 minutes (at most every six hours; log
-ops/logs/recover.log; the next run reports its SUMMARY). A column with no live source (basis today) is a WARN
-source_lag on the line, not a failure. It also decides whether to post.
-
-What to post:
-- The script's last line starts with POST: post that line without the word POST. Nothing else.
-- It starts with QUIET: post nothing.
-- It ended in a traceback, a line starting "scripts/py:", or no POST/QUIET line: post "hourly_health crashed: " and
-  the last line of its output.
-
-Do not run any other command in this job, do not pull data by hand, do not edit files, do not write outside /opt/data.
+What it does: ops/cron/scripts/regime_hourly.sh runs `sh scripts/py scripts/hourly_health.py` and prints only what
+that script decides to post: its POST line without the word POST, nothing on QUIET, "hourly_health crashed: <last
+line>" otherwise ("no output, exit <code>" in place of the line when it printed nothing). Hermes posts the stdout as it is and posts nothing for an empty one. hourly_health.py restarts dead
+daemons first, checks the panel and starts a background catch-up when the panel is stale (see ops/RUNBOOK.md).

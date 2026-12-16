@@ -15,6 +15,7 @@ Jobs, UTC:
   06:50  risk state and dial (scripts/score_r2.py)
   06:51  macro pull (exit 2, a source stale and reported, counts as ran)
   every hour at :15  hourly store backfill for the relative-strength board
+  every hour at :25  refill of interior holes in data/panel_xs (time-boxed; idle once filled)
   every hour at :05  health check
 
 A daily job may start from its minute until 120 minutes later, the same UTC
@@ -60,6 +61,9 @@ JOBS = [
     {"name": "risk_state", "at": "06:50", "script": "scripts/score_r2.py"},
     {"name": "macro_pull", "at": "06:51", "script": "scripts/macro_pull.py", "timeout": 600, "ok_codes": [0, 2]},
     {"name": "intraday_backfill", "at": ":15", "script": "scripts/backfill_intraday.py", "timeout": 900},
+    # the 2026-11-29..12-08 hole in data/panel_xs (backlog N0e): a few hours of runs, then a read of the files an hour
+    {"name": "refill_panel_xs", "at": ":25", "script": "scripts/refill_panel_xs.py", "args": ["--max-seconds", "420"],
+     "timeout": 900, "ok_codes": [0, 75]},  # 420 s of new holes, then room for the last call's waits
     {"name": "health", "at": ":05", "script": None},
 ]
 WINDOW_MIN = 120  # a daily job may start from its minute until this many minutes later, same UTC day
