@@ -15,11 +15,21 @@ files written are declared to data_guard by name, in batches, as append_panel_xs
 in a row, or the budget saying stop, end the run; running it again asks only for what is still missing. Every
 no-bar, partial and failed run is named in the summary; only the dry-run's list of holes is cut at SHOW.
 
+Scheduled (2026-12-16): the scheduler runs it every hour at :25 with --max-seconds, so the refill finishes on its own
+over a few hours instead of waiting for a run that is allowed to pull, and then costs one read of the files an hour.
+A run the vendor answered with no bar is remembered in ops/refill_panel_xs_nobar.json and not asked again for
+NOBAR_DAYS days, so the hourly run does not re-ask the same empty days every hour. A run that is not a dry run waits
+(exit 75, nothing read or asked) until ops/panel_append_state.json says yesterday is done: the panel_append daemon
+rewrites the same files with no lock between them and draws on the same budget.
+
 Usage: sh scripts/py scripts/refill_panel_xs.py [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--dry-run]
-  --dry-run   list the holes and make no call; writes nothing
+                                                [--max-seconds N]
+  --dry-run       list the holes and make no call; writes nothing
+  --max-seconds   start no new hole after N seconds (exit 75: run it again for the rest)
 Prints one JSON summary and, unless --dry-run, records it through write_result as
 results/<date>_refill_panel_xs.json. Exit 0 when every hole was asked for (filled, or no bar from the vendor);
-75 when the run stopped early or a call for a hole failed (run it again: those holes are asked for again); 3 when
+75 when the run waited for panel_append, stopped early or a call for a hole failed (run it again: those holes are
+asked for again); 3 when
 the summary could not be recorded (the panel files are written and declared either way).
 """
 
@@ -27,7 +37,8 @@ import argparse
 import json
 import os
 import sys
-from datetime import date, timedelta
+import time
+from datetime import date, datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -41,6 +52,8 @@ import pandas as pd  # noqa: E402
 
 REASON = "refill_panel_xs: interior days missing behind newer rows (N0e)"
 SHOW = 40  # holes listed by name in the dry-run summary; the counts cover all of them
+NOBAR = os.path.join(ROOT, "ops", "refill_panel_xs_nobar.json")
+NOBAR_DAYS = 14  # a run the vendor had no bar for is asked again after this many days, not every hour
 
 
 def file_dates(path):
@@ -89,7 +102,65 @@ def declare(names):
     return data_guard.declare("data/panel_xs", [os.path.basename(ap.path_for(s)) for s in names], REASON)
 
 
-def refill(getter=None, since=None, until=None, dry_run=False):
+def load_nobar(today=None):
+    """Runs asked with no bar in the last NOBAR_DAYS days, as 'SYMBOL first..last' -> the day they were asked."""
+    today = today or datetime.now(timezone.utc).date()
+    try:
+        with open(NOBAR) as fh:
+            known = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(known, dict):
+        return {}
+    keep = {}
+    for key, day in known.items():
+        try:
+            if (today - date.fromisoformat(str(day))).days < NOBAR_DAYS:
+                keep[key] = day
+        except ValueError:
+            continue
+    return keep
+
+
+def save_nobar(known):
+    """Written whole: tmp, synced, renamed (a full disk truncated files on 2026-11-29). Merged with the entries on
+    disk now, so a run that overlapped this one (the hourly run and a hand run) does not lose the runs it found."""
+    known = {**load_nobar(), **known}
+    os.makedirs(os.path.dirname(NOBAR), exist_ok=True)
+    tmp = f"{NOBAR}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w") as fh:
+            json.dump(known, fh, indent=0, sort_keys=True)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, NOBAR)
+    except OSError:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def append_done(today=None):
+    """(True, None) once panel_append's state says yesterday is done; else (False, why).
+
+    The panel_append daemon and this script rewrite the same files with no lock between them, and both draw on the
+    shared budget, so a run waits for the daemon's day, as N0e's step did by hand ("after the panel_append status
+    line for the day reads done"). The daemon saves its state at the end of a cycle, so during the day's first
+    cycle (from 00:02 UTC, about 40 minutes for every live name) the file still names the day before."""
+    day = ((today or datetime.now(timezone.utc).date()) - timedelta(days=1)).isoformat()
+    try:
+        with open(ap.STATE) as fh:
+            state = json.load(fh)
+    except (OSError, ValueError) as exc:
+        return False, f"panel_append state unreadable ({type(exc).__name__})"
+    if not isinstance(state, dict):
+        return False, "panel_append state is not an object"
+    named = state.get("day")
+    if isinstance(named, str) and ap.DATE.match(named) and named >= day and state.get("done") is True:
+        return True, None
+    return False, f"panel_append has not finished {day} (state: day {state.get('day')}, done {state.get('done')})"
+
+
+def refill(getter=None, since=None, until=None, dry_run=False, max_seconds=None, clock=time.monotonic):
     """Fill every live file's interior holes. Returns the summary."""
     getter = getter or (lambda url, timeout=30: rate_budget.get(url, timeout=timeout))
     names = ap.live_names()
@@ -108,16 +179,25 @@ def refill(getter=None, since=None, until=None, dry_run=False):
             unreadable.append(f"{symbol}: {why}")
             continue
         todo += [(symbol, first, last) for first, last in holes(dates, since, until)]
+    known = load_nobar()
+    asked_before = [t for t in todo if f"{t[0]} {t[1]}..{t[2]}" in known]
+    todo = [t for t in todo if f"{t[0]} {t[1]}..{t[2]}" not in known]
     missing = sum((date.fromisoformat(b) - date.fromisoformat(a)).days + 1 for _, a, b in todo)
     summary = {"since": since, "until": until, "dry_run": dry_run, "live_names": len(names),
                "files_with_holes": len({s for s, _, _ in todo}), "holes": len(todo), "days_missing": missing,
-               "first_holes": [f"{s} {a}..{b}" for s, a, b in todo[:SHOW]], "unreadable": unreadable}
+               "first_holes": [f"{s} {a}..{b}" for s, a, b in todo[:SHOW]], "unreadable": unreadable,
+               "known_no_bar": len(asked_before)}
     if dry_run:
         return summary
     calls, added_days, failed, in_row, stopped = 0, 0, 0, 0, None
     written, pending, no_bar, partial, failed_runs = [], [], [], [], []
+    started = clock()
+    today = datetime.now(timezone.utc).date().isoformat()
     try:
         for symbol, first, last in todo:
+            if max_seconds is not None and clock() - started >= max_seconds:
+                stopped = f"time budget {max_seconds}s reached"  # the next run asks for what is left
+                break
             got, error = [], None
             for a, b in pieces(first, last):
                 calls += 1
@@ -149,6 +229,7 @@ def refill(getter=None, since=None, until=None, dry_run=False):
                 continue
             if not added:
                 no_bar.append(f"{symbol} {first}..{last}")
+                known[f"{symbol} {first}..{last}"] = today
                 continue
             asked = (date.fromisoformat(last) - date.fromisoformat(first)).days + 1
             if len(added) < asked:  # the vendor has some of the run's days: the rest stay a hole, named here
@@ -161,7 +242,11 @@ def refill(getter=None, since=None, until=None, dry_run=False):
                 batch, pending = pending, []
                 declare(batch)
     finally:
-        declare(pending)
+        try:
+            declare(pending)
+        finally:  # a refused declaration still leaves the no-bar runs remembered, or the next run re-asks them
+            if no_bar:
+                save_nobar(known)
     summary.update({"calls": calls, "days_added": added_days, "files_written": len(written),
                     "no_bar_runs": len(no_bar), "no_bar": no_bar, "partial_runs": len(partial),
                     "partial": partial, "failed": failed, "failed_runs": failed_runs, "stopped": stopped})
@@ -182,11 +267,20 @@ def main(argv=None):
     parser.add_argument("--since", help="first day to refill, YYYY-MM-DD (default: each file's first row)")
     parser.add_argument("--until", help="last day to refill, YYYY-MM-DD (default: each file's last row)")
     parser.add_argument("--dry-run", action="store_true", help="list the holes; no call, no write")
+    parser.add_argument("--max-seconds", type=float, help="start no new hole after this many seconds")
     args = parser.parse_args(argv)
     for value in (args.since, args.until):
         if value:
             date.fromisoformat(value)  # a malformed date stops here, before any call
-    summary = refill(since=args.since, until=args.until, dry_run=args.dry_run)
+    if not args.dry_run:
+        ready, why = append_done()
+        if not ready:  # no file read, no call, no record: the next hourly run asks again
+            print(f"WAITING refill_panel_xs: {why}; run it again once that day is done")
+            return 75
+    summary = refill(since=args.since, until=args.until, dry_run=args.dry_run, max_seconds=args.max_seconds)
+    if not args.dry_run and not summary["holes"]:
+        print(json.dumps({k: summary[k] for k in ("live_names", "holes", "known_no_bar", "unreadable")}))
+        return 0  # nothing to ask for: no record, so the hourly run leaves no file behind
     if args.dry_run:
         print(json.dumps(summary))
         return 0

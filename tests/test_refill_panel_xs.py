@@ -14,7 +14,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -54,6 +54,14 @@ def row(day, close):
     return f"{day},{close},2.0,0.5,1.0,10.0,0.0003,50000000.0\n"
 
 
+def utc_today():
+    return datetime.now(timezone.utc).date()  # the script's clock: date.today() is a day off east of UTC near midnight
+
+
+def yesterday():
+    return (utc_today() - timedelta(days=1)).isoformat()
+
+
 class FakeGuard:
     """Stands in for data_guard.record_write and keeps each call."""
 
@@ -78,12 +86,15 @@ class Refill(unittest.TestCase):
         self.guard = FakeGuard()
         self.patches = [mock.patch.object(ap, "PANEL", self.panel),
                         mock.patch.object(ap, "UNIVERSE", os.path.join(self.root, "universe.csv")),
-                        mock.patch.object(data_guard, "record_write", self.guard)]
+                        mock.patch.object(data_guard, "record_write", self.guard),
+                        mock.patch.object(rf, "NOBAR", os.path.join(self.root, "nobar.json")),
+                        mock.patch.object(ap, "STATE", os.path.join(self.root, "panel_append_state.json"))]
         for p in self.patches:
             p.start()
             self.addCleanup(p.stop)
         write(ap.UNIVERSE, "exchange,symbol,delisted\nbinance,AAAUSDT,0\nbinance,BBBUSDT,0\nbinance,CCCUSDT,0\n"
                            "binance,NEWUSDT,0\nbinance,OLDUSDT,1\n")
+        self.set_append_state(yesterday(), True)  # panel_append has finished the day: a run may go ahead
         self.aaa = HEADER + row("2026-12-01", 1.0) + row("2026-12-02", 1.1) + row("2026-12-06", 1.5) + row("2026-12-07", 1.6)
         self.bbb = HEADER + row("2026-12-06", 2.0) + row("2026-12-07", 2.1)
         self.ccc = HEADER + row("2026-12-01", 3.0) + row("2026-12-04", 3.3)
@@ -91,6 +102,9 @@ class Refill(unittest.TestCase):
         for name, text in (("AAAUSDT", self.aaa), ("BBBUSDT", self.bbb), ("CCCUSDT", self.ccc), ("OLDUSDT", self.old)):
             write(os.path.join(self.panel, f"binance_{name}.csv"), text)
         self.urls = []
+
+    def set_append_state(self, day, done):
+        write(ap.STATE, json.dumps({"day": day, "done": done, "tries": {}, "gaps": []}))
 
     def getter(self, url, timeout=30):
         self.urls.append(url)
@@ -124,12 +138,12 @@ class Refill(unittest.TestCase):
         self.assertEqual(out["partial"], ["AAAUSDT 2026-12-03..2026-12-05: 1 of 3 days no bar"])
         self.assertIsNone(out["stopped"])
 
-        # a second dry run lists only what the vendor had no bar for, and makes no call
+        # a second dry run makes no call; CCC's run, answered with no bar, is remembered and not listed again
         calls = len(self.urls)
         again = rf.refill(getter=self.getter, dry_run=True)
         self.assertEqual(len(self.urls), calls)
-        self.assertEqual(again["first_holes"], ["AAAUSDT 2026-12-05..2026-12-05", "CCCUSDT 2026-12-02..2026-12-03"])
-        self.assertEqual(again["days_missing"], 3)
+        self.assertEqual(again["first_holes"], ["AAAUSDT 2026-12-05..2026-12-05"])
+        self.assertEqual((again["days_missing"], again["known_no_bar"]), (1, 1))
 
     def test_since_and_until_bound_the_holes(self):
         out = rf.refill(getter=self.getter, since="2026-12-04", until="2026-12-05", dry_run=True)
@@ -188,11 +202,12 @@ class Refill(unittest.TestCase):
         write(ap.UNIVERSE, "exchange,symbol,delisted\n" + "".join(f"binance,{s},0\n" for s in names))
         for s in names:
             write(os.path.join(self.panel, f"binance_{s}.csv"), HEADER + row("2026-12-01", 1.0) + row("2026-12-03", 1.0))
+        self.assertEqual(len(rf.refill(dry_run=True)["first_holes"]), rf.SHOW)  # the dry-run's list is cut
         with contextlib.redirect_stdout(io.StringIO()):
             out = rf.refill(getter=lambda url, timeout=30: "[]")
         self.assertEqual(out["no_bar_runs"], len(names))
         self.assertEqual(len(out["no_bar"]), len(names))  # the record names each hole left open, not the first 40
-        self.assertEqual(len(rf.refill(dry_run=True)["first_holes"]), rf.SHOW)
+        self.assertEqual(rf.refill(dry_run=True)["known_no_bar"], len(names))  # and none is asked again next hour
 
     def test_the_budget_saying_stop_ends_the_run(self):
         def stop(url, timeout=30):
@@ -215,7 +230,7 @@ class Refill(unittest.TestCase):
         self.assertNotIn("binance_BBBUSDT.csv", self.guard.files)
 
     def test_exit_codes(self):
-        base = {"stopped": None, "holes": 0}
+        base = {"stopped": None, "holes": 1}
         cases = [({**base}, ("results/x.json", None), 0), ({**base, "stopped": "budget"}, ("results/x.json", None), 75),
                  ({**base}, (None, "RuntimeError: no git"), 3)]
         for summary, recorded, code in cases:
@@ -228,10 +243,95 @@ class Refill(unittest.TestCase):
                 mock.patch.object(rf, "record") as record, contextlib.redirect_stdout(io.StringIO()) as printed:
             self.assertEqual(rf.main(["--dry-run", "--since", "2026-11-29"]), 0)
         record.assert_not_called()
-        self.assertEqual(refill.call_args.kwargs, {"since": "2026-11-29", "until": None, "dry_run": True})
+        self.assertEqual(refill.call_args.kwargs, {"since": "2026-11-29", "until": None, "dry_run": True,
+                                                   "max_seconds": None})
         self.assertEqual(json.loads(printed.getvalue()), {"dry_run": True})
         with self.assertRaises(ValueError):
             rf.main(["--since", "29-11-2026"])
+        # nothing to ask for: exit 0 and no results file, so the hourly scheduled run leaves nothing behind
+        with mock.patch.object(rf, "refill", return_value={"live_names": 3, "holes": 0, "known_no_bar": 2,
+                                                          "unreadable": []}), \
+                mock.patch.object(rf, "record") as record, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rf.main(["--max-seconds", "420"]), 0)
+        record.assert_not_called()
+
+    def test_the_time_budget_ends_the_run_between_holes(self):
+        ticks = iter([0.0, 0.0, 500.0, 500.0, 500.0])
+        with contextlib.redirect_stdout(io.StringIO()):
+            out = rf.refill(getter=self.getter, max_seconds=420, clock=lambda: next(ticks))
+        self.assertEqual(len(self.urls), 1)  # AAA asked, then the budget is spent before CCC
+        self.assertEqual(out["stopped"], "time budget 420s reached")
+
+    def test_a_no_bar_run_is_asked_again_only_after_nobar_days(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            rf.refill(getter=self.getter)
+        known = json.load(open(rf.NOBAR))
+        self.assertIn("CCCUSDT 2026-12-02..2026-12-03", known)
+        self.urls.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            rf.refill(getter=self.getter)
+        self.assertFalse([u for u in self.urls if "CCCUSDT" in u])  # remembered: not asked within NOBAR_DAYS
+        old = (utc_today() - timedelta(days=rf.NOBAR_DAYS)).isoformat()
+        write(rf.NOBAR, json.dumps({k: old for k in known}))
+        self.urls.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            rf.refill(getter=self.getter)
+        self.assertTrue([u for u in self.urls if "CCCUSDT" in u])  # aged out: asked again
+
+    def test_the_aging_uses_the_utc_day_in_any_timezone(self):
+        # 2026-12-16: this test failed under TZ=Etc/GMT-14 while it read date.today(); the script counts in UTC
+        old = (utc_today() - timedelta(days=rf.NOBAR_DAYS - 1)).isoformat()
+        write(rf.NOBAR, json.dumps({"CCCUSDT 2026-12-02..2026-12-03": old}))
+        self.assertEqual(list(rf.load_nobar()), ["CCCUSDT 2026-12-02..2026-12-03"])  # 13 days: still remembered
+        self.assertEqual(rf.load_nobar(today=utc_today() + timedelta(days=1)), {})  # 14 days: aged out
+
+    def test_an_overlapping_run_keeps_the_other_runs_no_bar_entries(self):
+        # a hand run and the hourly run each loaded the file at their start; the later save must not drop the other's
+        other = {"ZZZUSDT 2026-11-29..2026-12-05": utc_today().isoformat()}
+
+        def getter(url, timeout=30):
+            if not os.path.exists(rf.NOBAR):
+                write(rf.NOBAR, json.dumps(other))  # the other run saves while this one is asking
+            return self.getter(url, timeout)
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            rf.refill(getter=getter)
+        known = json.load(open(rf.NOBAR))
+        self.assertIn("CCCUSDT 2026-12-02..2026-12-03", known)  # this run's
+        self.assertIn("ZZZUSDT 2026-11-29..2026-12-05", known)  # and the other run's, kept
+
+    def test_no_bar_runs_are_remembered_when_the_last_declaration_is_refused(self):
+        def refuse(rel, files, reason, root=None, manifests=None):
+            raise SystemExit(f"{rel}: no manifest; run data_guard.py snapshot {rel} first")
+
+        with mock.patch.object(data_guard, "record_write", refuse), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(RuntimeError):  # the refusal still ends the run, as before
+                rf.refill(getter=self.getter)
+        self.assertIn("CCCUSDT 2026-12-02..2026-12-03", json.load(open(rf.NOBAR)))  # but CCC is not re-asked
+
+    def test_a_run_waits_until_panel_append_has_finished_the_day(self):
+        # the daemon rewrites the same files without a lock; its state names the day before until its first cycle of
+        # the day ends, and done false while names are still being asked
+        for day, done in ((yesterday(), False), ((utc_today() - timedelta(days=2)).isoformat(), True), (None, True)):
+            self.set_append_state(day, done)
+            with mock.patch.object(rf, "refill") as refill, mock.patch.object(rf, "record") as record, \
+                    contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(rf.main(["--max-seconds", "420"]), 75)
+            refill.assert_not_called()
+            record.assert_not_called()
+            self.assertTrue(printed.getvalue().startswith("WAITING refill_panel_xs: panel_append has not finished"))
+        os.remove(ap.STATE)  # no state at all: wait too
+        with mock.patch.object(rf, "refill") as refill, contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(rf.main([]), 75)
+        refill.assert_not_called()
+        self.assertIn("state unreadable", printed.getvalue())
+        # a dry run reads and asks nothing, so it does not wait
+        with mock.patch.object(rf, "refill", return_value={"dry_run": True}) as refill, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(rf.main(["--dry-run"]), 0)
+        refill.assert_called_once()
+        self.set_append_state(yesterday(), True)
+        self.assertEqual(rf.append_done(), (True, None))
 
 
 if __name__ == "__main__":

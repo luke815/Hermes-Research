@@ -12,3 +12,4 @@ ops/manifests/*.lock
 ops/catchup_last
 ops/hourly_last_post
 ops/git_quarantine/
+ops/refill_panel_xs_nobar.json

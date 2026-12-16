@@ -69,8 +69,22 @@ The disk filled on 2026-11-29 and took the daemons and the registry with it. rec
 directories; FAIL at 80 percent. Pruning is the owner's decision: post the list, do not delete.
 
 ## The scheduled jobs
-Their prompts are in ops/cron/ and every command in them goes through scripts/py. Install them verbatim with the
-Hermes cron tool, replacing the old ones: regime-hourly (every hour at :40), regime-daily-refresh (06:35 UTC),
-regime-research (08:00 and 20:00 UTC, not paused). An installed prompt that still says $(cat ops/python_path) is an
-old one. The hourly job posts only when its script's last line starts with POST, so a quiet channel means nothing
-changed.
+Two kinds, in ops/cron/:
+- No-agent jobs (no model, no tokens; since 2026-12-16): regime-hourly (every hour at :40) and regime-daily-refresh
+  (06:35 UTC). Each runs a committed script in ops/cron/scripts/ through a stub that scripts/install_cron_scripts.sh
+  writes into Hermes's scripts folder, so a merged change takes effect with the next pull. They keep the box supervised
+  and refreshed while the model's credit is out (2026-12-15: a day of jobs was lost that way).
+- Model jobs: regime-research (08:00 and 20:00 UTC, not paused) and regime-daily-digest. Their prompts are installed
+  verbatim. An installed prompt that still says $(cat ops/python_path) is an old one.
+The hourly job posts only what hourly_health.py marks POST, so a quiet channel means nothing changed.
+
+## The model's credit runs out
+The no-agent jobs go on: daemons are restarted within the hour and the data refreshes daily. Research and the digest
+stop until the credit returns or the owner pins those jobs to another provider (`hermes cron edit <id> --provider
+<name> --model <model>`); that is the owner's decision.
+
+## data/panel_xs holes
+The scheduler runs scripts/refill_panel_xs.py every hour at :25 for at most 7 minutes. It asks only for interior holes,
+remembers a run the vendor had no bar for (ops/refill_panel_xs_nobar.json, 14 days) and is idle once filled. It waits
+(exit 75, a WAITING line) until ops/panel_append_state.json says yesterday is done, since the panel_append daemon
+rewrites the same files with no lock between them.
