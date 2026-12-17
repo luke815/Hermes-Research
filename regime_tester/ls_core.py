@@ -50,6 +50,10 @@ WINDOW, MIN_RETURNS, CLIP = 90, 80, 0.30  # days of the risk estimates, returns 
 ADV_DAYS, ADV_TRADED = 30, 28
 WEEK, MIN_FUNDED = 7, 6
 JUMP = 4.0  # a one-day move above this many times, or below one over it, is listed
+GRACE_HOURS = 6  # after a close: how long a price or a funding that is not on file is waited for in any case
+USUAL_DAYS, READY_SHARE = 28, 0.98  # a day is on file when this share of the most contracts of any of these days has its bar
+DONE_SHARE = 0.50  # the same once the daily append says it is done: only a panel that has lost files is below this
+MAKE_DO_HOUR, MAKE_DO_SHARE = 16, 0.80  # on a Tuesday (UTC): from then on a list is made on what there is, if it is this much
 BTC = "BTC"  # the hedge's row in what mark, week and trade_cost return; no column has this name
 COLUMNS = ("close", "high", "low", "volume_usd", "funding_rate")
 
@@ -71,6 +75,7 @@ class Bars:
     left_out: dict = field(default_factory=dict)  # {symbol: reason}: contracts that should be here and are not
     # contracts the long store has trading after END and data/panel_xs has no bar of after it: they read as settled
     no_tail: list = field(default_factory=list)
+    kept: list = field(default_factory=list)  # symbols that are here only because load() was told to keep them
 
     def __post_init__(self):
         index, columns = self.close.index, self.close.columns
@@ -92,7 +97,7 @@ def _days_of(index):
 
 
 # ---------------------------------------------------------------- reading the files
-def load(root, classes, history=True, today=None):
+def load(root, classes, history=True, today=None, keep=()):
     """Bars from the files under root (the repository).
 
     root     data/panel_xs_long through END, then data/panel_xs's binance_* files; data/binance_listings.csv for types
@@ -102,6 +107,8 @@ def load(root, classes, history=True, today=None):
     history  False reads data/panel_xs alone, for every date. The desk can run so while the long store is being built;
              most live names start 2022-10 there, so ages are short and no study may use it
     today    bars of this day (YYYY-MM-DD, default the UTC day) and after are dropped: today's is still open
+    keep     contracts loaded from data/panel_xs whatever their class and the classes list say now, for a book that holds them
+             since before that changed. new_list_bars() takes them out again
 
     history=True raises check_panel_long.BadStore, with the reasons, while the store is not fit to use or does not reach
     END. ValueError: a file of another venue, no BTC, or a classes list that is not one. data/panel_xs also holds Bybit
@@ -113,12 +120,16 @@ def load(root, classes, history=True, today=None):
     store, panel = os.path.join(root, "data", "panel_xs_long"), _panel_files(os.path.join(root, "data", "panel_xs"))
     stored = _store_rows(store, refused, today) if history else {}
     out_of_class = _script("universe_rank").NOT_CRYPTO | exclude
-    parts, unknown, left_out, no_tail = {}, [], {}, []
+    parts, unknown, left_out, no_tail, kept = {}, [], {}, [], []
+    keep = {str(contract).split("__life")[0] for contract in keep} & set(panel)
     for symbol in sorted(set(stored) | set(panel) | set(refused)):
         kind = types.get(symbol, "")
-        if symbol != "BTCUSDT" and (kind not in ("", "COIN") or symbol[:-len("USDT")] in out_of_class):
+        outside = symbol != "BTCUSDT" and (kind not in ("", "COIN") or symbol[:-len("USDT")] in out_of_class)
+        if symbol in keep and (outside or symbol in refused):
+            kept.append(symbol)
+        elif outside:
             continue  # §4 rule 1. BTC is read for the hedge and leaves the columns in _frames
-        if symbol in refused and symbol not in stored:
+        elif symbol in refused and symbol not in stored:
             left_out[symbol] = refused[symbol]
             continue
         frame = read_bars(panel[symbol], today) if symbol in panel else None
@@ -136,7 +147,17 @@ def load(root, classes, history=True, today=None):
         parts.update(made)
         if made and not kind and symbol != "BTCUSDT":
             unknown.append(symbol)
-    return _frames(parts, unknown, left_out, no_tail)
+    return _frames(parts, unknown, left_out, no_tail, kept)
+
+
+def new_list_bars(bars):
+    """The bars without the contracts that load() only kept for a book that holds them: who a new list may have."""
+    if not bars.kept:
+        return bars
+    gone = [c for c in bars.close.columns if c.split("__life")[0] in set(bars.kept)]
+    frames = (frame.drop(columns=gone) for frame in (bars.close, bars.high, bars.low, bars.volume_usd, bars.funding))
+    return Bars(*frames, bars.btc_close, bars.btc_funding, unknown_class=bars.unknown_class, jumps=bars.jumps,
+                left_out=bars.left_out, no_tail=bars.no_tail)
 
 
 def _store_rows(store, refused, today):
@@ -245,7 +266,7 @@ def _panel_files(folder):
             if name.startswith("binance_") and name.endswith("USDT.csv")}
 
 
-def _frames(parts, unknown, left_out, no_tail):
+def _frames(parts, unknown, left_out, no_tail, kept):
     """Bars from {contract: [frames of days]}."""
     btc = [contract for contract in parts if contract.split("__life")[0] == "BTCUSDT"]
     if btc != ["BTCUSDT"]:
@@ -266,7 +287,102 @@ def _frames(parts, unknown, left_out, no_tail):
         far = (move > JUMP) | (move < 1 / JUMP)
     jumps = [(names[c], index[d + 1].strftime("%Y-%m-%d"), float(move[d, c])) for d, c in zip(*np.nonzero(far))]
     return Bars(*made, btc_close=pd.Series(cube[0, :, -1], index=index), btc_funding=pd.Series(cube[4, :, -1], index=index),
-                unknown_class=unknown, jumps=jumps, left_out=left_out, no_tail=no_tail)
+                unknown_class=unknown, jumps=jumps, left_out=left_out, no_tail=no_tail, kept=kept)
+
+
+# ---------------------------------------------------------------- whether the panel has a day yet
+def appended(root):
+    """The last day scripts/append_panel_xs.py is done with, or "" when its state does not say one. Every name has been asked
+    for that day and all before it by then, and one without a bar three times."""
+    try:
+        with open(os.path.join(root, "ops", "panel_append_state.json"), encoding="utf-8") as handle:
+            state = json.load(handle)
+    except (OSError, ValueError):
+        return ""
+    day = state.get("day") if isinstance(state, dict) and state.get("done") is True else ""
+    return day if isinstance(day, str) else ""
+
+
+def lost_scores(root):
+    """The LS2 score records that ops/results_ledger.jsonl has a line for and that are not on disk. The study is scored once
+    (§14), so such a file is put back and not made again, and until then nobody knows which rule the desk is to hold."""
+    lost = []
+    try:
+        with open(os.path.join(root, "ops", "results_ledger.jsonl"), encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    path = json.loads(line).get("path")
+                except (ValueError, AttributeError):
+                    continue  # a line cut off by a crash; the others still count
+                if str(path).startswith("results/") and str(path).endswith("_ls2_score.json") and path not in lost:
+                    lost.append(path)
+    except OSError:
+        return []
+    return [path for path in lost if not os.path.exists(os.path.join(root, path))]
+
+
+def day_on_file(bars, day, now, done=""):
+    """Whether a contract without a bar of that day did not trade on it. Otherwise its bar may still come.
+
+    now    the time, a datetime with its zone
+    done   appended(): with that day or a later one done, every bar there is has been stored. Without it GRACE_HOURS have to be
+           over and READY_SHARE of the usual number of contracts to have the day
+    The panel is written one name after the other, for most of an hour after midnight and for as long after an outage, when
+    half the names can have days that the other half lacks. So what is usual is the most that any of the USUAL_DAYS days
+    through this one has: days half written are no yardstick for each other.
+    """
+    day = pd.Timestamp(day)
+    if day not in bars.close.index:
+        return False
+    have, usual = _count(bars, day)
+    if f"{day:%Y-%m-%d}" <= done:
+        return have >= DONE_SHARE * usual > 0
+    return have >= READY_SHARE * usual > 0 and now >= _hour(day, 24 + GRACE_HOURS)
+
+
+def _count(bars, day):
+    """(contracts with a bar of that day, the most that any of the USUAL_DAYS days through it has)."""
+    count = bars.close.loc[day - pd.Timedelta(days=USUAL_DAYS - 1):day].notna().sum(axis=1)
+    return int(count.iloc[-1]), int(count.max())
+
+
+def list_waits_for(bars, t, now, done=""):
+    """What the list of Monday t has to wait for before anyone can say who is tradeable, in words, or None.
+
+    Two things: Monday's bar, as day_on_file has it, with BTC's. And days that the panel lacks before it: a contract that
+    traded all along fails §4 when bars of it are missing. scripts/refill_panel_xs.py fills such holes hour by hour, so they
+    are waited for while more than 1 - READY_SHARE of the contracts are kept out by them alone; from MAKE_DO_HOUR on the
+    Tuesday, as a hole may have nothing to fill it, while more than 1 - MAKE_DO_SHARE are.
+    """
+    t = pd.Timestamp(t)
+    if t not in bars.close.index or not bars.btc_close[t] > 0:
+        return f"no BTC bar of {t:%Y-%m-%d} yet"
+    if not day_on_file(bars, t, now, done):
+        return "Monday's bar ({:%Y-%m-%d}) is not complete on file: {} contracts have it, and up to {} had one".format(
+            t, *_count(bars, t))
+    out, of = kept_out(bars, t)
+    if of - out < (MAKE_DO_SHARE if now >= _hour(t, 24 + MAKE_DO_HOUR) else READY_SHARE) * of:
+        return f"days are missing from the bars of {out} of {of} contracts, and would keep them off the list of {t:%Y-%m-%d}"
+    return None
+
+
+def kept_out(bars, t):
+    """(how many symbols missing bars alone keep out of §4 at t, how many were looked at). Looked at are those with a bar of t
+    and one from before the days that count. A day without volume has a bar and is no missing one."""
+    row, days = _row(bars, t), MIN_AGE + pl.SPLIT_DAYS
+    has = bars.close.iloc[:row + 1].notna().T.groupby([c.split("__life")[0] for c in bars.close.columns]).any().T.to_numpy()
+    if row < days:
+        return 0, 0
+    has = has[row - days + 1:, has[row] & has[:row - days + 1].any(axis=0)]
+    gone = np.vstack([np.zeros(has.shape[1], dtype=int), np.cumsum(~has, axis=0)])
+    split = (gone[pl.SPLIT_DAYS:] - gone[:-pl.SPLIT_DAYS] == pl.SPLIT_DAYS).any(axis=0)  # its age starts again after these
+    returns = (has[-WINDOW:] & has[-WINDOW - 1:-1]).sum(axis=0)
+    out = (split | ~has[-WEEK:].all(axis=0) | (has[-ADV_DAYS:].sum(axis=0) < ADV_TRADED) | (returns < MIN_RETURNS))
+    return int(out.sum()), has.shape[1]
+
+
+def _hour(day, hours):
+    return pd.Timestamp(day, tz="UTC") + pd.Timedelta(hours=hours)
 
 
 # ---------------------------------------------------------------- who is in, at t
@@ -303,6 +419,24 @@ def contract(bars, name, t):
     return None if age.empty else age.idxmin()
 
 
+def median_volume(bars, t, names):
+    """30-day median volume_usd at t, USDT a day, of any contracts: risk()'s adv, also for one that is not tradeable at t.
+    NaN for a contract without a bar in those days, and for one the bars do not have."""
+    at = bars.close.columns.get_indexer(pd.Index(names, dtype=object))
+    out = np.full(len(at), np.nan)
+    out[at >= 0] = _median_volume(bars, _row(bars, t), at[at >= 0])
+    return pd.Series(out, index=names, dtype=float)
+
+
+def _median_volume(bars, row, at):
+    """Over the days with a bar; a flat bar counts as a day of 0."""
+    volume = bars.volume_usd.iloc[max(0, row - ADV_DAYS + 1):row + 1].to_numpy(dtype=float)[:, at]
+    out, some = np.full(len(at), np.nan), ~np.isnan(volume).all(axis=0)
+    if some.any():
+        out[some] = np.nanmedian(volume[:, some], axis=0)
+    return out
+
+
 class _Past:
     """The bars through one calendar row, and §4's rules 2 to 6 on any row of them. Nothing later is read."""
 
@@ -330,10 +464,8 @@ class _Past:
         return on
 
     def adv(self, row, mask):
-        """30-day median volume_usd of the masked columns over the days with a bar; a flat bar counts as a day of 0."""
-        if not mask.any():
-            return np.zeros(0)
-        return np.nanmedian(self.bars.volume_usd.iloc[row - ADV_DAYS + 1:row + 1].to_numpy(dtype=float)[:, mask], axis=0)
+        """30-day median volume_usd of the masked columns: median_volume() of them."""
+        return _median_volume(self.bars, row, np.flatnonzero(mask))
 
     def list_for(self, row):
         """Who was tradeable on the last Monday before that day; before the first Monday that has a list, that list."""
@@ -527,8 +659,8 @@ def trade_cost(w_new, h_new, w_old, h_old, adv, mult=1.0):
 
     w_old, h_old   last week's book as it stands at that close: drifted(). An empty Series and 0.0 before the first week
     w_new, h_new   the new one. An empty Series and 0.0 for the final exit
-    adv            30-day median volume_usd known before the trade (risk().adv at t). A name without one, as a name that
-                   just left the tradeable list, pays the thin rate
+    adv            30-day median volume_usd known before the trade: median_volume() at t, of every name in either book, as
+                   a name that has just left the tradeable list pays by its volume too. One without any pays the thin rate
     mult           2.0 for the run with costs doubled
     """
     new, old = dict(zip(w_new.index, w_new.to_numpy(dtype=float))), dict(zip(w_old.index, w_old.to_numpy(dtype=float)))

@@ -14,7 +14,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from unittest import mock
 
@@ -428,6 +428,106 @@ class Weights(unittest.TestCase):
             ls.hedge(w, pd.Series({"A": 1.2}))
 
 
+class OnFile(unittest.TestCase):
+    """Whether the panel has a day yet, and whether days that it lacks would make a list of their own."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.bars = walk(100, 260, MONDAY)
+
+    def at(self, hours, zone=timezone.utc):
+        """That many hours after Monday's close."""
+        return datetime(2026, 6, 2, tzinfo=timezone.utc).astimezone(zone) + timedelta(hours=hours)
+
+    def without(self, count, *days_):
+        """The bars of the first `count` contracts missing on those days before MONDAY, as (first, last) counted back."""
+        def hole(frame):
+            for first, last in days_:
+                frame.loc[day(MONDAY, -first):day(MONDAY, -last), frame.columns[:count]] = np.nan
+        return changed(self.bars, close=hole, high=hole, low=hole, volume_usd=hole, funding=hole)
+
+    def test_a_day_is_on_file_when_the_append_is_done_or_nearly_all_have_it_and_the_hours_are_over(self):
+        for missing, want in ((0, [False, True, True]), (2, [False, True, True]), (3, [False, False, True]),
+                              (50, [False, False, True]), (51, [False, False, False]), (100, [False, False, False])):
+            got = self.without(missing, (0, 0))
+            self.assertEqual([ls.day_on_file(got, MONDAY, self.at(hours), done) for hours, done in (
+                (5.9, "2026-05-31"), (6, ""), (0.8, "2026-06-01"))], want, missing)
+        self.assertTrue(ls.day_on_file(self.without(30, (0, 0)), "2026-06-01", self.at(0.8), "2026-06-09"))  # done since
+        self.assertFalse(ls.day_on_file(self.bars, "2026-08-31", self.at(9999), "2026-12-31"))  # past the calendar
+        self.assertTrue(ls.day_on_file(self.bars, MONDAY, self.at(6, timezone(timedelta(hours=-7)))))
+
+    def test_half_written_days_are_no_yardstick_for_each_other(self):
+        """Four days of an outage are in for 60 of the 100 names. The median of the last week would call that usual."""
+        got = self.without(40, (3, 0))
+        self.assertFalse(ls.day_on_file(got, MONDAY, self.at(14)))
+        self.assertIn("Monday's bar (2026-06-01) is not complete on file: 60 contracts have it, and up to 100 had one",
+                      ls.list_waits_for(got, MONDAY, self.at(14)))
+
+    def test_what_a_list_waits_for(self):
+        self.assertIsNone(ls.list_waits_for(self.bars, MONDAY, self.at(1), "2026-06-01"))
+        no_btc = changed(self.bars, btc_close=lambda s: s.__setitem__(MONDAY, np.nan))
+        self.assertEqual(ls.list_waits_for(no_btc, MONDAY, self.at(1), "2026-06-01"), "no BTC bar of 2026-06-01 yet")
+        self.assertEqual(ls.list_waits_for(self.bars, "2026-08-31", self.at(1), "2026-06-01"), "no BTC bar of 2026-08-31 yet")
+        for names, early, late in ((2, False, False), (3, True, False), (20, True, False), (21, True, True), (100, True, True)):
+            got = self.without(names, (4, 4))
+            for hours, waits in ((1, early), (15.9, early), (16, late)):
+                said = ls.list_waits_for(got, MONDAY, self.at(hours), "2026-06-01")
+                self.assertEqual(said, f"days are missing from the bars of {names} of 100 contracts, and would keep them off the "
+                                       "list of 2026-06-01" if waits else None, (names, hours))
+
+    def test_missing_days_keep_a_contract_out_exactly_when_rule_three_five_or_two_does(self):
+        """Holes of every place and length: what kept_out says of them is what tradeable() does with the names that have them."""
+        cases = [(n, n) for n in (1, 6, 7, 29, 30)] + [(8, 7), (9, 7), (30, 28), (31, 29), (45, 40), (48, 43), (62, 57), (64, 57),
+                                                      (119, 113), (120, 114), (125, 119), (126, 120), (127, 121)]
+        rng = np.random.default_rng(4)
+        cases += [tuple(sorted(rng.integers(1, 150, 2), reverse=True)) for _ in range(40)]
+        seen = set()
+        for first, last in cases:
+            got = self.without(30, (first, last))
+            frames = {}
+            for name in ("close", "high", "low", "volume_usd", "funding"):  # seven missing days end a life, as load() has it
+                frame = getattr(got, name).copy()
+                if first - last + 1 >= pl.SPLIT_DAYS:
+                    late = frame.iloc[:, :30].loc[day(MONDAY, 1 - last):].rename(columns=lambda c: f"{c}__life2")
+                    frame.iloc[(frame.index > day(MONDAY, -last)), :30] = np.nan
+                    frame = pd.concat([frame, late.reindex(frame.index)], axis=1)
+                frames[name] = frame
+            got = dataclasses.replace(got, **frames)
+            names = {c.split("__life")[0] for c in ls.tradeable(got, MONDAY)}
+            out = 30 if not names & set(self.bars.close.columns[:30]) else 0
+            self.assertEqual(ls.kept_out(got, MONDAY), (out, 100), (first, last))
+            seen.add(out)
+        self.assertEqual(seen, {0, 30})
+
+    def test_who_is_not_looked_at(self):
+        young = changed(self.bars, close=lambda f: f.loc.__setitem__((slice(None, day(MONDAY, -100)), f.columns[:5]), np.nan))
+        dead = changed(young, close=lambda f: f.loc.__setitem__((slice(day(MONDAY, -9), None), f.columns[5:10]), np.nan))
+        quiet = changed(dead, volume_usd=lambda f: f.loc.__setitem__((slice(day(MONDAY, -9), None), f.columns[10:15]), 0.0))
+        self.assertEqual(ls.kept_out(quiet, MONDAY), (0, 90))  # a day without volume is no missing one
+        self.assertEqual(ls.kept_out(walk(3, 60, MONDAY), MONDAY), (0, 0))
+
+    def test_the_states_the_scripts_leave(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual((ls.appended(root), ls.lost_scores(root)), ("", []))
+            os.makedirs(os.path.join(root, "ops"))
+            os.makedirs(os.path.join(root, "results"))
+            for text, want in (('{"day": "2026-06-01", "done": true, "tries": {}}', "2026-06-01"),
+                               ('{"day": "2026-06-01", "done": false}', ""), ('{"day": "2026-06-01"}', ""), ('{"done": true}', ""),
+                               ('{"day": 7, "done": true}', ""), ("[]", ""), ("{", "")):
+                with open(os.path.join(root, "ops", "panel_append_state.json"), "w") as handle:
+                    handle.write(text)
+                self.assertEqual(ls.appended(root), want, text)
+            with mock.patch.object(ap, "STATE", os.path.join(root, "ops", "panel_append_state.json")):
+                ap._save_state({"day": "2026-06-05", "done": True, "tries": {}, "gaps": [], "at": ""})
+            self.assertEqual(ls.appended(root), "2026-06-05")  # as its writer writes it
+            with open(os.path.join(root, "ops", "results_ledger.jsonl"), "w") as handle:
+                handle.write('{"path": "results/2026-06-01_ls2_score.json"}\n{"path": "results/2026-06-02_ls2_score.json"}\n'
+                             '{"path": "results/2026-06-02_ls2_score.json"}\n{"path": "results/2026-06-02_ls2_gates.json"}\n{"pa')
+            with open(os.path.join(root, "results", "2026-06-01_ls2_score.json"), "w"):
+                pass
+            self.assertEqual(ls.lost_scores(root), ["results/2026-06-02_ls2_score.json"])
+
+
 class Costs(unittest.TestCase):
     ADV = pd.Series({"A": 100e6, "B": 99e6, "C": 400e6})
 
@@ -440,6 +540,25 @@ class Costs(unittest.TestCase):
             self.assertAlmostEqual(got[name], want, delta=1e-18, msg=name)
         twice = ls.trade_cost(new, -0.2, old, 0.1, self.ADV, mult=2.0)
         self.assertAlmostEqual(twice.sum(), 2 * got.sum(), delta=1e-18)
+
+    def test_the_volume_of_any_contract(self):
+        """risk()'s adv for a tradeable one, and the same median for one that is not."""
+        got = walk(6, 200, MONDAY)
+        hole = (day(MONDAY, -3), "C001USDT")
+        got = changed(got, **{name: lambda f: f.loc.__setitem__(hole, np.nan) for name in ("close", "high", "low", "volume_usd")},
+                      funding=lambda f: None)
+        got = changed(got, close=lambda f: f.loc.__setitem__((slice(day(MONDAY, -40), None), "C002USDT"), np.nan),
+                      volume_usd=lambda f: f.loc.__setitem__((slice(day(MONDAY, -40), None), "C002USDT"), np.nan))
+        table = ls.risk(got, MONDAY)
+        self.assertEqual(list(table.index), ["C000USDT", "C003USDT", "C004USDT", "C005USDT"])
+        names = ["C005USDT", "C001USDT", "XYZUSDT", "C002USDT", "C000USDT"]
+        volume = ls.median_volume(got, MONDAY, names)
+        self.assertEqual(list(volume.index), names)
+        self.assertEqual(volume[["C005USDT", "C000USDT"]].tolist(), table["adv"][["C005USDT", "C000USDT"]].tolist())
+        days_ = got.volume_usd["C001USDT"][day(MONDAY, -29):MONDAY].dropna()
+        self.assertEqual((len(days_), volume["C001USDT"]), (29, days_.median()))
+        self.assertTrue(volume[["XYZUSDT", "C002USDT"]].isna().all())
+        self.assertEqual(len(ls.median_volume(got, MONDAY, [])), 0)
 
     def test_nothing_changed_costs_nothing(self):
         w = pd.Series({"A": 0.1, "B": -0.1})
@@ -919,6 +1038,22 @@ class Files(unittest.TestCase):
         self.assertNotIn("ZAPUSDT", got.close.columns)  # nor does it come back from data/panel_xs as a new listing
         self.assertIn("SOLUSDT", got.close.columns)
         self.assertEqual(got.left_out, {"ZAPUSDT": "its file was edited"})
+
+    def test_what_a_book_holds_is_loaded_whatever_the_lists_say_now(self):
+        shutil.rmtree(os.path.join(self.root, "data", "panel_xs_long"))
+        with open(os.path.join(self.root, "data", "binance_listings.csv"), "w") as handle:
+            handle.write("symbol,underlying_type\nACMEUSDT,EQUITY\nNEWUSDT,EQUITY\nSOLUSDT,COIN\nZAPUSDT,COIN\nFTTUSDT,COIN\n")
+        before = self.load({"exclude": CLASSES["exclude"], "left_out": {}}, history=False)
+        now = {"exclude": {**CLASSES["exclude"], "SOL": "a typing error"}, "left_out": {"ZAPUSDT": "the store's check refuses it"}}
+        self.assertEqual(list(self.load(now, history=False).close.columns), ["BNXUSDT", "FTTUSDT"])
+        held = ["SOLUSDT", "ZAPUSDT", "NEWUSDT", "FTTUSDT", "GONEUSDT"]
+        got = self.load(now, history=False, keep=held)
+        self.assertEqual(list(got.close.columns), ["BNXUSDT", "FTTUSDT", "NEWUSDT", "SOLUSDT", "ZAPUSDT"])
+        self.assertEqual((got.kept, got.left_out), (["NEWUSDT", "SOLUSDT", "ZAPUSDT"], {}))
+        pd.testing.assert_frame_equal(got.close[["SOLUSDT", "ZAPUSDT"]], before.close[["SOLUSDT", "ZAPUSDT"]])
+        fresh = ls.new_list_bars(got)
+        self.assertEqual((list(fresh.close.columns), fresh.kept), (["BNXUSDT", "FTTUSDT"], []))
+        self.assertIs(ls.new_list_bars(fresh), fresh)
 
     def test_names_the_store_or_the_panel_lacks_are_named(self):
         self.panel(self.root, "OLDUSDT", {d: (3.0, 3.1, 2.9, 10.0, 30.0) for d in days("2026-11-20", "2026-12-16")})
