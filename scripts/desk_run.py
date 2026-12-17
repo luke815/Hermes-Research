@@ -4,14 +4,20 @@ A paper book. No order, no exchange key, no vendor call and no model: every inpu
 the rules are research/outside/LS2_PREREG.md, as regime_tester/desk.py and regime_tester/ls_core.py state them.
 
 Each run, in this order
+  0  the renames of a run that was cut off in the middle of them (step 4)
   1  the rule to hold, from the newest verified results/*_ls2_score.json, else first_rule in ops/desk.json
   2  every closed day not booked yet: the open book's marks, then the entry or exit at that close, the brake, the looks
   3  on a Tuesday (UTC) without targets for yesterday's Monday: read the list, making it first if it is not there, and
-     freeze results/desk_targets/<week>.json. Never written twice, and never from the entry close on
-  4  the files below, all or none
+     freeze results/desk_targets/<week>.json. Never written twice, and never from the entry close on. It waits for
+     Monday's bars and for days the panel lacks, as ls_core.list_waits_for says
+  4  the files below, all or none: ops/locks/desk_commit.json lists them between the last write and the last rename
+
+"enabled": false in ops/desk.json acts from the next list on. A list that is frozen by then is entered and held to its exit,
+because §16 has no other way out than the exit by time and the brake.
 
 Reads   ops/desk.json, research/outside/ls2_classes.json, data/panel_xs/binance_*USDT.csv, data/binance_listings.csv,
-        results/ls_ledger.csv or results/ls2_ledger.csv, dashboard/keys/ls_board.json (the history test shown)
+        results/ls_ledger.csv or results/ls2_ledger.csv, dashboard/keys/ls_board.json (the history test shown),
+        ops/panel_append_state.json (which day's bars are all in), ops/results_ledger.jsonl (whether a score record is lost)
 Writes  results/desk_targets/<week>.json   the frozen week, stamped by write_result
         results/desk_trades.csv            a row per fill
         results/desk_positions.csv         a row per position and day, the BTC hedge included
@@ -36,6 +42,7 @@ import contextlib
 import csv
 import fcntl
 import glob
+import hashlib
 import io
 import json
 import os
@@ -59,6 +66,8 @@ FILES = {"trades": dk.TRADE_FIELDS, "positions": dk.POSITION_FIELDS, "nav": dk.N
 MAKERS = {dk.ALT_LS: ("alt_ls_board.py", "--mode", "xs"), dk.THREE: ("ls2_run.py", "--stage", "week"),
           dk.FUNDING: ("ls2_run.py", "--stage", "week")}
 MAKER_SECONDS = 600  # the scheduler gives the whole job 900
+WRITES = (*(f"results/desk_{name}.csv" for name in FILES), "dashboard/keys/desk.json")
+COMMIT, NEXT = "ops/locks/desk_commit.json", ".next"
 
 
 class Refused(Exception):
@@ -102,14 +111,22 @@ def read_targets(root):
     return out, notes
 
 
-def read_score(root):
-    """(record, its day, notes) of the newest results/*_ls2_score.json that verifies, or (None, "", notes)."""
+def read_score(root, weeks):
+    """(record, its day, notes) of the newest results/*_ls2_score.json that verifies, or (None, "", notes) before LS2 is scored.
+
+    dk.BadConfig when there was a score and none can be used. Reading that as "not scored yet" would put first_rule, which a
+    verdict has retired, back on the desk. Signs of a score: a file, a line of one in ops/results_ledger.jsonl, or a frozen
+    week that holds an LS2 rule."""
     notes = []
     for path in sorted(glob.glob(os.path.join(root, "results", "*_ls2_score.json")), reverse=True):
         bad = verify_result(path, root=root)
         if not bad:
             return read_json(path), os.path.basename(path)[:10], notes
         notes.append(f"{os.path.basename(path)} does not verify and is not used: {bad[0]}.")
+    lost = ls.lost_scores(root)
+    if notes or lost or any(targets.rule in dk.BOOKS for targets in weeks.values()):
+        raise dk.BadConfig(" ".join([*notes, *(f"{path} was written and is gone." for path in lost)])
+                           or "a frozen week holds an LS2 rule, and results has no score record.")
     return None, "", notes
 
 
@@ -144,27 +161,81 @@ def as_csv(rows, fields):
     return out.getvalue()
 
 
-def replace_all(files):
-    """Write {path: text}: every new file whole and synced beside its place first, then all of them renamed into it. A full
-    disk stops this before the first rename, so the files never tell different stories. Unchanged ones are left."""
-    ready = []
+def replace_all(root, files):
+    """Write {path under root: text}, all or none, also when the process is killed or the box stops on the way.
+
+    Every changed file is first written whole and synced beside its place, as <path>.next. Then COMMIT is written, with the
+    sum of each, and from there on the new files count: they are renamed into place, and finish() does the renames a run did
+    not get to. Until COMMIT is there the old files count, so a full disk changes nothing.
+    """
+    plan = {}
     try:
         for path, text in files.items():
-            with contextlib.suppress(FileNotFoundError), open(path, newline="", encoding="utf-8") as handle:
-                if handle.read() == text:
-                    continue
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            ready.append((f"{path}.{os.getpid()}.tmp", path))
-            with open(ready[-1][0], "w", newline="", encoding="utf-8") as handle:
-                handle.write(text)
-                handle.flush()
-                os.fsync(handle.fileno())
-        for tmp, path in ready:
-            os.replace(tmp, path)
-    finally:
-        for tmp, _ in ready:
+            data, place = text.encode("utf-8"), os.path.join(root, path)
+            if _sum(place) == hashlib.sha256(data).hexdigest():
+                continue
+            os.makedirs(os.path.dirname(place), exist_ok=True)
+            plan[path] = hashlib.sha256(data).hexdigest()
+            _write(place + NEXT, data)
+        if not plan:
+            return
+        _write(os.path.join(root, COMMIT + NEXT), json.dumps(plan).encode("utf-8"))
+    except BaseException:
+        for path in (*plan, COMMIT):
             with contextlib.suppress(FileNotFoundError):
-                os.remove(tmp)
+                os.remove(os.path.join(root, path + NEXT))
+        raise
+    os.replace(os.path.join(root, COMMIT + NEXT), os.path.join(root, COMMIT))
+    finish(root)
+
+
+def finish(root):
+    """Do the renames that COMMIT lists, if it is there, and clear away what else a run that was cut off left.
+
+    A file that is neither in place nor beside it was changed by someone since: then nothing is renamed, and the sums of the
+    files as they are decide whether the desk goes on."""
+    commit = os.path.join(root, COMMIT)
+    try:
+        plan = read_json(commit, {})
+    except ValueError:
+        plan = {}
+    plan = {path: want for path, want in plan.items() if path in WRITES} if isinstance(plan, dict) else {}
+    to_do = [path for path, want in plan.items() if _sum(os.path.join(root, path) + NEXT) == want]
+    if all(path in to_do or _sum(os.path.join(root, path)) == want for path, want in plan.items()):
+        for path in to_do:
+            os.replace(os.path.join(root, path) + NEXT, os.path.join(root, path))
+        for folder in {os.path.dirname(path) for path in to_do}:
+            _sync_folder(os.path.join(root, folder))
+    for path in (commit, *(os.path.join(root, path) + NEXT for path in (*WRITES, COMMIT)),
+                 *glob.glob(os.path.join(root, "results", "desk_targets", "*.tmp"))):  # write_result's
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(path)
+
+
+def _write(path, data):
+    with open(path, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    _sync_folder(os.path.dirname(path))
+
+
+def _sync_folder(path):
+    """So that the names in it outlast a power cut as well as the files do, where the file system can do that."""
+    with contextlib.suppress(OSError):
+        at = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(at)
+        finally:
+            os.close(at)
+
+
+def _sum(path):
+    try:
+        with open(path, "rb") as handle:
+            return hashlib.sha256(handle.read()).hexdigest()
+    except FileNotFoundError:
+        return None
 
 
 # ---------------------------------------------------------------- the run
@@ -179,8 +250,12 @@ def freeze(root, desk, bars, clock, config, rule, verdict):
         return None
     if desk.nav and desk.last["date"] < week:
         return "the book is not marked through Monday yet, so this week's list is not taken yet"
-    if not dk.monday_complete(bars, week, now):
-        return f"Monday's bar ({week}) is not complete on file"
+    bars = ls.new_list_bars(bars)
+    short = ls.list_waits_for(bars, week, now, ls.appended(root))
+    if short:
+        return short
+    if not ls.tradeable(bars, week):
+        return f"no contract on file is tradeable on {week}"
     rows = read_list(root, rule, week)
     if not rows:
         said = make_list(root, rule)
@@ -204,6 +279,7 @@ def freeze(root, desk, bars, clock, config, rule, verdict):
 def run(root, clock):
     """One run under the lock. Returns the exit code."""
     now = clock()
+    finish(root)
     weeks, notes = read_targets(root)
     desk = dk.Desk(weeks, **{name: read_rows(os.path.join(root, "results", f"desk_{name}.csv"), fields)
                              for name, fields in FILES.items()})
@@ -211,26 +287,27 @@ def run(root, clock):
         raise Refused("the index has a week whose targets file is gone")
     if desk.problems():
         raise Refused("the files on disk do not add up: " + "; ".join(desk.problems()[:3]))
-    config, code = None, DONE
+    config, epoch, code = None, None, DONE
     try:
         with open(os.path.join(root, "ops", "desk.json"), encoding="utf-8") as handle:
             config = dk.read_config(handle.read())
         if weeks and config["epoch"] < max(t.config["epoch"] for t in weeks.values()):
             config = None
             raise dk.BadConfig("the epoch is lower than one already used")
+        epoch = config["epoch"]
     except (OSError, dk.BadConfig) as exc:
         code = FAULT
         notes.append(f"ops/desk.json cannot be used ({exc}): no new list is taken until it is fixed.")
         print(f"DESK-CONFIG {exc}")
-    record, scored, skipped = read_score(root)
-    notes += skipped
-    verdict = None
+    record, scored, verdict = None, "", None
     try:
+        record, scored, skipped = read_score(root, weeks)
+        notes += skipped
         verdict = dk.verdicts(record) if record else None
-    except ValueError as exc:
+    except ValueError as exc:  # a BadConfig too
         config, code = None, FAULT
-        notes.append(f"The LS2 score record cannot be read ({exc}): no new list is taken.")
-        print(f"DESK-CONFIG {exc}")
+        notes.append(f"The LS2 score record cannot be used ({exc}): no new list is taken until it is back as it was written.")
+        print(f"DESK-CONFIG the LS2 score record cannot be used: {exc}")
     rule = dk.choose_rule(verdict, config["first_rule"]) if config else None
 
     def idle(day):
@@ -243,9 +320,9 @@ def run(root, clock):
     classes = read_json(os.path.join(root, "research", "outside", "ls2_classes.json"))
     if classes is None:
         raise Refused("research/outside/ls2_classes.json is not there, so the coins cannot be told from the rest")
-    bars = ls.load(root, classes, history=False, today=f"{now:%Y-%m-%d}")
+    bars = ls.load(root, classes, history=False, today=f"{now:%Y-%m-%d}", keep=desk.needs())
     replaced = desk.refund(bars, now)
-    waits = [desk.advance(bars, now, idle)]
+    waits = [desk.advance(bars, now, idle, ls.appended(root), epoch)]
     if desk.problems():
         raise Refused("; ".join(desk.problems()[:3]))
     if config:
@@ -259,10 +336,8 @@ def run(root, clock):
     board = read_json(os.path.join(root, "dashboard", "keys", "ls_board.json"))
     key = dk.page(desk, bars, now, rule, verdict, config, lambda shown: dk.history(shown, board, record),
                   [*notes, *(f"{w[0].upper()}{w[1:]}." for w in waits)])
-    files = {os.path.join(root, "results", f"desk_{name}.csv"): as_csv(getattr(desk, name), fields)
-             for name, fields in FILES.items() if desk.nav}
-    page = json.dumps(clean(key), separators=(",", ":"), allow_nan=False)
-    replace_all({**files, os.path.join(root, "dashboard", "keys", "desk.json"): page})
+    files = {f"results/desk_{name}.csv": as_csv(getattr(desk, name), fields) for name, fields in FILES.items() if desk.nav}
+    replace_all(root, {**files, "dashboard/keys/desk.json": json.dumps(clean(key), separators=(",", ":"), allow_nan=False)})
     for line in replaced:
         print(f"FUNDED {line}: the real funding replaced the charge")
     for line in waits:

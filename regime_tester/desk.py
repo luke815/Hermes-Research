@@ -30,7 +30,7 @@ import numpy as np
 import pandas as pd
 
 from regime_tester import ls_core as ls
-from regime_tester.panel_long import shift
+from regime_tester.panel_long import life_id, shift
 
 ALT_LS, THREE, FUNDING = "ALT_LS", "LS2_THREE", "LS2_FUNDING"
 BOOKS = {THREE: "three", FUNDING: "funding"}  # the LS2 books' ids in its score record and its ledger, in §15's order
@@ -38,7 +38,6 @@ RANKED = {THREE: "three rankings averaged", FUNDING: "funding alone"}
 LOOKS = {26: 4.05, 52: 2.86, 78: 2.34, 104: 2.02}  # §17: counted weeks, and the t that confirms there
 STOP_FROM = 52  # the first look that stops the desk on a mean at or below 0
 SIDE_MAX, BRAKE_MAX = 10, 10  # §16 and §17; a config may ask for less, never for more
-GRACE_HOURS = 6  # hours after a close in which a missing price or funding is waited for; then the day is booked without it
 REFUND_DAYS = 3  # days after the exit in which missing funding is still replaced by the real value
 TOLERANCE = 1e-6  # percent of the book: how far parts, positions and index may differ
 BIG_MOVE = 5.0  # times in a day: booked, and flagged
@@ -51,10 +50,11 @@ TRADE_FIELDS = ("epoch", "week", "date", "kind", "symbol", "contract", "action",
 POSITION_FIELDS = ("epoch", "week", "date", "symbol", "contract", "side", "weight_pct", "entry", "mark", "mark_date",
                    "price_pct", "btc_pct", "group_pct", "pick_pct", "funding_pct", "missing_pct", "settled_pct",
                    "funding_rate", "unfunded", "flags")
-NAV_FIELDS = ("epoch", "date", "week", "rule", "status", "index", *PARTS, "total", "peak", "drawdown_pct", "base", "event")
+NAV_FIELDS = ("epoch", "date", "week", "rule", "status", "index", *PARTS, "total", "peak", "drawdown_pct", "base", "event",
+              "config_epoch")  # the last: the highest epoch ops/desk.json had shown when the day was booked
 TEXT = {"week", "date", "kind", "symbol", "contract", "action", "price_date", "side", "mark_date", "flags", "rule", "status",
         "event"}
-WHOLE = {"epoch", "unfunded"}
+WHOLE = {"epoch", "unfunded", "config_epoch"}
 
 
 class BadConfig(ValueError):
@@ -141,19 +141,6 @@ def next_epoch(last, config, rule):
 
 
 # ---------------------------------------------------------------- Monday's list to frozen targets
-def monday_complete(bars, t, now):
-    """Whether Monday's bar is on file for the whole panel, so that a name without it did not trade, rather than not yet
-    being there. Within GRACE_HOURS of the close 98% of the last week's usual number of names are waited for; after that
-    80%, what the board's own maker accepts as a day."""
-    t = pd.Timestamp(t)
-    if t not in bars.btc_close.index or not bars.btc_close[t] > 0:
-        return False
-    count = bars.close.notna().sum(axis=1)
-    usual = count.loc[t - pd.Timedelta(days=7):t - pd.Timedelta(days=1)].median()
-    late = now >= midnight(shift(str(t.date()), 1)) + timedelta(hours=GRACE_HOURS)
-    return bool(count[t] >= (0.80 if late else 0.98) * usual)
-
-
 def freeze(bars, t, rule, rows, config, epoch, frozen_at, verdict=None, late=frozenset()):
     """The targets of the week of Monday t: which rows of its list are traded, at what weight, and what marking needs.
 
@@ -241,7 +228,8 @@ def _not_tradeable(bars, column, t):
     on = ls.traded(bars)[column]
     month = slice(t - pd.Timedelta(days=ls.ADV_DAYS - 1), t)
     if not on.loc[month].iloc[-ls.WEEK:].all() or on.loc[month].sum() < ls.ADV_TRADED:
-        return "it did not trade on every day it has to have"
+        return ("daily bars it has to have are not on file" if bars.close.loc[month, column].isna().any()
+                else "it did not trade on every day it has to have")
     if not bars.volume_usd.loc[month, column].median() >= ls.MIN_ADV:
         return "its 30-day volume is below the floor"
     return "too few of its last 90 daily prices are on file"
@@ -271,6 +259,11 @@ class View:
     A panel file can be corrected, filled in or split differently after a day was booked. Each booked day keeps the price
     its row has, and whether the name traded that day, so the next day is measured from the booked price and a correction
     becomes part of it. A day without a BTC close that has a later one takes the last close before it.
+
+    ls_core ends a contract's life where a whole day lies twice or half as high as the last close, as after a change of unit,
+    and a day without high and low is judged by its close alone. For a name the book holds that can be a squeeze, and §9 has
+    one way out between the closes: SETTLE_DAYS days in a row without a trade. Before those are over a held name's bars
+    therefore go on with its next life, so the move is booked. jumped has the (name, day) of each such step, for the flag.
     """
 
     def __init__(self, bars, traded, targets, rows):
@@ -284,6 +277,9 @@ class View:
             frame = getattr(bars, key).reindex(index=index, columns=columns).copy()
             frame.columns = names
             self.raw[key] = frame
+        self.panel, self.columns, self.jumped = bars, dict(zip(names, columns)), set()
+        for name in targets.held:
+            self._go_on(traded, name, self.columns[name])
         panel_close = self.raw["close"].copy()  # as the panel has it now, for the flag on a changed entry price
         close, high, low, volume = (self.raw[k] for k in ("close", "high", "low", "volume_usd"))
         btc = bars.btc_close.reindex(index).copy()
@@ -303,6 +299,27 @@ class View:
         self.panel_close = panel_close.assign(**{ls.BTC: panel_btc})
         self.bars = ls.Bars(close, high, low, volume, self.raw["funding"], btc, bars.btc_funding.reindex(index))
         self.traded = ls.traded(self.bars)
+
+    def _go_on(self, traded, name, column):
+        """Put the bars of the lives that follow a held contract, without a settlement in between, into its own."""
+        while column in traded.columns:
+            symbol, _, life = column.partition("__life")
+            after = life_id(symbol, int(life or 1) + 1)
+            if after not in traded.columns or not traded[column].any() or not traded[after].any():
+                return
+            start = traded[after].idxmax()
+            if (start - traded.index[traded[column]][-1]).days > ls.SETTLE_DAYS:
+                return
+            for key, frame in self.raw.items():
+                late = frame.index[frame.index >= start]
+                frame.loc[late, name] = getattr(self.panel, key)[after].reindex(late)
+            self.jumped.add((name, str(start.date())))
+            column = after
+
+    def volume(self, contracts, day):
+        """The 30-day median volume known before the close of that day, of the week's contracts."""
+        known = ls.median_volume(self.panel, shift(day, -1), [self.columns[c] for c in contracts])
+        return pd.Series(known.to_numpy(), index=list(contracts), dtype=float)
 
     def price(self, contract, day):
         """(the last traded close on or before day, its date)."""
@@ -347,7 +364,7 @@ def add_up(positions, trades=()):
 
 
 def nav_row(last, meta, positions, trades, base):
-    """One day's row of the index: meta (epoch, date, week, rule, status, event), and the numbers from that day's rows.
+    """One day's row of the index: meta (META), and the numbers from that day's rows.
 
     last    the row before it; a row of another epoch, or None, starts this one at 100
     base    {week: index at its entry close}, which gains the week that opens on this day
@@ -375,6 +392,9 @@ def nav_row(last, meta, positions, trades, base):
             "base": base[meta["week"]] if meta["week"] else None}
 
 
+META = ("epoch", "date", "week", "rule", "status", "event", "config_epoch")
+
+
 class Desk:
     """What is booked: the rows of desk_trades.csv, desk_positions.csv and desk_nav.csv, and the next days' bookings.
 
@@ -388,6 +408,7 @@ class Desk:
         self.trades = [row for row in trades if row["date"] <= end]
         self.positions = [row for row in positions if row["date"] <= end]
         self.base = {row["week"]: row["base"] for row in self.nav if row["week"]}
+        self.config_epoch = self.nav[-1]["config_epoch"] if self.nav else 0  # the highest one seen so far
 
     # ---- what is there
     @property
@@ -406,11 +427,11 @@ class Desk:
         return next((r for r in reversed(self.nav) if any(stops(e) for e in r["event"].split())), None)
 
     def held_back(self, config_epoch):
-        """Whether a stop bars targets of that config epoch. Only a higher epoch in ops/desk.json, which only a pull
-        request can bring, gets past one; a new rule does not (§17)."""
+        """Whether a stop bars targets of that config epoch. Only an epoch above the one ops/desk.json had when the stop was
+        booked gets past one, and only a pull request can bring that; a new rule does not (§17). An epoch that was raised
+        before the stop, as for a smaller size, was raised by someone who did not know of it."""
         stop = self.stop()
-        return stop is not None and config_epoch <= max(
-            t.config["epoch"] for t in self.weeks.values() if t.epoch == stop["epoch"])
+        return stop is not None and config_epoch <= stop["config_epoch"]
 
     def arriving(self, day):
         """The Targets entered at that day's close, or None."""
@@ -426,15 +447,23 @@ class Desk:
             out.append({"week": week, "pct": tidy(sum(parts.values())), "done": self.last["week"] != week, "parts": parts})
         return out
 
+    def needs(self):
+        """The contracts that rows can still be booked or changed on: the lists of the weeks whose exit is not past or less
+        than REFUND_DAYS past. They have to be loaded whatever the class lists say by now."""
+        first = shift(self.last["date"], -REFUND_DAYS - 1) if self.nav else ""
+        return {c for targets in self.weeks.values() if targets.exit >= first for c in targets.beta.index}
+
     # ---- booking
-    def advance(self, bars, now, idle):
+    def advance(self, bars, now, idle, done="", config_epoch=None):
         """Book every closed day that is on file, oldest first. Returns what the next day still waits for, or None.
 
-        idle(day)   the status of a desk that enters nothing on that Tuesday: missed, flat or off
-        A missing price or funding of a name in the book is waited for until GRACE_HOURS after the close; then the last
-        price is carried and the funding charged. No day is booked on a missing BTC close. Once a later one is on file,
-        the day stays without a row and its moves are in the next row; a day with trades to book takes the last BTC close.
+        idle(day)      the status of a desk that enters nothing on that Tuesday: missed, flat or off
+        done           ls_core.appended(): the last day that panel_append is through with
+        config_epoch   the epoch in ops/desk.json, or None when the file cannot be used
+        No day is booked on a missing BTC close. Once a later one is on file, the day stays without a row and its moves are
+        in the next row; a day with trades to book takes the last BTC close. For the rest see _waits.
         """
+        self.config_epoch = max(self.config_epoch, config_epoch or 0)
         if not self.weeks:
             return None
         traded, views, today = ls.traded(bars), {}, f"{now:%Y-%m-%d}"
@@ -452,24 +481,41 @@ class Desk:
                 if not btc.iloc[0] and not switch:
                     day = shift(day, 1)
                     continue
-                lacks = self._lacks(day, old, new, views)
-                if lacks and now < midnight(shift(day, 1)) + timedelta(hours=GRACE_HOURS):
-                    return f"not on file yet for {day}: {', '.join(lacks)}"
+                wait = self._waits(bars, day, old, new, views, now, done)
+                if wait:
+                    return wait
             self._book(day, old, new, views, idle)
             day = shift(day, 1)
         return None
 
-    def _lacks(self, day, old, new, views):
-        """The names in the book, or entering it, whose close or funding of that day is not on file."""
-        out = set()
+    def _waits(self, bars, day, old, new, views, now, done):
+        """What the booking of that day waits for, in words, or None.
+
+        the day         for GRACE_HOURS after its close until the panel has it, or all that will ever come of it. After that
+                        the book is marked when its own names have a close
+        a close         of a name in the book: until ls_core.day_on_file says that a name without one did not trade. Then the
+                        last price is carried, and after the third such day the name has left as settled
+        a funding       GRACE_HOURS; then it is charged, and replaced when it comes
+        an entry        until each entering name has its close of the day, or the next day is on file as well: panel_append
+                        asks for a missing day once more with the next. Only then is a name entered at an older close, as
+                        ls_core does with one that did not trade on the entry day
+        """
+        early, on_file = now < midnight(shift(day, 1)) + timedelta(hours=ls.GRACE_HOURS), ls.day_on_file(bars, day, now, done)
+        closes, unpaid, entering = set(), set(), set()
         if old:
             view = views[old.week]
-            for c in self._inside(old):
-                if not (c == ls.BTC or view.has_close(c, day)) or view.rate(c, day) is None:
-                    out.add(old.symbol(c))
+            closes = {old.symbol(c) for c in self._inside(old) if not (c == ls.BTC or view.has_close(c, day))}
+            unpaid = {old.symbol(c) for c in self._inside(old) if view.rate(c, day) is None}
         if new:
-            out |= {new.symbol(c) for c in new.w.index if not views[new.week].has_close(c, day)}
-        return sorted(out)
+            entering = {new.symbol(c) for c in new.w.index if not views[new.week].has_close(c, day)}
+        lacks = (set() if on_file else closes) | (unpaid if early else set())
+        if lacks:
+            return f"not on file yet for {day}: {', '.join(sorted(lacks))}"
+        if early and not on_file:
+            return f"the daily bars of {day} are still being stored"
+        if entering and not ls.day_on_file(bars, shift(day, 1), now, done):
+            return f"no close of {day} on file for {', '.join(sorted(entering))}, and it is the entry price"
+        return None
 
     def _inside(self, targets):
         """The contracts of a week that have not left as settled, the hedge last."""
@@ -504,7 +550,9 @@ class Desk:
         before, barred = self.last, held is not None and self.held_back(held.config["epoch"])
         self.positions += marks
         self.trades += fills
-        meta = {"epoch": epoch, "date": day, "week": week, "rule": rule, "status": status, "event": ""}
+        self.config_epoch = max(self.config_epoch, held.config["epoch"] if held else 0)
+        meta = {"epoch": epoch, "date": day, "week": week, "rule": rule, "status": status, "event": "",
+                "config_epoch": self.config_epoch}
         self.nav.append(nav_row(before, meta, marks, fills, self.base))
         if held is None or barred:
             return
@@ -531,7 +579,8 @@ class Desk:
             flags = []
             if seen < day:
                 flags.append("no close that day, the last one is carried")
-            if max(times, 1 / times) > BIG_MOVE:
+            jumped = any(name == c and before[c]["date"] < on <= day for name, on in view.jumped)
+            if max(times, 1 / times) > BIG_MOVE or jumped:
                 flags.append(f"moved {max(times, 1 / times):.1f} times in a day, check the contract")
             if settled:
                 flags.append("stopped trading, left at its last traded close")
@@ -569,7 +618,11 @@ class Desk:
         if new:
             w_new, h_new = new.w, new.h
         targets = new or old
-        cost, out = ls.trade_cost(w_new, h_new, w_old, h_old, targets.adv), []
+        adv = new.adv if new else pd.Series(dtype=float)  # frozen with the list, for its own names
+        rest = [c for c in w_old.index if c not in adv.index]
+        if rest:
+            adv = pd.concat([adv, views[old.week].volume(rest, day)])
+        cost, out = ls.trade_cost(w_new, h_new, w_old, h_old, adv), []
         for c, paid in cost.items():
             was, to = (h_old, h_new) if c == ls.BTC else (w_old.get(c, 0.0), w_new.get(c, 0.0))
             if was == to:
@@ -625,7 +678,7 @@ class Desk:
             for row in rows:
                 by_day.setdefault((row["epoch"], row["date"]), ([], []))[at].append(row)
         for row in self.nav:
-            meta = {k: row[k] for k in ("epoch", "date", "week", "rule", "status", "event")}
+            meta = {k: row[k] for k in META}
             out.append(nav_row(out[-1] if out else None, meta, *by_day.pop((row["epoch"], row["date"]), ((), ())), base))
         if by_day:
             raise ValueError(f"rows are booked on {sorted(by_day)[0][1]}, a day the index does not have")
@@ -842,7 +895,7 @@ def page(desk, bars, now, rule, verdict=None, config=None, past=None, notes=()):
                              "entry": price(r["entry"])} for r in coins]},
         "nav": {"date": [row["date"] for row in nav], "index": [figure(row["index"]) for row in nav]},
         "weeks": _week_list(weeks, idle),
-        "notes": [*notes, *_remarks(desk, held, coming, live, crossed, tag, stop)]}
+        "notes": [*notes, *_remarks(desk, held, coming, live, crossed, tag, stop, config)]}
 
 
 def _coming(desk):
@@ -875,7 +928,7 @@ def _status(stop, held, coming, config, rule, verdict, last):
     return "waiting", BETWEEN if last else WAITING
 
 
-def _remarks(desk, held, coming, live, crossed, tag, stop):
+def _remarks(desk, held, coming, live, crossed, tag, stop, config):
     """What a reader of the page has to be told besides the numbers."""
     out = []
     for r in desk.rows(held.week) if held else ():
@@ -891,6 +944,11 @@ def _remarks(desk, held, coming, live, crossed, tag, stop):
     if crossed and tag == "failed_history":
         out.append(f"The live record crossed its bar at week {crossed[4:].split('_')[0]}. The label stays: this rule has "
                    "already failed its history test.")
+    if stop:
+        out.append(f"It starts again with an epoch of {stop['config_epoch'] + 1} or more in ops/desk.json.")
+    elif config and not config["enabled"] and (held or coming):
+        out.append("The desk is switched off in ops/desk.json, so no new list is taken. What is held or sized already runs to "
+                   "its exit.")
     if live["weeks"] >= max(LOOKS) and not crossed and not stop:
         out.append(f"{max(LOOKS)} weeks are in and neither bar was met: the label stays, and the owner decides.")
     return out
@@ -936,6 +994,9 @@ def _planned(held, coming, leaving, sizes, hedge_size):
         return {"for_close": None, "trades": [], "dropped": dropped}
     was = {**{held.symbol(c): v for c, v in sizes.items()}, ls.BTC: hedge_size} if held else {}
     to = {**{coming.symbol(c): v for c, v in coming.w.items()}, ls.BTC: coming.h} if coming else {}
-    trades = [{"action": "buy" if to.get(s, 0.0) > was.get(s, 0.0) else "sell", "symbol": s, "from_pct": figure(was.get(s, 0.0)),
-               "to_pct": figure(to.get(s, 0.0))} for s in dict.fromkeys([*was, *to]) if to.get(s, 0.0) != was.get(s, 0.0)]
+    # at a new epoch the old book leaves in full and the new one is entered from nothing, on an account of its own
+    steps = [(was, {}), ({}, to)] if held and coming and coming.epoch != held.epoch else [(was, to)]
+    trades = [{"action": "buy" if b.get(s, 0.0) > a.get(s, 0.0) else "sell", "symbol": s, "from_pct": figure(a.get(s, 0.0)),
+               "to_pct": figure(b.get(s, 0.0))}
+              for a, b in steps for s in dict.fromkeys([*a, *b]) if b.get(s, 0.0) != a.get(s, 0.0)]
     return {"for_close": coming.entry if coming else leaving, "trades": trades, "dropped": dropped}

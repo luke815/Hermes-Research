@@ -2443,19 +2443,19 @@
     ]
    },
    "book": {
-    "index": 88.81439,
-    "day_pct": -4.912102,
-    "week_pct": -11.149033,
-    "start_pct": -11.18561,
-    "drawdown_pct": 11.18561,
+    "index": 88.816033,
+    "day_pct": -4.912015,
+    "week_pct": -11.14739,
+    "start_pct": -11.183967,
+    "drawdown_pct": 11.183967,
     "brake_pct": 10
    },
    "exposure": {
-    "long_pct": 9.850714,
-    "short_pct": 22.391756,
+    "long_pct": 9.850532,
+    "short_pct": 22.391342,
     "btc_hedge_pct": 0.0
    },
-   "normal_week_pct": 3.453951,
+   "normal_week_pct": 3.453887,
    "positions": [
     {
      "symbol": "N00",
@@ -2689,111 +2689,111 @@
      {
       "action": "sell",
       "symbol": "N00",
-      "from_pct": 1.228892,
+      "from_pct": 1.22887,
       "to_pct": 0.0
      },
      {
       "action": "sell",
       "symbol": "N01",
-      "from_pct": 1.23282,
+      "from_pct": 1.232797,
       "to_pct": 0.0
      },
      {
       "action": "sell",
       "symbol": "N02",
-      "from_pct": 1.232361,
+      "from_pct": 1.232339,
       "to_pct": 0.0
      },
      {
       "action": "sell",
       "symbol": "N03",
-      "from_pct": 1.229854,
+      "from_pct": 1.229832,
       "to_pct": 0.0
      },
      {
       "action": "sell",
       "symbol": "N04",
-      "from_pct": 1.229739,
+      "from_pct": 1.229716,
       "to_pct": 0.0
      },
      {
       "action": "sell",
       "symbol": "N05",
-      "from_pct": 1.232566,
+      "from_pct": 1.232543,
       "to_pct": 0.0
      },
      {
       "action": "sell",
       "symbol": "N06",
-      "from_pct": 1.232096,
+      "from_pct": 1.232073,
       "to_pct": 0.0
      },
      {
       "action": "sell",
       "symbol": "N07",
-      "from_pct": 1.232385,
+      "from_pct": 1.232362,
       "to_pct": 0.0
      },
      {
       "action": "buy",
       "symbol": "N08",
-      "from_pct": -3.198739,
+      "from_pct": -3.19868,
       "to_pct": 0.0
      },
      {
       "action": "buy",
       "symbol": "N09",
-      "from_pct": -3.202609,
+      "from_pct": -3.20255,
       "to_pct": 0.0
      },
      {
       "action": "buy",
       "symbol": "N10",
-      "from_pct": -3.195945,
+      "from_pct": -3.195886,
       "to_pct": 0.0
      },
      {
       "action": "buy",
       "symbol": "N11",
-      "from_pct": -3.198036,
+      "from_pct": -3.197977,
       "to_pct": 0.0
      },
      {
       "action": "buy",
       "symbol": "N13",
-      "from_pct": -3.199859,
+      "from_pct": -3.1998,
       "to_pct": 0.0
      },
      {
       "action": "buy",
       "symbol": "N14",
-      "from_pct": -3.198767,
+      "from_pct": -3.198708,
       "to_pct": 0.0
      },
      {
       "action": "buy",
       "symbol": "N15",
-      "from_pct": -3.197801,
+      "from_pct": -3.197741,
       "to_pct": 0.0
      }
     ],
     "dropped": [
      {
       "symbol": "N12",
-      "reason": "it did not trade on every day it has to have"
+      "reason": "daily bars it has to have are not on file"
      }
     ]
    },
    "attribution": {
     "day": {
-     "long_group": 1.311357,
-     "long_pick": -1.311357,
-     "short_group": -2.292968,
-     "short_pick": -2.620535,
+     "long_group": 1.311334,
+     "long_pick": -1.311334,
+     "short_group": -2.292928,
+     "short_pick": -2.620489,
      "btc": 0.0,
      "funding": 0.001402,
      "costs": 0.0,
-     "total": -4.912102
+     "total": -4.912015
     },
     "week": {
      "long_group": 3.879316,
@@ -2802,8 +2802,8 @@
      "short_pick": -5.942847,
      "btc": 0.0,
      "funding": 0.002007,
-     "costs": -0.008203,
-     "total": -11.149033
+     "costs": -0.006559,
+     "total": -11.14739
     },
     "start": {
      "long_group": 3.876401,
@@ -2812,30 +2812,30 @@
      "short_pick": -5.944588,
      "btc": 0.0,
      "funding": 0.002007,
-     "costs": -0.041974,
-     "total": -11.18561
+     "costs": -0.040331,
+     "total": -11.183967
     }
    },
    "stress": [
     {
      "name": "Largest short rises 800%",
      "who": "N09",
-     "pct": -25.620874
+     "pct": -25.6204
     },
     {
      "name": "Every short rises 50%, longs and BTC flat",
      "who": null,
-     "pct": -11.195878
+     "pct": -11.195671
     },
     {
      "name": "Alts rise 20%, BTC flat",
      "who": null,
-     "pct": -2.899786
+     "pct": -2.899732
     },
     {
      "name": "Alts fall 20%, BTC flat",
      "who": null,
-     "pct": 2.899786
+     "pct": 2.899732
     }
    ],
    "live": {
@@ -2853,7 +2853,7 @@
    },
    "alerts": {
     "week": "2027-01-04",
-    "index_last_close": 88.81439,
+    "index_last_close": 88.816033,
     "peak_index": 100.0,
     "legs": [
      {
@@ -2985,11 +2985,11 @@
      99.967983,
      99.962915,
      99.966207,
-     99.950633,
-     99.957902,
-     96.461267,
-     93.402411,
-     88.81439
+     99.952276,
+     99.959545,
+     96.46291,
+     93.404054,
+     88.816033
     ]
    },
    "weeks": [
@@ -3005,11 +3005,13 @@
     },
     {
      "week": "2027-01-04",
-     "pct": -11.149033,
+     "pct": -11.14739,
      "status": "open"
     }
    ],
-   "notes": []
+   "notes": [
+    "It starts again with an epoch of 2 or more in ops/desk.json."
+   ]
   },
   "stopped": {
    "schema": 1,
@@ -3051,11 +3053,11 @@
     ]
    },
    "book": {
-    "index": 88.773663,
+    "index": 88.775306,
     "day_pct": 0.0,
     "week_pct": null,
-    "start_pct": -11.226337,
-    "drawdown_pct": 11.226337,
+    "start_pct": -11.224694,
+    "drawdown_pct": 11.224694,
     "brake_pct": 10
    },
    "exposure": {
@@ -3098,16 +3100,16 @@
      "short_pick": -5.944588,
      "btc": 0.0,
      "funding": 0.004234,
-     "costs": -0.084928,
-     "total": -11.226337
+     "costs": -0.083285,
+     "total": -11.224694
     }
    },
    "stress": [],
    "live": {
     "weeks": 3,
     "missed": 0,
-    "mean_pct": -3.743649,
-    "mean_ex_best_pct": -5.610556,
+    "mean_pct": -3.743101,
+    "mean_ex_best_pct": -5.609734,
     "t": -1.005528,
     "hit": 0.0,
     "next_look": {
@@ -3118,7 +3120,7 @@
    },
    "alerts": {
     "week": null,
-    "index_last_close": 88.773663,
+    "index_last_close": 88.775306,
     "peak_index": 100.0,
     "legs": []
    },
@@ -3162,14 +3164,14 @@
      99.967983,
      99.962915,
      99.966207,
-     99.950633,
-     99.957902,
-     96.461267,
-     93.402411,
-     88.81439,
-     88.773663,
-     88.773663,
-     88.773663
+     99.952276,
+     99.959545,
+     96.46291,
+     93.404054,
+     88.816033,
+     88.775306,
+     88.775306,
+     88.775306
     ]
    },
    "weeks": [
@@ -3185,11 +3187,13 @@
     },
     {
      "week": "2027-01-04",
-     "pct": -11.189776,
+     "pct": -11.188133,
      "status": "closed"
     }
    ],
-   "notes": []
+   "notes": [
+    "It starts again with an epoch of 2 or more in ops/desk.json."
+   ]
   },
   "running_confirmed": {
    "schema": 1,
