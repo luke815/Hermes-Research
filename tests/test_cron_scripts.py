@@ -5,7 +5,8 @@ supervisor step: a day of scheduled jobs was missed. These scripts run without t
 hourly_health.py's POST line without the word POST, nothing on QUIET, and a crash line otherwise;
 regime_daily_refresh.sh prints recover.py --background's one line. install_cron_scripts.sh writes stubs that run them.
 regime_supervise.sh (2026-12-17, every 5 minutes) prints procmgr supervise's line only when a daemon was dead or the
-box restarted; its tests run under sh and, where it is installed, dash (the box's /bin/sh).
+box restarted, and the same dead list at most once in six hours; its tests run under sh and, where it is installed,
+dash (the box's /bin/sh).
 """
 
 import os
@@ -120,6 +121,57 @@ class Wrappers(unittest.TestCase):
                 code, out = self.run_script(SUPERVISE, shell)
                 self.assertEqual(code, 0)
                 self.assertTrue(out.startswith("regime_supervise crashed: scripts/py: no python imports pandas"), out)
+
+    def test_supervise_posts_the_same_news_once_in_six_hours(self):
+        # a daemon that dies at every start is dead at almost every pass: posted 4 times a day at most, not 288
+        state = self.repo / "ops" / "supervise_last_post"
+        first = "supervise: checked 14, dead ['live'], started ['live'], skipped disabled ['sweep_xs']\n"
+        same = ("supervise: checked 14, dead ['live'], started [], skipped disabled ['sweep_xs'], "
+                "started by another process ['live']\n")
+        more = ("supervise: checked 14, dead ['live', 'scheduler'], started ['live', 'scheduler'], "
+                "skipped disabled ['sweep_xs']\n")
+        stuck = more[:-1] + ", still not running ['scheduler']\n"
+        boot = more[:-1] + "; box restarted at 2026-12-17T07:52:10Z (previous boot last seen 2026-12-17T07:45:01Z)\n"
+        crash = "Traceback (most recent call last):\nOSError: [Errno 28] No space left on device\n"
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                (self.repo / "ops").mkdir(exist_ok=True)
+                state.unlink(missing_ok=True)
+                self.fake_py(first)
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, first))
+                self.assertEqual(state.read_text().splitlines()[1], "dead ['live']")
+                self.fake_py(same)
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, ""))  # who started it is not news
+                self.fake_py(more)
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, more))
+                self.fake_py(stuck)
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, stuck))  # one that will not start is
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, ""))
+                at, key = state.read_text().splitlines()
+                state.write_text(f"{int(at) - 6 * 3600}\n{key}\n")  # six hours later the same news is posted again
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, stuck))
+                self.fake_py(boot)
+                for _ in range(2):  # procmgr reports each restart once, so each report is a restart: always posted
+                    self.assertEqual(self.run_script(SUPERVISE, shell), (0, boot))
+                self.fake_py(crash, 1)
+                self.assertEqual(self.run_script(SUPERVISE, shell),
+                                 (0, "regime_supervise crashed: OSError: [Errno 28] No space left on device\n"))
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, ""))
+                for record in ("garbage\n", "0189\ndead ['live']\n"):  # unreadable: post rather than stay quiet
+                    state.write_text(record)
+                    self.fake_py(first)
+                    self.assertEqual(self.run_script(SUPERVISE, shell), (0, first))
+
+    def test_supervise_posts_when_its_record_cannot_be_written(self):
+        # no ops/ folder here: every pass that found something is posted, and nothing goes to stderr
+        env = dict(os.environ, HERMES_REPO=str(self.repo))
+        self.fake_py("supervise: checked 14, dead ['live'], started ['live'], skipped disabled []\n")
+        for shell in SHELLS:
+            for _ in range(2):
+                p = subprocess.run([shell, str(SUPERVISE)], capture_output=True, text=True, env=env, timeout=30)
+                self.assertEqual((p.returncode, p.stdout, p.stderr),
+                                 (0, "supervise: checked 14, dead ['live'], started ['live'], skipped disabled []\n",
+                                  ""))
 
     def test_supervise_runs_procmgr_supervise_as_cron_supervise(self):
         # procmgr writes by=<PROCMGR_BY> on its START, DEAD and SUPERVISE lines in ops/daemons.log

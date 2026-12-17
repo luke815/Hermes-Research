@@ -75,10 +75,10 @@ directories; FAIL at 80 percent. Pruning is the owner's decision: post the list,
 Two kinds, in ops/cron/:
 - No-agent jobs (no model, no tokens; since 2026-12-16): regime-hourly (every hour at :40), regime-daily-refresh
   (06:35 UTC) and regime-supervise (every 5 minutes, since 2026-12-17: restarts dead daemons within five minutes of
-  a box restart, and posts only when one was dead or the box restarted). Each runs a committed script in
-  ops/cron/scripts/ through a stub that scripts/install_cron_scripts.sh writes into Hermes's scripts folder, so a
-  merged change takes effect with the next pull. They keep the box supervised and refreshed while the model's credit
-  is out (2026-12-15: a day of jobs was lost that way).
+  a box restart, and posts only when one was dead or the box restarted, the same dead list at most once in six
+  hours). Each runs a committed script in ops/cron/scripts/ through a stub that scripts/install_cron_scripts.sh
+  writes into Hermes's scripts folder, so a merged change takes effect with the next pull. They keep the box
+  supervised and refreshed while the model's credit is out (2026-12-15: a day of jobs was lost that way).
 - Model jobs: regime-research (08:00 and 20:00 UTC, not paused) and regime-daily-digest. Their prompts are installed
   verbatim. An installed prompt that still says $(cat ops/python_path) is an old one.
 The hourly job posts only what hourly_health.py marks POST, so a quiet channel means nothing changed.

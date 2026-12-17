@@ -21,9 +21,9 @@ Rules this enforces:
   - The registry (ops/daemons.json) remembers each NAME's command, so supervise and restart need no arguments.
   - status reports the git hash the process started from (ops/pids/NAME.version) next to HEAD, so a
     daemon running stale code is visible.
-  - A pid is checked against ops/pids/NAME.id (the boot it started in and its start time). After a box restart pids
-    start again from low numbers, so an old pidfile can name an unrelated process: that one is not running, and stop
-    never signals it. A pidfile without an identity file is checked as before.
+  - A pid is checked against ops/pids/NAME.id (the boot it started in, PID 1's start, and its own start time). After
+    a box restart pids start again from low numbers, so an old pidfile can name an unrelated process: that one is
+    not running, and stop never signals it. A pidfile without an identity file is checked as before.
   - One start at a time per name: ops/locks/NAME.start is held from the is_running check to the new pidfile, so the
     hourly pass, the 5-minute pass and the supervisor daemon never start the same daemon twice.
   - ops/daemons.log records START, STOP, DEAD (found not running by a supervise pass), BOOT (the box restarted
@@ -323,7 +323,8 @@ def _write_pid(n, pid):
         pass
     with open(_pidfile(n), "w") as f:
         f.write(str(pid))
-    ident = {"pid": pid, "boot_id": _boot_id(), "start": _start_ticks(pid)}
+    # pid1_start: a container restarted on the same kernel keeps the boot_id but starts PID 1 again
+    ident = {"pid": pid, "boot_id": _boot_id(), "start": _start_ticks(pid), "pid1_start": _start_ticks(1)}
     if ident["boot_id"] or ident["start"] is not None:
         try:
             _write_atomic(_idfile(n), ident)
@@ -340,6 +341,17 @@ def _ident(n):
     return ident if isinstance(ident, dict) else {}
 
 
+def _other_boot(ident):
+    """True when the identity was written in an earlier boot: another boot_id, or the same one with PID 1 started
+    again since (a container restarted on the same kernel, which check_boot counts as a restart too). False when it
+    matches or there is nothing to compare."""
+    boot = _boot_id()
+    if ident.get("boot_id") and boot and ident["boot_id"] != boot:
+        return True
+    then, now = ident.get("pid1_start"), _start_ticks(1)
+    return then is not None and now is not None and then != now
+
+
 def _same_process(n, pid):
     """False when ops/pids/NAME.id shows pid is not the process start() made: one of another boot (the box restarted
     and pids began again from low numbers), or a later process given the same pid. True when it matches, and when
@@ -347,8 +359,7 @@ def _same_process(n, pid):
     ident = _ident(n)
     if ident.get("pid") != pid:
         return True
-    boot = _boot_id()
-    if ident.get("boot_id") and boot and ident["boot_id"] != boot:
+    if _other_boot(ident):
         return False
     start = _start_ticks(pid)
     return ident.get("start") is None or start is None or ident["start"] == start
@@ -404,7 +415,8 @@ def _wait_closed(fd, timeout):
 
 def _dead_line(n):
     """DEAD NAME and what its last run left: the pid, the last heartbeat and its phase, whether it started in this
-    boot or an earlier one (boot=previous: the box restarted), and the exit reason run_loop wrote, if any."""
+    boot or an earlier one (boot=previous: the box restarted, the kernel or only the container, as check_boot
+    counts it), and the exit reason run_loop wrote, if any."""
     pid = _pid(n)
     try:
         with open(_hbfile(n)) as f:
@@ -412,10 +424,10 @@ def _dead_line(n):
         hb = hb if isinstance(hb, dict) else {}
     except (OSError, ValueError):
         hb = {}
-    ident, boot = _ident(n), _boot_id()
+    ident = _ident(n)
     when = "unknown"
-    if ident.get("pid") == pid and ident.get("boot_id") and boot:
-        when = "same" if ident["boot_id"] == boot else "previous"
+    if ident.get("pid") == pid and ident.get("boot_id") and _boot_id():
+        when = "previous" if _other_boot(ident) else "same"
     line = (f"DEAD {n} pid={pid or 'none'} last_heartbeat={hb.get('ts') or 'none'} phase={hb.get('phase') or 'none'} "
             f"boot={when}")
     if hb.get("exit_reason"):
@@ -449,7 +461,12 @@ def _start(n, cmd, by=None, wait=0.0, dead=False):
         if dead:
             _event(_dead_line(n))
         rd, wr = os.pipe()  # close-on-exec: the parent reads EOF once the grandchild has exec'd (or died)
-        pid = os.fork()
+        try:
+            pid = os.fork()
+        except OSError:  # EAGAIN or ENOMEM under load: the supervisor daemon must not leak two fds per try
+            os.close(rd)
+            os.close(wr)
+            raise
         if pid == 0:  # child: nothing here may return, or a second copy of the caller would run on
             code = 127
             try:
@@ -571,7 +588,11 @@ def check_boot(by=None):
     only a container restarts) with ops/boot.json, writes the current one there with last_seen, and logs one BOOT
     line per new boot, whichever pass sees it first. Returns None when nothing changed or there is no /proc (macOS),
     else {at: when the box came up, boot_id, previous: the earlier boot_id (None at the first record, first=True),
-    previous_last_seen: the last pass that saw the earlier boot}."""
+    previous_last_seen: the last pass that saw the earlier boot}.
+
+    A restart counts as seen only once ops/boot.json says so. When it cannot be written (a full disk) this raises
+    OSError and logs nothing, so the first pass that can write it reports the restart, once; before, every pass
+    until then found the same restart again and the 5-minute job posted it each time."""
     boot = _boot_id()
     if not boot:
         return None
@@ -594,10 +615,7 @@ def check_boot(by=None):
         rec = {"boot_id": boot, "btime": btime, "pid1_start": pid1, "up_since": _iso(up),
                "first_seen": prev.get("first_seen") if same else _iso(now), "last_seen": _iso(now),
                "last_seen_by": by or _by()}
-        try:
-            _write_atomic(path, rec)
-        except OSError:
-            pass
+        _write_atomic(path, rec)
     finally:
         os.close(fd)
     if same:
@@ -621,6 +639,8 @@ def supervise_line(res):
     boot = res.get("boot")
     if boot and not boot.get("first"):
         line += f"; box restarted at {boot['at']} (previous boot last seen {boot.get('previous_last_seen') or 'unknown'})"
+    if res.get("boot_error"):
+        line += f"; boot check failed: {res['boot_error']}"
     return line
 
 
@@ -633,11 +653,11 @@ def supervise_pass(by=None, skip=()):
     named 7 of 13). Each start holds the name's start lock, and only the pass that starts a daemon logs its DEAD line,
     so a death is recorded once. A pass that found something logs a SUPERVISE line; a routine one logs nothing."""
     by = by or _by()
+    boot, boot_error = None, None
     try:
         boot = check_boot(by)
-    except OSError as exc:  # a full disk: the record waits for the next pass, the daemons do not
-        print(f"supervise: boot check failed: {exc}")
-        boot = None
+    except OSError as exc:  # a full disk: the record waits for a pass that can write it, the daemons do not
+        boot_error = str(exc)[:200]
     r = _reg()
     names = [n for n in r if n not in skip]
     disabled = [n for n in names if is_disabled(n)]
@@ -658,7 +678,7 @@ def supervise_pass(by=None, skip=()):
         else:
             failed.append(n)
     res = {"by": by, "checked": names, "dead": dead, "started": started, "elsewhere": elsewhere, "failed": failed,
-           "disabled": disabled, "boot": boot}
+           "disabled": disabled, "boot": boot, "boot_error": boot_error}
     res["line"] = supervise_line(res)
     if dead or (boot and not boot.get("first")):
         _event(f"SUPERVISE by={by} " + res["line"][len("supervise: "):])

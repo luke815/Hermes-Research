@@ -23,6 +23,8 @@ def cycle(ctx):
         out["started_by_another_process"] = res["elsewhere"]
     if res["failed"]:
         out["still_not_running"] = res["failed"]
+    if res.get("boot_error"):
+        out["boot_check_failed"] = res["boot_error"]
     return out
 
 

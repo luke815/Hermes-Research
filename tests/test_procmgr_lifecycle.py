@@ -30,6 +30,29 @@ SCRIPTS = os.path.join(REPO, "scripts")
 # procmgr's own main(), with /proc replaced: argv is scripts dir, fake /proc, then procmgr's arguments
 RUN = ("import sys; sys.path.insert(0, sys.argv[1]); import procmgr; procmgr.PROC = sys.argv[2]; "
        "sys.exit(procmgr.main(['procmgr.py'] + sys.argv[3:]))")
+# the same, on a disk too full for ops/boot.json (and nothing else)
+RUN_BOOT_UNWRITABLE = "\n".join([
+    "import sys", "sys.path.insert(0, sys.argv[1])", "import procmgr", "procmgr.PROC = sys.argv[2]",
+    "write = procmgr._write_atomic",
+    "def full(path, obj):",
+    "    if path.endswith('boot.json'):",
+    "        raise OSError(28, 'No space left on device')",
+    "    return write(path, obj)",
+    "procmgr._write_atomic = full",
+    "sys.exit(procmgr.main(['procmgr.py'] + sys.argv[3:]))"])
+# supervise passes in one process while fork fails (EAGAIN under load): the open fds before and after, then the line
+RUN_FORK_FAILS = "\n".join([
+    "import os, sys", "sys.path.insert(0, sys.argv[1])", "import procmgr", "procmgr.PROC = sys.argv[2]",
+    "def fork():",
+    "    raise OSError(11, 'Resource temporarily unavailable')",
+    "real, os.fork = os.fork, fork",
+    "fds = lambda: len(os.listdir('/dev/fd'))",
+    "procmgr.supervise_pass()",
+    "before = fds()",
+    "for _ in range(3):",
+    "    line = procmgr.supervise_pass()['line']",
+    "print('fds', before, fds())",
+    "print(line)"])
 
 
 def write(path, text):
@@ -80,9 +103,9 @@ class Base(unittest.TestCase):
     def boot(self, boot_id):
         write(os.path.join(self.proc, "sys", "kernel", "random", "boot_id"), boot_id + "\n")
 
-    def pm(self, *args, proc=None):
+    def pm(self, *args, proc=None, code=RUN):
         env = dict(os.environ, PROCMGR_BY="test")
-        return subprocess.run([sys.executable, "-B", "-c", RUN, SCRIPTS, proc or self.proc, *args], cwd=self.dir,
+        return subprocess.run([sys.executable, "-B", "-c", code, SCRIPTS, proc or self.proc, *args], cwd=self.dir,
                               capture_output=True, text=True, env=env, timeout=120)
 
     def register(self, *names):
@@ -91,10 +114,21 @@ class Base(unittest.TestCase):
             write(script, "import time\ntime.sleep(60)\n")
             self.assertEqual(self.pm("register", n, "--", sys.executable, script).returncode, 0)
 
-    def supervise(self, proc=None):
-        p = self.pm("supervise", proc=proc)
+    def supervise(self, proc=None, code=RUN):
+        p = self.pm("supervise", proc=proc, code=code)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         return p.stdout.strip().splitlines()[-1]
+
+    def pid1(self, start):
+        """PID 1's start in the fake /proc: a new value is a container restarted on the same kernel."""
+        write(os.path.join(self.proc, "1", "stat"), fake_stat(1, start))
+
+    def kill(self, pid):
+        os.kill(pid, signal.SIGKILL)
+        end = time.time() + 10
+        while alive(pid) and time.time() < end:  # reaped by init (launchd on macOS)
+            time.sleep(0.05)
+        self.assertFalse(alive(pid))
 
     def log(self):
         try:
@@ -183,6 +217,49 @@ class BootIsRecordedOnce(Base):
         with open(os.path.join(self.ops, "boot.json")) as f:
             self.assertEqual(json.load(f)["boot_id"], "boot-B")
 
+    def test_a_container_restart_is_a_boot_and_its_dead_died_with_it(self):
+        # the same kernel (boot_id unchanged) but PID 1 started again: every process in the container was killed
+        self.pid1(100)
+        self.register("a")
+        self.supervise()
+        with open(os.path.join(self.ops, "pids", "a.id")) as f:
+            self.assertEqual(json.load(f)["pid1_start"], 100)
+        first = self.pid("a")
+        self.kill(first)  # one daemon dies on its own: boot=same
+        self.assertEqual(self.supervise(), "supervise: checked 1, dead ['a'], started ['a'], skipped disabled []")
+        self.assertIn(f"DEAD a pid={first} ", self.lines("DEAD", "a ")[-1])
+        self.assertTrue(self.lines("DEAD", "a ")[-1].endswith(" boot=same"), self.lines("DEAD", "a ")[-1])
+
+        second = self.pid("a")
+        self.kill(second)
+        self.pid1(99999)  # then the container restarts
+        line = self.supervise()
+        self.assertIn("dead ['a'], started ['a'], skipped disabled []; box restarted at ", line)
+        self.assertIn("(same kernel boot; PID 1 started again)", self.lines("BOOT")[-1])
+        self.assertIn(f"DEAD a pid={second} ", self.lines("DEAD", "a ")[-1])
+        self.assertTrue(self.lines("DEAD", "a ")[-1].endswith(" boot=previous"), self.lines("DEAD", "a ")[-1])
+        self.assertEqual(len(self.lines("BOOT")), 2)
+
+    def test_a_restart_that_cannot_be_recorded_is_reported_once_when_it_can(self):
+        self.register("a")
+        self.supervise()
+        self.boot("boot-B")
+        # a full disk right after the restart: no pass reports it, rather than every pass until the disk frees
+        failed = "; boot check failed: [Errno 28] No space left on device"
+        self.assertEqual(self.supervise(code=RUN_BOOT_UNWRITABLE),
+                         "supervise: checked 1, dead ['a'], started ['a'], skipped disabled []" + failed)
+        self.assertEqual(self.supervise(code=RUN_BOOT_UNWRITABLE),
+                         "supervise: checked 1, dead [], started [], skipped disabled []" + failed)
+        self.assertEqual(self.lines("BOOT boot_id=boot-B"), [])
+        with open(os.path.join(self.ops, "supervise_last.json")) as f:
+            self.assertEqual(json.load(f)["boot_error"], "[Errno 28] No space left on device")
+        line = self.supervise()  # the disk has room again
+        self.assertTrue(line.startswith("supervise: checked 1, dead [], started [], skipped disabled []; "
+                                        "box restarted at 2026-11-30T00:53:20Z (previous boot last seen 20"), line)
+        self.assertEqual(self.supervise(), "supervise: checked 1, dead [], started [], skipped disabled []")
+        self.assertEqual(len(self.lines("BOOT boot_id=boot-B")), 1)
+        self.assertIn("previous=boot-A", self.lines("BOOT boot_id=boot-B")[0])
+
     def test_without_proc_the_boot_check_is_skipped(self):
         self.register("a")
         line = self.supervise(proc=os.path.join(self.dir, "no_proc"))
@@ -198,7 +275,7 @@ class ForeignPidIsNotOurs(Base):
         self.assertEqual(self.pm("start", "a").returncode, 0)
         first = self.pid("a")
         with open(os.path.join(self.ops, "pids", "a.id")) as f:
-            self.assertEqual(json.load(f), {"pid": first, "boot_id": "boot-A", "start": None})
+            self.assertEqual(json.load(f), {"pid": first, "boot_id": "boot-A", "start": None, "pid1_start": None})
         self.assertTrue(self.status("a")["alive"])
 
         self.boot("boot-B")  # same pid, but the pidfile was written in another boot
@@ -263,6 +340,21 @@ class OneStartAtATime(Base):
         self.assertIn("a: started pid", p.stdout)
         self.assertEqual(self.pm("start", "a").stdout.strip(), f"a: already running (pid {self.pid('a')})")
         self.assertEqual(len(self.lines("START", "a ")), 1)
+
+
+    def test_a_failed_fork_leaks_no_fds_and_leaves_no_lock(self):
+        # the supervisor daemon tries every dead daemon each minute; two fds lost per try ran it out of fds in hours
+        self.register("a", "b")
+        p = self.pm(code=RUN_FORK_FAILS)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        out = p.stdout.strip().splitlines()
+        self.assertIn("a: start failed: OSError: [Errno 11] Resource temporarily unavailable", out)
+        fds = [ln for ln in out if ln.startswith("fds ")][0].split()
+        self.assertEqual(fds[1], fds[2], p.stdout)
+        self.assertEqual(out[-1], "supervise: checked 2, dead ['a', 'b'], started [], skipped disabled [], "
+                                  "still not running ['a', 'b']")
+        self.assertEqual(self.supervise(), "supervise: checked 2, dead ['a', 'b'], started ['a', 'b'], "
+                                           "skipped disabled []")  # the start locks were let go
 
 
 class DaemonSurvivesSystemExit(unittest.TestCase):

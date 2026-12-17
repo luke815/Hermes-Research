@@ -8,15 +8,41 @@
 # 'supervise: ...' line only when a daemon was dead or the box restarted, nothing on a routine pass, and
 # 'regime_supervise crashed: <last line>' when that line is missing (a crash, or scripts/py finding no interpreter),
 # with the exit code in place of the line when it printed nothing at all.
+# The same news is posted once every six hours at most: ops/supervise_last_post (box-local, gitignored) holds when
+# the last post went out and what it named (the dead list and what would not start, or the crash line). A daemon
+# that dies at every start is dead at almost every pass, and was posted 288 times a day before this. A box restart
+# is always posted; procmgr reports each one once.
 repo=${HERMES_REPO:-/opt/data/workspace/regime-tester}
 cd "$repo" || { echo "regime-supervise: $repo is missing"; exit 0; }
+state=ops/supervise_last_post
+again=21600  # seconds before the same news is posted again
+
+# post LINE KEY [always]: print LINE unless the last post named the same KEY less than $again seconds ago
+post() {
+  now=$(date +%s 2>/dev/null)
+  last_at=$(sed -n 1p "$state" 2>/dev/null)
+  last_key=$(sed -n 2p "$state" 2>/dev/null)
+  case $now in ''|*[!0-9]*) printf '%s\n' "$1"; return 0 ;; esac
+  case $last_at in ''|0*|*[!0-9]*) last_at=0 ;; esac  # an epoch never starts with 0; dash reads 0NN as octal
+  age=$((now - last_at))
+  if [ -z "$3" ] && [ "$2" = "$last_key" ] && [ "$age" -ge 0 ] && [ "$age" -lt "$again" ]; then
+    return 0
+  fi
+  printf '%s\n' "$1"
+  { printf '%s\n%s\n' "$now" "$2" > "$state"; } 2>/dev/null || :  # not written: the next pass posts again
+}
+
 out=$(PROCMGR_BY=cron-supervise sh scripts/py scripts/procmgr.py supervise 2>&1); code=$?
 line=$(printf '%s\n' "$out" | grep '^supervise: checked ' | tail -n 1)
+# what the pass found, without who started what: the dead list, and what would not start
+key=$(printf '%s\n' "$line" | sed -n 's/^.*\(dead \[[^]]*\]\).*$/\1/p')$(printf '%s\n' "$line" \
+  | sed -n 's/^.*\(, still not running \[[^]]*\]\).*$/\1/p')
 case "$line" in
   "") end=$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-300)
-      printf 'regime_supervise crashed: %s\n' "${end:-no output, exit $code}" ;;
-  *"box restarted"*) printf '%s\n' "$line" ;;
+      crash="regime_supervise crashed: ${end:-no output, exit $code}"
+      post "$crash" "$crash" ;;
+  *"box restarted"*) post "$line" "$key" always ;;
   *", dead [], "*) : ;;
-  *) printf '%s\n' "$line" ;;
+  *) post "$line" "$key" ;;
 esac
 exit 0

@@ -307,9 +307,9 @@ def record_write(rel, files, reason, root=ROOT, manifests=MANIFESTS):
 def declare(rel, files, reason):
     """record_write for a daemon cycle: a refusal comes back as RuntimeError, not SystemExit.
 
-    run_loop catches Exception, so the cycle is logged as an error in the heartbeat and the
-    daemon keeps running. A SystemExit would end the process and the supervisor would start
-    it again a minute later, with nothing in the heartbeat to say why.
+    The cycle is logged as an error in the heartbeat and the daemon keeps running. Until
+    2026-12-17 run_loop caught only Exception, and a SystemExit ended the process; it now
+    catches SystemExit too, and the RuntimeError still names data_guard as the refuser.
     """
     try:
         return record_write(rel, files, reason)

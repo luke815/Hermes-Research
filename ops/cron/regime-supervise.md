@@ -20,9 +20,15 @@ last seen <time>)"). A routine pass prints nothing, and Hermes posts nothing for
 line prints "regime_supervise crashed: <last line>" ("no output, exit <code>" when it printed nothing). It always
 exits 0.
 
+The same news is posted at most once every six hours. ops/supervise_last_post (box-local, gitignored) holds when the
+last post went out and what it named: the dead list and what would not start, or the crash line. So a daemon that
+dies at every start is posted four times a day, not at every pass (288 times a day), and the same daemon dying again
+within six hours is in ops/daemons.log but not posted again. A box restart is always posted; procmgr reports each one
+once, by the first pass that can record it in ops/boot.json.
+
 Where the record is: ops/daemons.log has a BOOT line for each box restart (boot_id, when it came up, the previous boot
 and when a pass last saw it), a DEAD line for each daemon a pass found not running (its pid, last heartbeat and phase,
-and boot=previous when it died with the box), a START line for each start and a SUPERVISE line for each pass that
-found something; each line names who ran it (by=cron-supervise, hourly, supervisor, recover.py). ops/boot.json holds
-the boot last seen, and ops/supervise_last.json the last pass. `python3 scripts/box_report.py --only box` prints them
-with the box's uptime, memory and OOM counters.
+and boot=previous when it died with the box or its container), a START line for each start and a SUPERVISE line
+for each pass that found something; each line names who ran it (by=cron-supervise, hourly, supervisor, recover.py).
+ops/boot.json holds the boot last seen, and ops/supervise_last.json the last pass. `python3 scripts/box_report.py
+--only box` prints them with the box's uptime, memory and OOM counters.
