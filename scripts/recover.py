@@ -377,6 +377,11 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     if mine:  # only the generated files this script owns are committed; other edits stay uncommitted
         git(repo, "commit", "-q", "-m", f"recover: {', '.join(mine)} before sync", "--", *mine)
     dirty = [p for p in dirty if p not in mine]
+    # the detail is cut at 400 characters, so code edits go first and the full list goes in its own field:
+    # a code file edited on the box changes what every run computes and must never be cut off the record
+    code = [p for p in dirty if p.endswith((".py", ".sh")) or p == "scripts/py"]
+    left = (f"{len(dirty)} uncommitted edits left as they were, code first: {code + [p for p in dirty if p not in code]}"
+            if dirty else "uncommitted edits left as they were: none")
     behind = git(repo, "rev-list", "--count", "HEAD..origin/main").stdout.strip() or "?"
     ahead = git(repo, "rev-list", "--count", "origin/main..HEAD").stdout.strip() or "?"
     m = git(repo, "merge", "--no-edit", "origin/main")
@@ -391,10 +396,10 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
         if git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
             git(repo, "merge", "--abort")
         record(f"sync:{name}", False, f"merge with origin/main failed ({conflicts or tail(m.stdout + m.stderr)}); "
-               f"aborted; uncommitted edits left as they were: {dirty or 'none'}")
+               f"aborted; {left}", uncommitted=dirty, uncommitted_code=code)
         return
-    record(f"sync:{name}", True, f"was {behind} behind and {ahead} ahead of origin; merged; uncommitted edits left as they were: {dirty or 'none'}",
-           behind=behind, ahead=ahead)
+    record(f"sync:{name}", True, f"was {behind} behind and {ahead} ahead of origin; merged; {left}",
+           behind=behind, ahead=ahead, uncommitted=dirty, uncommitted_code=code)
 
 
 # ---------------------------------------------------------------- re-launch on merged code
