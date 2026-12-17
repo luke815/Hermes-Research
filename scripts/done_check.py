@@ -31,10 +31,24 @@ matching passing record is a violation the health check reports.
     <item>.fail.json and leaves a passing record alone) and appends to
     ops/done_checks.log.
 
+    python3 scripts/done_check.py close N0b [--cite ops/done_checks/A2.json results/<date>_<name>.json ...]
+        for an item with nothing to build or test (a post, an owner decision).
+        The owner writes "Closed <YYYY-MM-DD> by owner: <reason>." on the line
+        (the reason at least 20 characters) and commits it; an agent never
+        writes that mark. close checks: the item has one line with exactly one
+        such mark; the oldest commit that added that exact mark text is in
+        this history and was not authored by a box agent; every --cite is a
+        passing, unedited done_check record whose token is on its own item's
+        line, or a results file that passes verify_result. It writes
+        ops/done_checks/<item>.json with kind "owner_close", logs it, and
+        prints the text to append after the mark: done_check <token>.
+
     python3 scripts/done_check.py audit
         every "Done" item in the backlog must have a passing, unedited record
-        whose token is in the line, and every results file an item cites must
-        verify. Exit 1 and list violations.
+        whose token is in the line, every "Closed ... by owner" item a matching
+        owner_close record, and every dated results file an item cites
+        (results/<date>_<name>.json, dated on or after the guards) must verify.
+        Exit 1 and list violations.
 
     python3 scripts/done_check.py report <ITEM>
         the report block for the run summary, built from the record.
@@ -61,12 +75,22 @@ RECORDS = os.path.join(ROOT, "ops", "done_checks")
 CLAIMS = os.path.join(ROOT, "ops", "claims")
 LOG = os.path.join(ROOT, "ops", "done_checks.log")
 ITEM_LINE = re.compile(r"^\s*-\s+([A-Z]{1,3}\d{1,3}[a-z]?)\.\s+(.*)$")
-# "Done 2026-11-18." marks an item done. "Done when", "not done" and "Not done" do not.
-DONE_MARK = re.compile(r"(?<![Nn]ot )\bDone\b(?: (\d{4}-\d{2}-\d{2}))?(?=[.,;:)]|$)")
+ITEM_ID = re.compile(r"[A-Z]{1,3}\d{1,3}[a-z]?")
+# "Done 2026-11-18." marks an item done. "Done when", "not done", "Not done" and a "Done." with no date do not:
+# prose such as "already says Done." is not a mark.
+DONE_MARK = re.compile(r"(?<![Nn]ot )\bDone (\d{4}-\d{2}-\d{2})(?=[.,;:)]|$)")
+# The owner's close of an item with nothing to build or test. The reason runs to the first full stop followed by a
+# space or the end of the line, so a file name such as data.json inside it does not end it.
+CLOSED_MARK = re.compile(r"\bClosed (\d{4}-\d{2}-\d{2}) by owner: (.{20,}?)\.(?=\s|$)")
+# The box agents' commit addresses. A Closed mark one of them added is not the owner's.
+AGENT_EMAILS = ("hermes@nousresearch.com", "hermes@local")
 ANY_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 # A research verdict with a date must cite results files that verify.
 VERDICT_MARK = re.compile(r"\b(Admitted|Rejected|Insufficient|Void) (\d{4}-\d{2}-\d{2})")
 CITATION = re.compile(r"results/[\w./-]+\.json")
+# The citations the audit verifies: dated write_result outputs. State files a daemon rewrites (results/sweeps/*) and
+# files dated before the guards were never stamped, and they are not the evidence an item closes on.
+DATED_RESULT = re.compile(r"results/(\d{4}-\d{2}-\d{2})_[\w.-]+\.json")
 # Items marked done before the guards existed are reported as one count, not one violation each.
 GUARD_START = "2026-11-18"
 CODE_DIRS = ("scripts/", "regime_tester/")
@@ -250,6 +274,13 @@ def check(item, results, tests, evidence, since=None, no_code=None, root=ROOT, b
               "code_changed_since": since, "code_files": changed, "no_code_reason": no_code,
               "problems": problems, "ok": not problems}
     record["token"] = _token(record)
+    _save(record, records, log)
+    return record
+
+
+def _save(record, records, log):
+    """<item>.json for a pass; a failure goes to <item>.fail.json and leaves a passing record alone. Logged either way."""
+    item = record["item"]
     os.makedirs(records, exist_ok=True)
     out = os.path.join(records, f"{item}.json" if record["ok"] else f"{item}.fail.json")
     tmp = f"{out}.{os.getpid()}.tmp"
@@ -257,8 +288,124 @@ def check(item, results, tests, evidence, since=None, no_code=None, root=ROOT, b
         json.dump(record, handle, indent=1)
     os.replace(tmp, out)
     with open(log, "a") as handle:
-        handle.write(json.dumps({k: record[k] for k in ("item", "checked_at", "head", "ok", "token")}) + "\n")
+        handle.write(json.dumps({k: record.get(k) for k in ("item", "kind", "checked_at", "head", "ok", "token")
+                                 if k in record}) + "\n")
+
+
+def mark_origin(mark, root=ROOT, backlog=BACKLOG):
+    """(commit, author email) of the oldest commit that added this exact text to the backlog, or None.
+
+    git log -S lists the commits that changed how often the text occurs; the oldest of them is the one that added it.
+    """
+    rel = os.path.relpath(backlog, root).replace(os.sep, "/")
+    out = _git(root, "log", "--reverse", "--format=%H %ae", f"-S{mark}", "--", rel)
+    if not out:
+        return None
+    commit, _, email = out.splitlines()[0].partition(" ")
+    return commit, email.strip().lower()
+
+
+def _owner_commit_problems(mark, root, backlog, recorded=None):
+    """Why the commit that added this Closed mark is not the owner's: missing, outside this history, or an agent's."""
+    origin = mark_origin(mark, root, backlog)
+    if origin is None:
+        return None, ["no commit in this history added the Closed mark; the owner commits it, then close runs"]
+    commit, email = origin
+    problems = []
+    if recorded and recorded != commit:
+        problems.append(f"the record names owner commit {recorded[:10]}, but {commit[:10]} added the mark")
+    if not _ancestor(root, commit, "HEAD"):
+        problems.append(f"the commit that added the Closed mark, {commit[:10]}, is not in this history")
+    if email in AGENT_EMAILS:
+        problems.append(f"the Closed mark was added by {email} in {commit[:10]}, a box agent; only the owner closes "
+                        "an item this way")
+    return origin, problems
+
+
+def _cite(path, root, items, records):
+    """One --cite of an owner close: a passing done_check record whose token is on its own item's line, or a
+    results file that passes verify_result."""
+    full = os.path.abspath(os.path.join(root, path))
+    rel = os.path.relpath(full, root).replace(os.sep, "/")
+    if not os.path.isfile(full):
+        return {"file": rel, "kind": None, "problems": ["does not exist"]}
+    if os.path.dirname(full) != os.path.abspath(records):
+        return {"file": rel, "kind": "results", "problems": verify_result(full, root)}
+    try:
+        with open(full) as handle:
+            rec = json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"file": rel, "kind": "done_check", "problems": [f"unreadable: {exc}"]}
+    if not isinstance(rec, dict) or rec.get("token") != _token(rec):
+        return {"file": rel, "kind": "done_check", "problems": ["was edited after done_check wrote it"]}
+    problems = [] if rec.get("ok") else ["is not a passing done_check record"]
+    if not any(rec["token"] in text for _, text in items.get(rec.get("item"), [])):
+        problems.append(f"its token {rec['token']} is not on the {rec.get('item')} backlog line")
+    return {"file": rel, "kind": "done_check", "item": rec.get("item"), "token": rec["token"], "problems": problems}
+
+
+def owner_close(item, cites=(), root=ROOT, backlog=BACKLOG, records=RECORDS, log=LOG):
+    """Record the owner's close of an item that has nothing to build or test: a post, a decision, a key that is absent.
+
+    The proof is the commit: the oldest commit that added the item's "Closed <date> by owner: <reason>." mark must be
+    in this history and not authored by a box agent. Cited records and results files must still verify.
+    """
+    if not ITEM_ID.fullmatch(item):
+        raise SystemExit(f"{item!r} is not a backlog item id")
+    problems = []
+    items = backlog_items(_read(backlog))
+    lines = items.get(item, [])
+    if not lines:
+        problems.append(f"{item} is not a '- {item}.' line in research/backlog.md")
+    elif len(lines) > 1:
+        problems.append(f"{item} appears {len(lines)} times in the backlog (lines {[n for n, _ in lines]}); one line per item")
+    marks = [m for _, text in lines for m in CLOSED_MARK.finditer(text)]
+    if lines and len(marks) != 1:
+        problems.append(f"{item} carries {len(marks)} 'Closed <date> by owner: <reason>.' marks; the owner writes exactly "
+                        "one, with a reason of at least 20 characters, and commits it")
+    mark = marks[0] if len(marks) == 1 else None
+    origin = None
+    if mark:
+        origin, bad = _owner_commit_problems(mark.group(0), root, backlog)
+        problems.extend(bad)
+    try:
+        with open(os.path.join(records, f"{item}.json")) as handle:
+            existing = json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        existing = None
+    if isinstance(existing, dict) and existing.get("ok") and existing.get("kind") != "owner_close":
+        problems.append(f"ops/done_checks/{item}.json is already a passing done_check record; the item closes on its "
+                        "Done mark, not an owner close")
+    checked = [_cite(path, root, items, records) for path in cites]
+    problems.extend(f"{c['file']}: {p}" for c in checked for p in c["problems"])
+    record = {"item": item, "kind": "owner_close", "checked_at": _stamp(), "head": _git(root, "rev-parse", "HEAD"),
+              "mark": mark.group(0) if mark else None, "reason": mark.group(2) if mark else None,
+              "owner_commit": origin[0] if origin else None, "owner_author": origin[1] if origin else None,
+              "cites": checked, "problems": problems, "ok": not problems}
+    record["token"] = _token(record)
+    _save(record, records, log)
     return record
+
+
+def _owner_close_violations(item, text, mark, root, backlog, records):
+    """A line carrying a Closed mark needs an intact owner_close record for that mark, added by the owner."""
+    try:
+        with open(os.path.join(records, f"{item}.json")) as handle:
+            rec = json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        return [f"{item}: closed by owner in the backlog with no owner_close record yet; run "
+                f"sh scripts/py scripts/done_check.py close {item} and append the token it prints"]
+    if not isinstance(rec, dict) or rec.get("kind") != "owner_close" or rec.get("token") != _token(rec) \
+            or not rec.get("ok"):
+        return [f"{item}: ops/done_checks/{item}.json is not a passing, unedited owner_close record"]
+    out = []
+    if rec["token"] not in text:
+        out.append(f"{item}: backlog line does not carry the done_check token {rec['token']}")
+    if rec.get("mark") != mark.group(0):
+        out.append(f"{item}: the Closed mark changed since done_check close recorded it")
+    _, bad = _owner_commit_problems(mark.group(0), root, backlog, recorded=rec.get("owner_commit"))
+    out.extend(f"{item}: {b}" for b in bad)
+    return out
 
 
 def done_line(record):
@@ -279,8 +426,8 @@ def audit(root=ROOT, backlog=BACKLOG, records=RECORDS):
         for _, text in lines:
             clause = done_when(text)
             cite_text = text.replace(f"Done when {clause}", "") if clause else text
-            mark, verdict = DONE_MARK.search(text), VERDICT_MARK.search(text)
-            when = (mark.group(1) if mark and mark.group(1) else None) or (verdict.group(2) if verdict else None)
+            mark, verdict, closed = DONE_MARK.search(text), VERDICT_MARK.search(text), CLOSED_MARK.search(text)
+            when = (mark.group(1) if mark else None) or (verdict.group(2) if verdict else None)
             latest = max(ANY_DATE.findall(text), default=None)
             if (mark or verdict) and when and when < GUARD_START:
                 legacy.append(item)
@@ -290,6 +437,9 @@ def audit(root=ROOT, backlog=BACKLOG, records=RECORDS):
             violations = found
             cited = sorted(set(CITATION.findall(cite_text)))
             for rel in cited:
+                dated = DATED_RESULT.fullmatch(rel)
+                if not dated or dated.group(1) < GUARD_START:
+                    continue  # a state file or a file from before the guards: not closing evidence, never stamped
                 full = os.path.join(root, rel)
                 bad = verify_result(full, root) if os.path.exists(full) else ["does not exist"]
                 # A line that says the file does not exist is reporting the block,
@@ -302,6 +452,11 @@ def audit(root=ROOT, backlog=BACKLOG, records=RECORDS):
                     add(f"{item}: cites {rel}, which {bad[0]}")
             if verdict and not mark and not cited:
                 add(f"{item}: a {verdict.group(1).lower()} verdict with no results file cited")
+            if closed:
+                for line in _owner_close_violations(item, text, closed, root, backlog, records):
+                    add(line)
+                if not mark:
+                    continue  # the owner's mark is the status; the reason may say "done" in passing
             if not mark:
                 if re.search(r"\bdone\b", text, re.I) and not re.search(r"not done|Done when|in progress|blocked", text, re.I):
                     add(f"{item}: status unparseable: says 'done' without a Done <date> mark")
@@ -312,6 +467,10 @@ def audit(root=ROOT, backlog=BACKLOG, records=RECORDS):
                     rec = json.load(handle)
             except (OSError, json.JSONDecodeError):
                 add(f"{item}: marked Done in the backlog with no done_check record")
+                continue
+            if isinstance(rec, dict) and rec.get("kind") == "owner_close":
+                add(f"{item}: marked Done, but ops/done_checks/{item}.json is an owner close; a Done mark needs a "
+                    "passing done_check check")
                 continue
             if rec.get("token") != _token(rec) or not rec.get("ok") or not rec.get("results") or not rec.get("tests"):
                 add(f"{item}: ops/done_checks/{item}.json was edited after done_check wrote it, or is incomplete")
@@ -374,6 +533,9 @@ def main(argv):
     c.add_argument("--evidence", action="append", default=[])
     c.add_argument("--since")
     c.add_argument("--no-code")
+    o = sub.add_parser("close")
+    o.add_argument("item")
+    o.add_argument("--cite", action="extend", nargs="+", default=[])
     sub.add_parser("audit")
     r = sub.add_parser("report")
     r.add_argument("item")
@@ -385,6 +547,19 @@ def main(argv):
     if args.op == "report":
         print(report(args.item))
         return 0
+    if args.op == "close":
+        record = owner_close(args.item, args.cite)
+        if record["ok"]:
+            print(f"DONE-CHECK CLOSED {args.item} {record['token']} (owner commit {record['owner_commit'][:10]}, "
+                  f"{record['owner_author']})")
+            print(f"append after the Closed mark on the {args.item} backlog line, exactly: done_check {record['token']}.")
+            for cite in record["cites"]:
+                print("cite:", cite["file"], "verifies")
+            return 0
+        print(f"DONE-CHECK FAIL {args.item}")
+        for problem in record["problems"]:
+            print(" -", problem)
+        return 1
     record = check(args.item, args.results, args.tests, args.evidence, args.since, args.no_code)
     if record["ok"]:
         print(f"DONE-CHECK OK {args.item} {record['token']}")

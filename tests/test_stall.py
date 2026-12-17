@@ -78,6 +78,33 @@ class StallCheck(unittest.TestCase):
         self.assertIn("A1", posted[0])
         self.assertIn("6", posted[0])
 
+    def test_an_owner_closed_item_is_not_the_top(self):
+        """N0b had no code to check and stayed the top item; the owner's Closed mark closes it."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "research").mkdir()
+        (root / "ops").mkdir()
+        (root / "research" / "backlog.md").write_text(
+            "# Backlog\n\n"
+            "- N0b. Box facts. Done when the full output and the commit hash are posted. Closed 2026-12-17 by owner: "
+            "box_report output was posted at 72d04a7 (2026-12-15) and 1d848c2 (2026-12-17); later box facts are asked "
+            "for by name. done_check 0123456789.\n"
+            "- N9. Spot ETF flows. Closed 2026-12-17 by owner: no ETF-flow key is on the box (the /opt/data/.env "
+            "names were listed 2026-12-16), so there is nothing to build.\n"
+            "- N0d. Closed 2026-12-17 by owner: short.\n"
+            "- N0e. The hole. Blocked 2026-12-16: waiting.\n")
+        saved = hourly_health.ROOT
+        hourly_health.ROOT = root
+        self.addCleanup(setattr, hourly_health, "ROOT", saved)
+
+        top = hourly_health.stall_check()
+
+        self.assertTrue(top.startswith("- N0d."), top)  # a reason under 20 characters is not the owner's mark
+        (root / "research" / "backlog.md").write_text(
+            (root / "research" / "backlog.md").read_text().replace("- N0d. Closed 2026-12-17 by owner: short.\n", ""))
+        self.assertTrue(hourly_health.stall_check().startswith("- N0e."))
+
     def test_digest_reads_the_health_log(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -312,12 +312,12 @@ class DoneCheck(unittest.TestCase):
         self.assertTrue(any("appears 2 times" in p for p in rec["problems"]), rec["problems"])
 
     def test_audit_catches_missing_record_edited_record_wrong_token_and_bad_citations(self):
-        write(os.path.join(self.root, "results", "2026-11-17_a9_hand.json"), json.dumps({"count": 1}))
+        write(os.path.join(self.root, "results", "2026-11-18_a9_hand.json"), json.dumps({"count": 1}))
         base_text = read(self.backlog)
-        write(self.backlog, base_text.replace("- A9. Fix the thing.", "- A9. Fix the thing. Done 2026-11-18. results/2026-11-17_a9_hand.json."))
+        write(self.backlog, base_text.replace("- A9. Fix the thing.", "- A9. Fix the thing. Done 2026-11-18. results/2026-11-18_a9_hand.json."))
         joined = " | ".join(self.aud())
         self.assertIn("no done_check record", joined)
-        self.assertIn("cites results/2026-11-17_a9_hand.json, which no provenance", joined)
+        self.assertIn("cites results/2026-11-18_a9_hand.json, which no provenance", joined)
         os.makedirs(self.records, exist_ok=True)
         write(os.path.join(self.records, "A9.json"), json.dumps({"ok": True}))
         self.assertTrue(any("edited after done_check wrote it" in v for v in self.aud()))
@@ -335,13 +335,13 @@ class DoneCheck(unittest.TestCase):
         write(self.backlog, read(self.backlog).replace(
             "- B2. No clause here at all.",
             "- B2. In progress 2026-11-18, not done. Done when it is.\n- C3. Rejected 2026-11-18. No file cited.\n"
-            "- C4. Insufficient 2026-11-18. results/2026-11-17_c4_hand.json.\n- E1. Old item. Done 2026-11-01.\n"
+            "- C4. Insufficient 2026-11-18. results/2026-11-18_c4_hand.json.\n- E1. Old item. Done 2026-11-01.\n"
             "- S7. Both runs done, 2026-11-18.\n- S2. Old line, no date. results/2026-11-05_missing.json.\n- A7. Done per test with its results file.\n"))
-        write(os.path.join(self.root, "results", "2026-11-17_c4_hand.json"), json.dumps({"n": 1}))
+        write(os.path.join(self.root, "results", "2026-11-18_c4_hand.json"), json.dumps({"n": 1}))
         joined = " | ".join(self.aud())
         self.assertNotIn("B2", joined)
         self.assertIn("C3: a rejected verdict with no results file cited", joined)
-        self.assertIn("C4: cites results/2026-11-17_c4_hand.json, which no provenance", joined)
+        self.assertIn("C4: cites results/2026-11-18_c4_hand.json, which no provenance", joined)
         self.assertIn("1 items were marked done or given a verdict before 2026-11-18", joined)
         self.assertIn("S7: status unparseable", joined)
         self.assertNotIn("S2", joined)
@@ -353,6 +353,168 @@ class DoneCheck(unittest.TestCase):
             "- B2. Blocked 2026-11-19: the slot has not fired. results/2026-11-19_b2_slot.json does not exist yet.\n"))
         joined = " | ".join(self.aud())
         self.assertNotIn("b2_slot", joined)
+
+    def test_only_dated_results_from_the_guards_on_are_verified(self):
+        """State files a daemon rewrites and files written before the guards were never stamped; citing them in a
+        note is not closing on them. A dated file from the guards on is still verified."""
+        for rel in ("results/sweeps/counter.json", "results/2026-11-17_l2_closed_family.json",
+                    "results/2026-11-20_x1_status.json"):
+            write(os.path.join(self.root, rel), json.dumps({"n": 1}))
+        write(self.backlog, read(self.backlog).replace(
+            "- B2. No clause here at all.",
+            "- B2. Blocked 2026-11-21: counts in results/sweeps/counter.json, family in "
+            "results/2026-11-17_l2_closed_family.json, status in results/2026-11-20_x1_status.json."))
+        joined = " | ".join(self.aud())
+        self.assertNotIn("counter.json", joined)
+        self.assertNotIn("l2_closed_family", joined)
+        self.assertIn("B2: cites results/2026-11-20_x1_status.json, which no provenance", joined)
+
+    def test_an_undated_done_in_prose_is_not_a_done_mark(self):
+        """'already says Done.' on N5 read as a Done with no record. A Done mark has a date."""
+        self.assertIsNone(done_check.DONE_MARK.search("the mark would sit on a line that already says Done."))
+        self.assertIsNotNone(done_check.DONE_MARK.search("Done 2026-11-18. done_check abc."))
+        write(self.backlog, read(self.backlog).replace(
+            "- B2. No clause here at all.",
+            "- B2. Blocked 2026-12-16: the mark would sit on a line that already says Done."))
+        self.assertNotIn("B2", " | ".join(self.aud()))
+
+
+AGENT = ("-c", "user.name=hermes", "-c", "user.email=hermes@nousresearch.com")
+OWNER_REASON = "the report was posted at 72d04a7 and the data.json key is gone; nothing to build"
+
+
+class OwnerClose(unittest.TestCase):
+    """An item with nothing to build or test closes on the owner's committed mark, never on an agent's."""
+
+    def setUp(self):
+        self.root = make_repo()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.backlog = os.path.join(self.root, "research", "backlog.md")
+        self.records = os.path.join(self.root, "ops", "done_checks")
+        self.log = os.path.join(self.root, "ops", "done_checks.log")
+        self.script = os.path.join(self.root, "scripts", "writer.py")
+        self.mark = f"Closed 2026-12-17 by owner: {OWNER_REASON}."
+
+    def edit_line(self, item, extra, commit_as=None):
+        """Append text to an item's backlog line; commit it as the owner (the repo's t@t) or as a box agent."""
+        lines = read(self.backlog).splitlines()
+        lines = [f"{line} {extra}" if line.startswith(f"- {item}.") else line for line in lines]
+        write(self.backlog, "\n".join(lines) + "\n")
+        if commit_as is not None:
+            git(self.root, *commit_as, "commit", "-q", "-am", f"{item} line")
+            return git(self.root, "rev-parse", "HEAD")
+        return None
+
+    def close(self, item="B2", cites=()):
+        return done_check.owner_close(item, cites, root=self.root, backlog=self.backlog, records=self.records,
+                                      log=self.log)
+
+    def aud(self):
+        return done_check.audit(self.root, self.backlog, self.records)
+
+    def test_the_mark_parses_whole_and_needs_a_reason(self):
+        found = done_check.CLOSED_MARK.search(f"- N9. Spot ETF flows. {self.mark} done_check abc.")
+        self.assertEqual(found.group(0), self.mark)  # the full stop inside data.json does not end the reason
+        self.assertEqual(found.group(2), OWNER_REASON)
+        self.assertIsNone(done_check.CLOSED_MARK.search("Closed 2026-12-17 by owner: too short."))
+        self.assertIsNone(done_check.CLOSED_MARK.search("Closed by owner: no date on this mark at all, so no."))
+
+    def test_an_owner_mark_closes_and_the_audit_accepts_it_with_its_token(self):
+        owner = self.edit_line("B2", self.mark, commit_as=())
+        self.assertEqual(" | ".join(self.aud()),
+                         "B2: closed by owner in the backlog with no owner_close record yet; run "
+                         "sh scripts/py scripts/done_check.py close B2 and append the token it prints")
+        rec = self.close()
+        self.assertTrue(rec["ok"], rec["problems"])
+        self.assertEqual((rec["kind"], rec["mark"], rec["reason"]), ("owner_close", self.mark, OWNER_REASON))
+        self.assertEqual((rec["owner_commit"], rec["owner_author"]), (owner, "t@t"))
+        self.assertEqual(json.loads(read(os.path.join(self.records, "B2.json")))["token"], rec["token"])
+        self.assertIn('"kind": "owner_close"', read(self.log))
+        self.assertTrue(any("does not carry the done_check token" in v for v in self.aud()))
+        self.edit_line("B2", f"done_check {rec['token']}.", commit_as=AGENT)  # the agent appends the token
+        self.assertEqual(self.aud(), [])
+
+    def test_a_mark_an_agent_added_is_refused_even_after_the_owner_touches_the_line(self):
+        agent = self.edit_line("B2", self.mark, commit_as=AGENT)
+        self.edit_line("B2", "Owner note 2026-12-17.", commit_as=())  # a later owner commit does not adopt the mark
+        rec = self.close()
+        self.assertFalse(rec["ok"])
+        self.assertTrue(any(f"added by hermes@nousresearch.com in {agent[:10]}" in p for p in rec["problems"]),
+                        rec["problems"])
+        self.assertFalse(os.path.exists(os.path.join(self.records, "B2.json")))
+        self.assertTrue(os.path.exists(os.path.join(self.records, "B2.fail.json")))
+        # A record written by hand to look like the owner's, with a fresh token, still fails: the audit asks git.
+        forged = {"item": "B2", "kind": "owner_close", "checked_at": "2026-12-17T08:00:00Z", "head": agent,
+                  "mark": self.mark, "reason": OWNER_REASON, "owner_commit": agent, "owner_author": "owner@x",
+                  "cites": [], "problems": [], "ok": True}
+        forged["token"] = done_check._token(forged)
+        write(os.path.join(self.records, "B2.json"), json.dumps(forged))
+        self.edit_line("B2", f"done_check {forged['token']}.")
+        self.assertTrue(any("a box agent" in v for v in self.aud()), self.aud())
+
+    def test_an_uncommitted_or_doubled_mark_is_refused(self):
+        self.edit_line("B2", self.mark)
+        rec = self.close()
+        self.assertTrue(any("no commit in this history added the Closed mark" in p for p in rec["problems"]))
+        self.edit_line("B2", self.mark.replace("2026-12-17", "2026-12-18"), commit_as=())
+        rec = self.close()
+        self.assertTrue(any("carries 2 'Closed <date> by owner" in p for p in rec["problems"]), rec["problems"])
+        rec = self.close("A9")
+        self.assertTrue(any("carries 0 'Closed <date> by owner" in p for p in rec["problems"]), rec["problems"])
+        with self.assertRaises(SystemExit):
+            self.close("../B2")
+
+    def test_an_edited_record_a_changed_mark_and_a_done_mark_on_an_owner_close_fail_the_audit(self):
+        self.edit_line("B2", self.mark, commit_as=())
+        rec = self.close()
+        self.edit_line("B2", f"done_check {rec['token']}.", commit_as=())
+        self.assertEqual(self.aud(), [])
+        path = os.path.join(self.records, "B2.json")
+        edited = dict(rec, reason="something else entirely, typed later")
+        write(path, json.dumps(edited))
+        self.assertTrue(any("not a passing, unedited owner_close record" in v for v in self.aud()))
+        write(path, json.dumps(rec))
+        text = read(self.backlog)
+        write(self.backlog, text.replace("nothing to build", "nothing at all to build"))
+        joined = " | ".join(self.aud())
+        self.assertIn("B2: the Closed mark changed since done_check close recorded it", joined)
+        # An owner close never stands in for a done_check pass behind a Done mark.
+        write(self.backlog, text.replace(f"done_check {rec['token']}.", f"Done 2026-12-17. done_check {rec['token']}."))
+        self.assertTrue(any("is an owner close; a Done mark needs a passing done_check check" in v for v in self.aud()))
+        write(self.backlog, read(self.backlog).replace(f"{self.mark} ", ""))
+        self.assertTrue(any("B2: marked Done, but ops/done_checks/B2.json is an owner close" in v for v in self.aud()))
+
+    def test_cites_must_be_passing_records_on_their_own_line_or_stamped_results(self):
+        write(os.path.join(self.root, "scripts", "fix.py"), "x = 1\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "fix")
+        res = os.path.relpath(results_io.write_result("a9_counts", {"count": 1}, inputs=["data/in.csv"],
+                                                      root=self.root, argv0=self.script), self.root)
+        a9 = done_check.check("A9", [res], ["tests.test_ok"],
+                              ["old file fails: tests.test_ok.T.test_true", f"lists the count: {res}:count"],
+                              since=git(self.root, "rev-list", "--max-parents=0", "HEAD"), root=self.root,
+                              backlog=self.backlog, records=self.records,
+                              claims=os.path.join(self.root, "ops", "claims"), log=self.log)
+        self.assertTrue(a9["ok"], a9["problems"])
+        write(os.path.join(self.root, "results", "2026-12-17_b2_hand.json"), json.dumps({"n": 1}))
+        self.edit_line("B2", self.mark, commit_as=())
+        rec = self.close(cites=["ops/done_checks/A9.json", res, "results/2026-12-17_b2_hand.json",
+                                "results/2026-12-17_missing.json"])
+        joined = " | ".join(rec["problems"])
+        self.assertIn(f"ops/done_checks/A9.json: its token {a9['token']} is not on the A9 backlog line", joined)
+        self.assertNotIn(res, joined)
+        self.assertIn("results/2026-12-17_b2_hand.json: no provenance stamp", joined)
+        self.assertIn("results/2026-12-17_missing.json: does not exist", joined)
+        self.edit_line("A9", done_check.done_line(a9))
+        rec = self.close(cites=["ops/done_checks/A9.json", res])
+        self.assertTrue(rec["ok"], rec["problems"])
+        self.assertEqual([(c["file"], c["kind"]) for c in rec["cites"]],
+                         [("ops/done_checks/A9.json", "done_check"), (res, "results")])
+        # A passing done_check record for the item itself is not replaced by an owner close.
+        self.edit_line("A9", self.mark.replace("2026-12-17", "2026-12-16"), commit_as=())
+        rec = self.close("A9")
+        self.assertTrue(any("already a passing done_check record" in p for p in rec["problems"]), rec["problems"])
+        self.assertEqual(json.loads(read(os.path.join(self.records, "A9.json")))["token"], a9["token"])
 
 
 class DataGuard(unittest.TestCase):
