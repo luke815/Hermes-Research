@@ -16,3 +16,5 @@ ops/refill_panel_xs_nobar.json
 ops/boot.json
 ops/supervise_last.json
 ops/supervise_last_post
+# every USDT mark, rewritten by the live daemon every five minutes
+data/intraday/marks.json

@@ -4,7 +4,9 @@ Replaces rs_daemon.py. Each loop pulls the latest 5-minute closes for the top
 100, appends them to data/intraday/5m/, rebuilds the relative strength board
 from the stores, marks the book, and force-pushes live.json as a single-file
 orphan commit on the live branch. A failed pull keeps the previous values and
-marks the file stale rather than writing zeros.
+marks the file stale rather than writing zeros. Since 2026-12-17 each pull also
+writes every USDT perpetual's mark to data/intraday/marks.json (box-local) for
+the intraday alerts (scripts/intraday_alerts.py); no extra call.
 
 Run tracked:
     python3 scripts/live_daemon.py
@@ -34,6 +36,9 @@ HEARTBEAT = os.path.join(ROOT, "ops", "live_heartbeat")
 REPO = os.path.join(ROOT, "dashboard")
 STORE_5M = os.path.join(ROOT, "data", "intraday", "5m")
 STORE_1H = os.path.join(ROOT, "data", "intraday")
+# Every USDT perpetual's mark from the same one call, for scripts/intraday_alerts.py. The 5-minute store keeps only the
+# top 100 by open interest, and most of the long/short book's names are not among them.
+MARKS = os.path.join(ROOT, "data", "intraday", "marks.json")
 INTERVAL = 300
 FIVEMIN = 300
 
@@ -63,6 +68,34 @@ def token():
     raise SystemExit("no token")
 
 
+def write_marks(rows, now, path=None):
+    """data/intraday/marks.json: every USDT perpetual's mark from this call, by base (PIEVERSEUSDT -> PIEVERSE).
+
+    fetched_at is when the call returned, in unix seconds, so a reader can refuse marks that are too old. A failed
+    write is printed and skipped: the push and the store must not depend on it.
+    """
+    marks = {}
+    for r in rows:
+        symbol = str(r.get("symbol", ""))
+        if not symbol.endswith("USDT") or len(symbol) <= 4:
+            continue
+        try:
+            price = float(r["markPrice"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if price > 0:
+            marks[symbol[:-4]] = price
+    target = path or MARKS
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        save(target, {"fetched_at": int(now),
+                      "as_of": datetime.fromtimestamp(int(now), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      "source": "binance fapi/v1/premiumIndex markPrice", "marks": marks})
+    except OSError as exc:
+        print(f"marks.json not written: {exc}", flush=True)
+    return len(marks)
+
+
 def pull_5m(names, now):
     """Marks from Binance's public premium index, one call for every symbol.
 
@@ -74,6 +107,7 @@ def pull_5m(names, now):
     """
     url = "https://fapi.binance.com/fapi/v1/premiumIndex"
     rows = json.loads(rate_budget.get(url, timeout=30, allowance="live"))
+    write_marks(rows, now)
     wanted = {n.split("USDT")[0] + "USDT" for n in names if n.split("USDT")[0].isascii()}
     marks = {r["symbol"]: float(r["markPrice"]) for r in rows if r["symbol"] in wanted}
     newest = now - (now % FIVEMIN)
