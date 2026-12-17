@@ -276,9 +276,11 @@ def _score(root, today, write, code, bars, data, gates_path):
 
 
 def run_auto(root, today, write):
-    done = records(root, "score")
+    _, done, problems = newest(root, "score")
+    if problems:
+        raise Refused(f"{done} does not verify: {'; '.join(problems)}; neither the page nor the desk uses it")
     if done:
-        return 0, [f"SUMMARY ls2 {today}: scored in {os.path.relpath(done[-1], root)}, nothing left to do"]
+        return 0, [f"SUMMARY ls2 {today}: scored in {done}, nothing left to do"]
     code = code_hashes(root)
     bars, data = study_bars(root, today)
     gates, path, problems = newest(root, "gates")
