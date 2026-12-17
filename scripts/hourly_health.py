@@ -307,17 +307,26 @@ def stall_check() -> str:
     The top item is the first '- X1.' line that carries no verdict word, which
     is what a research run takes next. A blocked item has no verdict, so it
     stays the top item until it is done or rejected. A rejected or insufficient
-    item is closed, and so is one marked Done. The line is appended to the
-    health log either way, so the check running is visible, and a top item
-    unchanged for six runs is posted as a stall.
+    item is closed, and so are one marked Done and one the owner closed
+    ("Closed <date> by owner: <reason>.", done_check.CLOSED_MARK). The line is
+    appended to the health log either way, so the check running is visible,
+    and a top item unchanged for six runs is posted as a stall.
     """
     import re
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        from done_check import CLOSED_MARK  # stdlib only; one definition of the owner's mark
+    except Exception:  # noqa: BLE001 - a broken import must not stop the hourly job; Done and verdicts still close
+        CLOSED_MARK = None
     backlog = (ROOT / "research" / "backlog.md").read_text()
     top = ""
     for line in backlog.splitlines():
         if not re.match(r"^- [A-Z]{1,3}\d{1,3}[a-z]?\. ", line):
             continue
-        closed = bool(re.search(r"\b(Done|Rejected|Insufficient|Admitted|Archived) \d{4}-\d{2}-\d{2}\b", line))
+        closed = bool(re.search(r"\b(Done|Rejected|Insufficient|Admitted|Archived) \d{4}-\d{2}-\d{2}\b", line)
+                      or (CLOSED_MARK and CLOSED_MARK.search(line)))
         if closed:
             continue
         top = line

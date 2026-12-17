@@ -1,8 +1,9 @@
 """Record the daily digest when the panel freshness check has already failed.
 
 Reads the verify_panel summary this run saved, the sweep counter, the
-confirmation file, the dashboard book and the cron execution log. Does not
-score heat and does not write data/panel.csv or dashboard/data.json.
+confirmation file, the last refresh record and the cron execution log. Does
+not score heat and does not write data/panel.csv or dashboard/data.json. The
+book fields are empty: N2(b) withdrew the paper book on 2026-12-15.
 """
 
 from __future__ import annotations
@@ -16,8 +17,10 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from regime_tester.results_io import write_result  # noqa: E402
+from digest_counter import BOOK_FIELDS, last_refresh, refresh_missing  # noqa: E402
 
 NOW = datetime.now(timezone.utc)
 TODAY = NOW.strftime("%Y-%m-%d")
@@ -165,7 +168,7 @@ def main():
         raise SystemExit(f"refusing: {summary_path} does not start with FAIL")
     dashboard = load("dashboard/data.json")
     counter = load("results/sweeps/counter.json")
-    book = dashboard["book"]
+    refresh = last_refresh(ROOT, NOW)
     cycle = dashboard.get("cycle") or {}
     panel_end = summary.split("panel_end=", 1)[1].split(" ", 1)[0]
     age_days = int(summary.split("age=", 1)[1].split("d", 1)[0])
@@ -192,20 +195,17 @@ def main():
         "daemons": daemons(),
         "runs": runs(),
         "confirmations": confirmations(),
-        "book_paper_return": book["stats"]["paper_return"],
-        "book_paper_since": book["stats"]["paper_since"],
-        "book_as_of": book["as_of"],
-        "book_lead": book["lead"],
+        **BOOK_FIELDS,
         "dashboard_url": "https://luke815.github.io/Hermes-Dashboard-1/",
         "dashboard_url_changed": False,
         "dashboard_generated_at": dashboard.get("generated_at"),
         "dashboard_panel_end": dashboard.get("panel_end"),
-        "refresh_file_missing": not os.path.exists(
-            os.path.join(ROOT, "results", f"{TODAY}_regime-daily-refresh.json")
-        ),
+        "refresh_file_missing": refresh_missing(refresh),
+        "refresh": refresh,
     }
     path = write_result("regime-daily-digest", payload, inputs=[
         f"results/{TODAY}_verify_panel.txt",
+        *([refresh["file"]] if refresh else []),
         "dashboard/data.json",
         "results/sweeps/counter.json",
         "results/sweeps/confirmations.json",

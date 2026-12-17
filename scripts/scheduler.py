@@ -348,10 +348,33 @@ def sweep_status():
 
 
 GUARDED_DIRS = ("data/panel_xs", "data/panel_xs_laevitas")
+UNIVERSE = os.path.join(ROOT, "data", "universe.csv")
+
+
+def universe_problems(path=None):
+    """One line when data/universe.csv lists an (exchange, symbol) pair more than once, naming up to five.
+
+    build_universe_csv.py writes one row per span row and checks nothing, and readers that go row by row would count
+    or fetch such a name twice. They now take each name once; this line says the file itself needs a look.
+    """
+    import csv
+    from collections import Counter
+    try:
+        with open(path or UNIVERSE, newline="") as handle:
+            counts = Counter((row.get("exchange") or "", row.get("symbol") or "") for row in csv.DictReader(handle))
+    except OSError:
+        return []
+    repeated = [(pair, n) for pair, n in counts.items() if n > 1]
+    if not repeated:
+        return []
+    named = ", ".join(f"{exchange} {symbol} x{n}" for (exchange, symbol), n in repeated[:5])
+    more = f" and {len(repeated) - 5} more" if len(repeated) > 5 else ""
+    return [f"data/universe.csv lists {len(repeated)} (exchange, symbol) pair(s) more than once: {named}{more}"]
 
 
 def guard_problems():
-    """Done items without a passing done_check, data that vanished, claims abused, a drifted skill."""
+    """Done items without a passing done_check, data that vanished, a universe name listed twice, claims abused, a
+    drifted skill."""
     out = []
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
     try:
@@ -367,6 +390,10 @@ def guard_problems():
         out.extend("data loss recorded: " + line for line in data_guard.recent_losses())
     except Exception as exc:  # noqa: BLE001
         out.append(f"data_guard check failed: {exc}")
+    try:
+        out.extend(universe_problems())
+    except Exception as exc:  # noqa: BLE001
+        out.append(f"universe duplicate check failed: {exc}")
     try:
         import claim
         out.extend(f"claim {c['item']} by {c['owner']} expired {c['age_hours']}h ago without release"

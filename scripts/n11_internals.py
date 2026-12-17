@@ -19,13 +19,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def live_binance(path):
-    """Live Binance names: exchange binance and delisted not 1."""
-    count = 0
+    """Live Binance names: exchange binance and delisted not 1, each symbol counted once."""
+    names = set()
     with open(path, newline="") as handle:
         for row in csv.DictReader(handle):
             if row.get("exchange", "").lower() == "binance" and row.get("delisted", "").strip() != "1":
-                count += 1
-    return count
+                names.add(row.get("symbol"))
+    return len(names)
 
 
 def compare(key, live_n, hosted_panel_end):

@@ -57,9 +57,10 @@ DATE = re.compile(r"\d{4}-\d{2}-\d{2}$")
 
 
 def live_names():
+    """Live Binance symbols, each once, in file order: a name listed twice in data/universe.csv is one name."""
     universe = pd.read_csv(UNIVERSE)
     listed = universe[(universe.exchange == "binance") & (universe.delisted == 0)]
-    return list(listed.symbol)
+    return list(dict.fromkeys(listed.symbol))
 
 
 def path_for(symbol):

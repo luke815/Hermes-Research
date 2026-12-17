@@ -2,10 +2,16 @@
 
 The cron message quotes this file and does not recompute. Heat and the factor
 legs come from regime_tester.heat.heat_score on data/panel.csv, the same
-function hourly_health.py uses, so the reading matches the newest bar rather
-than dashboard/data.json, which the daily refresh has not rewritten yet.
+function hourly_health.py uses. The panel is rebuilt only by the daily refresh
+(recover.py --refresh, 06:35 UTC), so a digest run before it reads the bar the
+last refresh built. The refresh itself is read from its own record: "refresh"
+is the newest results/<date>_recover.json, and refresh_file_missing (the key
+the digest prompt reads) is true when that record is more than 26 hours old,
+lists a failed panel, data_json, commit or push step, or is more than 2 hours
+old without both pushes (the run died before it pushed).
 """
 
+import glob
 import json
 import os
 import sqlite3
@@ -16,8 +22,10 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from regime_tester.heat import COMPONENTS, heat_score
 from regime_tester.results_io import write_result
+from digest_counter import BOOK_FIELDS, last_refresh, refresh_missing
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NOW = datetime.now(timezone.utc)
@@ -176,6 +184,15 @@ def tested_last_day(today):
     return "; ".join(found)
 
 
+def prior_digest(root=None, today=None):
+    """The newest digest written before today, relative to root: yesterday's, or the last one before a missed day
+    (a credit outage skips the job). None when there is none."""
+    root, today = root or ROOT, today or TODAY
+    paths = sorted(p for p in glob.glob(os.path.join(root, "results", "*_regime-daily-digest.json"))
+                   if os.path.basename(p)[:10] < today)
+    return os.path.relpath(paths[-1], root) if paths else None
+
+
 def open_setups():
     path = os.path.join(ROOT, "signals", "ledger.csv")
     if not os.path.exists(path):
@@ -209,12 +226,15 @@ def main():
     drag = min(legs, key=lambda name: legs[name]["now"])
     mover = max(legs, key=lambda name: abs(legs[name]["delta"]))
 
-    prior_path = f"results/{(NOW - timedelta(days=1)).strftime('%Y-%m-%d')}_regime-daily-digest.json"
-    prior = load(prior_path)
+    prior_path = prior_digest()
+    try:
+        prior = load(prior_path) if prior_path else {}
+    except (OSError, json.JSONDecodeError):
+        prior = {}
     dashboard = load("dashboard/data.json")
     counter = load("results/sweeps/counter.json")
     cycle = dashboard.get("cycle") or {}
-    book = dashboard["book"]
+    refresh = last_refresh(ROOT, NOW)
     zone = zone_of(heat_now)
     zone_prior = prior.get("zone")
 
@@ -229,10 +249,11 @@ def main():
         "heat": round(heat_now, 2),
         "heat_raw": heat_now,
         "heat_prior": prior.get("heat"),
+        "prior_file": prior_path,
         "heat_prev_bar": round(heat_prev, 4),
         "zone": zone,
         "zone_prior": zone_prior,
-        "zone_changed": zone != zone_prior,
+        "zone_changed": zone_prior is not None and zone != zone_prior,
         "hot_zone_start": BAND,
         "oos_zone": heat_now >= BAND,
         "cycle_key_present": "cycle" in dashboard,
@@ -263,20 +284,17 @@ def main():
         "daemons": daemons(),
         "runs": runs(),
         "confirmations": confirmations(),
-        "book_paper_return": book["stats"]["paper_return"],
-        "book_paper_since": book["stats"]["paper_since"],
-        "book_as_of": book["as_of"],
-        "book_lead": book["lead"],
+        **BOOK_FIELDS,
         "dashboard_url": "https://luke815.github.io/Hermes-Dashboard-1/",
         "dashboard_url_changed": False,
         "generated_at": dashboard.get("generated_at"),
-        "refresh_file_missing": not os.path.exists(
-            os.path.join(ROOT, "results", f"{TODAY}_regime-daily-refresh.json")
-        ),
+        "refresh_file_missing": refresh_missing(refresh),
+        "refresh": refresh,
     }
     path = write_result("regime-daily-digest", payload, inputs=[
         "data/panel.csv",
-        prior_path,
+        *([prior_path] if prior_path else []),
+        *([refresh["file"]] if refresh else []),
         "dashboard/data.json",
         "results/sweeps/counter.json",
         "results/sweeps/confirmations.json",
