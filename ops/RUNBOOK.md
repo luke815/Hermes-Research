@@ -176,31 +176,44 @@ through a pull request (say which number and to what), never by an edit on the b
 change applies from the next run after recover merges it. A key left out takes the script's default.
 - Positions (position_step_pct, 10): the open week of results/ls_ledger.csv, entered at the close of the row after the
   week's Monday (that bar closes at 00:00 UTC two days after the Monday) and held to the close of the row eight days
-  after it. Each name posts when its move since the entry close, with the P&L sign (a short up 10% is -10%), passes
-  the next 10% step beyond the furthest posted this week on that side of zero. A step posts once a week; a move back
-  inside it posts nothing. Before the entry close the list is pending and nothing is alerted. LATE rows are not
-  positions. A new week starts its steps from zero.
-- Basket (basket_step_pct, 5): mean move of the longs minus mean move of the shorts since entry, the same steps.
+  after it. Each name posts when its P&L since the entry close (the price move with the P&L sign: a short up 10% is
+  -10%) is 10 points or more from the P&L last posted for it this week (0 at entry), either way: a new high, a fall
+  from a posted high and a round trip all post, and the line gives the P&L last posted. Shorts also give the price
+  move. Before the entry close the list is pending and nothing is alerted. LATE rows are not positions. A list written
+  after its entry close (listed_at after the entry row's day: the Tuesday refresh ran late) is alerted, and each line
+  says "listed <day>, after the entry close": its P&L is the model's, from a close the owner could not trade. A new
+  week starts from zero.
+- Basket (basket_step_pct, 5): mean move of the longs minus mean move of the shorts since entry, posted the same way.
+  The line gives the long leg and the short leg with the P&L sign, so they add up to the spread: "short leg +2.0%"
+  means the shorts fell 2%.
 - Risk card (risk_dial_change, 0.05): dashboard/keys/risk.json's state differs from the one last posted, or its dial
   moved 0.05 from the dial last posted. The card is built each morning, so this posts after the morning build. The
   first run records the card and posts nothing.
-- BTC watch (btc_watch, true): live BTC past the level at which the card's btc_vs_200d input (the mean of the previous
-  199 closes) or weekly_band input (the band of the last closed weeks) flips at today's close, with the state the
-  card's rules and five-day hysteresis would give, the other inputs held. Labelled "provisional, decided at the close":
-  the card is only rebuilt the next morning. Once per day, input and flag, plus one line if price goes back. Off from
-  00:00 UTC until the morning build, when the panel does not have yesterday's row yet. A state change the hysteresis
-  releases without a price crossing is not watched; the next morning's risk line reports it.
+- BTC watch (btc_watch, true; watch_max_per_day, 6): live BTC past the level at which the card's btc_vs_200d input
+  (the mean of the previous 199 closes) or weekly_band input (the band of the last closed weeks) flips at today's
+  close, with the state the card's rules and five-day hysteresis would give, the other inputs held. Labelled
+  "provisional, decided at the close": the card is only rebuilt the next morning. Each change of side posts (a cross,
+  a "back" line, a cross again), so the last WATCH line names the side price is on; at most 6 lines per input a day,
+  and the sixth says "later crossings not posted": from then on only the close decides. Off from 00:00 UTC until the
+  morning build, when the panel does not have yesterday's row yet. A state change the hysteresis releases without a
+  price crossing is not watched; the next morning's risk line reports it.
 - Marks (marks_max_age_min, 20): data/intraday/marks.json, written by the live daemon every five minutes from the call
   it already makes. Older marks are not used: one STALE line, at most once every six hours (notice_every_hours), and
   no position or BTC alert until they are fresh. A STALE line means the live daemon is down or failing: the supervise
   job restarts it; if STALE repeats, post `sh scripts/py scripts/box_report.py --only daemons` and the tail of
   ops/logs/live.log.
-- NOTE lines name what the week cannot watch: a name with no live mark (not listed on Binance futures), no entry row
-  on data/panel_xs 8 hours after the entry close (entry_grace_hours), or a mark more than 3 times off the entry
-  (mark_sanity_ratio: another contract). Once a week per name.
+- NOTE lines name what the week cannot watch, once a week per name:
+  - "no live mark": the name is not in data/intraday/marks.json, so it is not a Binance USDT perpetual.
+  - "not in the top-100 5-minute store": marks.json is not there yet, because the live daemon still runs code from
+    before 2026-12-17, and the store it falls back on has the top 100 by open interest only. Not a listing problem:
+    post `ls -l data/intraday/marks.json` and `sh scripts/py scripts/procmgr.py status live`; recover restarts the
+    daemon onto the new code.
+  - "no <day> close on the panel": no entry row on data/panel_xs 8 hours after the entry close (entry_grace_hours).
+  - "live mark far from the entry" or "far from the last one": a first mark 5 times off the entry, or a mark 5 times
+    off its last one (mark_sanity_ratio): another contract. A squeeze that builds run by run is followed.
 - At most 8 lines a run (max_lines); past that, 7 and "+N more: ...". The state is ops/alerts_state.json (box-local);
   `sh scripts/py scripts/intraday_alerts.py --dry-run` prints what a run would post and saves nothing. Never edit or
-  delete the state file to re-post an alert: a deleted state re-posts every step already passed this week.
+  delete the state file to re-post an alert: a deleted state re-posts every open position this week.
 
 ## The model's credit runs out
 The no-agent jobs go on: daemons are restarted within five minutes and the data refreshes daily. Research and the digest

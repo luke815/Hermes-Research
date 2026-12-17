@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 import intraday_alerts as ia  # noqa: E402
-from regime_tester.risk import readings, weekly_position  # noqa: E402
+from regime_tester.risk import readings, weekly_band  # noqa: E402
 
 
 def at(stamp):
@@ -56,8 +56,9 @@ class Box:
         with open(self.paths["ledger"], "w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=FIELDS)
             w.writeheader()
-            for week, side, sym in rows:
-                w.writerow({"week": week, "side": side, "symbol": sym, "rs30": "0.5", "fund_pct": "0.5"})
+            for week, side, sym, *listed in rows:
+                w.writerow({"week": week, "side": side, "symbol": sym, "rs30": "0.5", "fund_pct": "0.5",
+                            "listed_at": listed[0] if listed else ""})
 
     def panel_xs(self, sym, entry, venue="binance", days=400, entry_date=ENTRY, end="2026-12-16"):
         dates = pd.date_range(end=end, periods=days, freq="D")
@@ -121,7 +122,7 @@ class Positions(Base):
         self.box.marks({"PIEVERSE": 3.0, "EVAA": 0.75, "BTC": 90000}, fetched_at=before - 60)
         self.assertEqual(self.alerts(self.box.run(before)), [])
         state = self.box.state()
-        self.assertIsNone(state["week"])
+        self.assertIsNone(state.get("week"))
         self.assertEqual(state["pending"]["week"], WEEK)
         self.assertEqual(state["pending"]["entry_at"], "2026-12-16T00:00:00Z")
         self.assertTrue(state["pending"]["status"].startswith("pending: enters at the close of 2026-12-15"))
@@ -130,7 +131,7 @@ class Positions(Base):
         after = at("2026-12-16T00:05:00Z")
         self.box.marks({"PIEVERSE": 2.248, "EVAA": 0.5, "BTC": 90000}, fetched_at=after - 60)
         self.assertEqual(self.alerts(self.box.run(after)),
-                         ["ALERT long PIEVERSE +12.4% since entry 2026-12-15 (step +10%)"])
+                         ["ALERT long PIEVERSE +12.4% since entry 2026-12-15"])
         week = self.box.state()["week"]
         self.assertEqual((week["week"], week["entry_at"], week["exit_at"]),
                          (WEEK, "2026-12-16T00:00:00Z", "2026-12-23T00:00:00Z"))
@@ -139,29 +140,42 @@ class Positions(Base):
     def test_a_short_whose_price_rises_is_a_loss(self):
         self.box.marks({"PIEVERSE": 2.0, "EVAA": 0.555, "BTC": 90000})
         self.assertEqual(self.alerts(self.box.run()),
-                         ["ALERT short EVAA -11.0% since entry 2026-12-15 (step -10%, price +11.0%)"])
+                         ["ALERT short EVAA -11.0% since entry 2026-12-15 (price +11.0%)"])
         self.box.marks({"PIEVERSE": 2.0, "EVAA": 0.38, "BTC": 90000})
         self.assertEqual(self.alerts(self.box.run(OPEN + 900)),
-                         ["ALERT short EVAA +24.0% since entry 2026-12-15 (step +20%, price -24.0%)"])
+                         ["ALERT short EVAA +24.0% since entry 2026-12-15 (last posted -11.0%; price -24.0%)"])
 
-    def test_each_step_posts_once_and_only_when_the_move_extends(self):
-        steps = [(2.24, ["ALERT long PIEVERSE +12.0% since entry 2026-12-15 (step +10%)"]),
-                 (2.24, []),
-                 (2.42, ["ALERT long PIEVERSE +21.0% since entry 2026-12-15 (step +20%)"]),
-                 (2.30, []),  # back inside +20%: no news
-                 (2.50, []),  # +25% is still the +20% step
-                 (1.79, ["ALERT long PIEVERSE -10.5% since entry 2026-12-15 (step -10%)"]),
-                 (2.42, [])]  # +20% again: already posted this week
-        for i, (price, expected) in enumerate(steps):
-            with self.subTest(price=price):
-                self.box.marks({"PIEVERSE": price, "EVAA": 0.5, "BTC": 90000}, fetched_at=OPEN + i * 900 - 60)
-                self.assertEqual(self.alerts(self.box.run(OPEN + i * 900)), expected)
+    def steps(self, prices):
+        out = []
+        for i, price in enumerate(prices):
+            self.box.marks({"PIEVERSE": price, "EVAA": 0.5, "BTC": 90000}, fetched_at=OPEN + i * 900 - 60)
+            out.append(self.alerts(self.box.run(OPEN + i * 900)))
+        return out
 
-    def test_a_jump_over_several_steps_posts_the_furthest_once(self):
-        self.box.marks({"PIEVERSE": 2.7, "EVAA": 0.5, "BTC": 90000})
-        self.assertEqual(self.alerts(self.box.run()), ["ALERT long PIEVERSE +35.0% since entry 2026-12-15 (step +30%)"])
-        self.box.marks({"PIEVERSE": 2.5, "EVAA": 0.5, "BTC": 90000}, fetched_at=OPEN + 840)
-        self.assertEqual(self.alerts(self.box.run(OPEN + 900)), [])
+    def test_a_position_posts_each_time_it_moves_a_step_from_the_last_post(self):
+        self.assertEqual(self.steps([2.24, 2.24, 2.42, 2.46, 2.30, 2.26, 1.79]), [
+            ["ALERT long PIEVERSE +12.0% since entry 2026-12-15"],
+            [],
+            [],  # +21%: 9 points from the +12% posted
+            ["ALERT long PIEVERSE +23.0% since entry 2026-12-15 (last posted +12.0%)"],
+            [],  # +15%: 8 points down
+            ["ALERT long PIEVERSE +13.0% since entry 2026-12-15 (last posted +23.0%)"],  # 10 down: a fall posts
+            ["ALERT long PIEVERSE -10.5% since entry 2026-12-15 (last posted +13.0%)"]])
+
+    def test_a_reversal_from_a_posted_high_is_posted(self):
+        # the review's case: +25% to -9% in four runs, a 34-point swing that never makes a new extreme
+        self.assertEqual(self.steps([2.5, 2.3, 2.1, 2.02, 1.82]), [
+            ["ALERT long PIEVERSE +25.0% since entry 2026-12-15"],
+            ["ALERT long PIEVERSE +15.0% since entry 2026-12-15 (last posted +25.0%)"],
+            ["ALERT long PIEVERSE +5.0% since entry 2026-12-15 (last posted +15.0%)"],
+            [],
+            ["ALERT long PIEVERSE -9.0% since entry 2026-12-15 (last posted +5.0%)"]])
+
+    def test_a_jump_over_several_steps_posts_once(self):
+        self.assertEqual(self.steps([2.7, 2.6, 3.4]), [
+            ["ALERT long PIEVERSE +35.0% since entry 2026-12-15"],
+            [],  # 5 points back
+            ["ALERT long PIEVERSE +70.0% since entry 2026-12-15 (last posted +35.0%)"]])
 
     def test_late_rows_are_not_positions(self):
         self.box.ledger([(WEEK, "long", "PIEVERSE"), (WEEK, "short", "EVAA"), (WEEK, "long", "RIVER")])
@@ -177,9 +191,13 @@ class Positions(Base):
         self.box.panel_xs("JCT", 4.0)
         # longs -2.0% and -4.2% (mean -3.1%), shorts +2.0% and +2.2% (mean +2.1%): spread -5.2%
         self.box.marks({"PIEVERSE": 1.96, "INIT": 0.958, "EVAA": 0.51, "JCT": 4.088, "BTC": 90000})
+        # each leg with the P&L sign, so the two add up to the spread: the shorts rose 2.1%, a short leg of -2.1%
         self.assertEqual(self.box.run(), ["ALERT basket spread -5.2% since entry 2026-12-15 "
-                                          "(step -5%; longs -3.1%, shorts +2.1%)"])
+                                          "(long leg -3.1%, short leg -2.1%)"])
         self.assertEqual(self.box.run(OPEN + 900), [])
+        self.box.marks({"PIEVERSE": 2.1, "INIT": 1.03, "EVAA": 0.48, "JCT": 3.84, "BTC": 90000}, fetched_at=OPEN + 1740)
+        self.assertEqual(self.box.run(OPEN + 1800), ["ALERT basket spread +8.0% since entry 2026-12-15 "
+                                                     "(long leg +4.0%, short leg +4.0%; last posted -5.2%)"])
 
     def test_a_new_week_starts_its_steps_from_zero(self):
         self.box.ledger([("2026-12-07", "long", "PIEVERSE"), (WEEK, "long", "PIEVERSE"), (WEEK, "short", "EVAA")])
@@ -187,28 +205,68 @@ class Positions(Base):
         handover = at("2026-12-15T12:00:00Z")  # 12-07 open (exits 12-16 00:00), 12-14 pending
         self.box.marks({"PIEVERSE": 2.24, "EVAA": 0.5, "BTC": 90000}, fetched_at=handover - 60)
         self.assertEqual(self.alerts(self.box.run(handover)),
-                         ["ALERT long PIEVERSE +12.0% since entry 2026-12-08 (step +10%)"])
+                         ["ALERT long PIEVERSE +12.0% since entry 2026-12-08"])
         state = self.box.state()
         self.assertEqual((state["week"]["week"], state["pending"]["week"]), ("2026-12-07", WEEK))
         # the 12-14 week opens: same name, new entry (the binance file's 12-15 close, 2.0), steps from zero
         os.remove(os.path.join(self.box.paths["panel_xs"], "aaa_PIEVERSEUSDT.csv"))
         self.box.marks({"PIEVERSE": 2.24, "EVAA": 0.5, "BTC": 90000})
-        self.assertEqual(self.alerts(self.box.run()), ["ALERT long PIEVERSE +12.0% since entry 2026-12-15 (step +10%)"])
+        self.assertEqual(self.alerts(self.box.run()), ["ALERT long PIEVERSE +12.0% since entry 2026-12-15"])
         state = self.box.state()
         self.assertEqual((state["week"]["week"], state["pending"]), (WEEK, None))
-        self.assertEqual(state["week"]["steps"],
-                         {"long PIEVERSE": {"up": 1, "down": 0}, "short EVAA": {"up": 0, "down": 0}})
+        self.assertEqual(state["week"]["posted"], {"long PIEVERSE": 12.0})
 
     def test_after_the_exit_close_nothing_is_open(self):
+        self.box.marks({"PIEVERSE": 2.2, "EVAA": 0.5, "BTC": 90000})
+        self.box.run()
         self.box.marks({"PIEVERSE": 3.0, "EVAA": 0.5, "BTC": 90000}, fetched_at=at("2026-12-23T00:10:00Z"))
         self.assertEqual(self.box.run(at("2026-12-23T00:11:00Z")), [])
-        self.assertIsNone(self.box.state()["week"])
+        week = self.box.state()["week"]  # kept as the record of the week, no longer open
+        self.assertEqual((week["week"], week["open"], week["status"]),
+                         (WEEK, False, "closed at the close of 2026-12-22"))
+        self.assertEqual(ia.summary(self.box.state())[:10], "week=none ")
+
+    def test_a_ledger_read_without_the_open_week_does_not_reset_its_posts(self):
+        # the review's case: a run that cannot read the ledger (a checkout rewriting it), then the same week again
+        self.box.marks({"PIEVERSE": 2.5, "EVAA": 0.4, "BTC": 90000})
+        self.assertEqual(len(self.box.run()), 3)  # both positions and the basket
+        ledger = self.box.paths["ledger"]
+        os.rename(ledger, ledger + ".away")
+        self.box.marks({"PIEVERSE": 2.5, "EVAA": 0.4, "BTC": 90000}, fetched_at=OPEN + 840)
+        self.assertEqual(self.box.run(OPEN + 900), ["NOTE position alerts off: results/ls_ledger.csv missing"])
+        os.rename(ledger + ".away", ledger)
+        self.box.marks({"PIEVERSE": 2.5, "EVAA": 0.4, "BTC": 90000}, fetched_at=OPEN + 1740)
+        self.assertEqual(self.box.run(OPEN + 1800), [])
+        with mock.patch.object(ia, "read_ledger", side_effect=UnicodeDecodeError("utf-8", b"", 0, 1, "bad")):
+            self.box.run(OPEN + 2700)  # any other read error: the same
+        self.box.ledger([("2026-12-07", "long", "PIEVERSE")])  # read with the open week's rows missing: the same
+        self.box.run(OPEN + 3600)
+        self.box.ledger([(WEEK, "long", "PIEVERSE"), (WEEK, "short", "EVAA")])
+        self.box.marks({"PIEVERSE": 2.5, "EVAA": 0.4, "BTC": 90000}, fetched_at=OPEN + 4440)
+        self.assertEqual(self.box.run(OPEN + 4500), [])
+        self.assertEqual(self.box.state()["week"]["posted"], {"long PIEVERSE": 25.0, "short EVAA": 20.0})
+
+    def test_a_list_written_after_its_entry_close_is_said_on_each_line(self):
+        # the refresh ran on 2026-12-17, after the 2026-12-16 00:00 entry close (an outage, say): the owner could not
+        # have entered at that close
+        self.box.ledger([(WEEK, "long", "PIEVERSE", "2026-12-17"), (WEEK, "short", "EVAA", "2026-12-17")])
+        self.box.marks({"PIEVERSE": 2.24, "EVAA": 0.5, "BTC": 90000})
+        self.assertEqual(self.box.run(), [
+            "ALERT basket spread +12.0% since entry 2026-12-15 (long leg +12.0%, short leg +0.0%; listed 2026-12-17, "
+            "after the entry close)",
+            "ALERT long PIEVERSE +12.0% since entry 2026-12-15 (listed 2026-12-17, after the entry close)"])
+        self.assertEqual(self.box.state()["week"]["late"], {"long PIEVERSE": "2026-12-17", "short EVAA": "2026-12-17"})
+        # listed on the entry row's own day is before its close at 00:00 the next day: on time
+        self.box.ledger([(WEEK, "long", "PIEVERSE", ENTRY), (WEEK, "short", "EVAA", ENTRY)])
+        self.box.marks({"PIEVERSE": 2.5, "EVAA": 0.5, "BTC": 90000})
+        self.assertEqual(self.alerts(self.box.run(OPEN + 900)),
+                         ["ALERT long PIEVERSE +25.0% since entry 2026-12-15 (last posted +12.0%)"])
 
     def test_the_entry_comes_from_the_first_file_with_a_year_of_closes(self):
         # load_xs skips a file with fewer than 365 closes, so the next file for the symbol wins
         self.box.panel_xs("PIEVERSE", 9.0, venue="aaa", days=100)
         self.box.marks({"PIEVERSE": 2.2, "EVAA": 0.5, "BTC": 90000})
-        self.assertEqual(self.alerts(self.box.run()), ["ALERT long PIEVERSE +10.0% since entry 2026-12-15 (step +10%)"])
+        self.assertEqual(self.alerts(self.box.run()), ["ALERT long PIEVERSE +10.0% since entry 2026-12-15"])
         self.assertEqual(self.box.state()["week"]["entries"]["long PIEVERSE"], 2.0)
 
     def test_names_that_cannot_be_watched_are_named_once_a_week(self):
@@ -231,6 +289,20 @@ class Positions(Base):
         self.assertEqual(self.box.run(), ["NOTE week 2026-12-14 not watched: long PIEVERSE (live mark far from the "
                                           "entry, another contract)"])
 
+    def test_a_squeeze_past_the_ratio_is_still_a_move(self):
+        # the review's case: a short squeezed past 3x and on is followed, run to run; only a jump of the ratio or
+        # more between two runs (1000x: another contract) stops it
+        prices = [1.45, 1.6, 2.6, 2600.0]
+        out = []
+        for i, price in enumerate(prices):
+            self.box.marks({"PIEVERSE": 2.0, "EVAA": price, "BTC": 90000}, fetched_at=OPEN + i * 900 - 60)
+            out.append(self.alerts(self.box.run(OPEN + i * 900), ("ALERT short ", "NOTE ")))
+        self.assertEqual(out, [
+            ["ALERT short EVAA -190.0% since entry 2026-12-15 (price +190.0%)"],
+            ["ALERT short EVAA -220.0% since entry 2026-12-15 (last posted -190.0%; price +220.0%)"],
+            ["ALERT short EVAA -420.0% since entry 2026-12-15 (last posted -220.0%; price +420.0%)"],  # 5.2x entry
+            ["NOTE week 2026-12-14 not watched: short EVAA (live mark far from the last one, another contract)"]])
+
     def test_the_five_minute_store_stands_in_until_the_live_daemon_writes_marks(self):
         os.remove(self.box.paths["marks"])
         os.makedirs(self.box.paths["store"])
@@ -238,9 +310,11 @@ class Positions(Base):
         for sym, close, t in (("PIEVERSE", 2.3, newest), ("EVAA", 0.6, newest - 3600), ("BTC", 90000, newest)):
             Path(self.box.paths["store"], f"{sym}USDT_PERP.A.csv").write_text(
                 f"t,o,h,l,c,v\n{t - 300},1,1,1,1,0\n{t},{close},{close},{close},{close},0\n")
-        # EVAA's newest row is an hour old: left out, so only PIEVERSE moves
-        self.assertEqual(self.box.run(), ["ALERT long PIEVERSE +15.0% since entry 2026-12-15 (step +10%)",
-                                          "NOTE week 2026-12-14 not watched: short EVAA (no live mark)"])
+        # EVAA's newest row is an hour old: left out, so only PIEVERSE moves. Its NOTE says the store, not Binance:
+        # the store has the top 100 by open interest only
+        self.assertEqual(self.box.run(), ["NOTE week 2026-12-14 not watched: short EVAA (not in the top-100 5-minute "
+                                          "store)",
+                                          "ALERT long PIEVERSE +15.0% since entry 2026-12-15"])
         self.assertTrue(self.box.state()["marks"]["fresh"])
         self.assertEqual(self.box.state()["marks"]["source"], "data/intraday/5m")
 
@@ -262,7 +336,7 @@ class Marks(Base):
         # fresh again: the move is alerted
         self.box.marks({"PIEVERSE": 3.0, "BTC": 90000}, fetched_at=OPEN + 7 * 3600)
         self.assertEqual(self.box.run(OPEN + 7 * 3600 + 60),
-                         ["ALERT long PIEVERSE +50.0% since entry 2026-12-15 (step +50%)"])
+                         ["ALERT long PIEVERSE +50.0% since entry 2026-12-15"])
 
     def test_missing_files_are_said_and_nothing_raises(self):
         empty = Box(os.path.join(self.tmp.name, "empty"))
@@ -283,7 +357,7 @@ class Marks(Base):
         self.box.risk(state=None)
         lines = self.box.run()
         self.assertEqual(lines, ["ERROR regime_alerts risk: ValueError: dashboard/keys/risk.json has no state or dial",
-                                 "ALERT long PIEVERSE +10.0% since entry 2026-12-15 (step +10%)"])
+                                 "ALERT long PIEVERSE +10.0% since entry 2026-12-15"])
         self.assertEqual(self.box.run(OPEN + 900), [])
 
 
@@ -315,10 +389,21 @@ class Cap(Base):
         self.box.marks({**{n: 1.15 + i / 100 for i, n in enumerate(names)}, "BTC": 90000})
         lines = self.box.run()
         self.assertEqual(len(lines), 8)
-        self.assertEqual(lines[0], "ALERT long N11 +26.0% since entry 2026-12-15 (step +20%)")  # the biggest first
+        self.assertEqual(lines[0], "ALERT long N11 +26.0% since entry 2026-12-15")  # the biggest first
         self.assertEqual(lines[-1],
                          "+5 more: long N04 +19%, long N03 +18%, long N02 +17%, long N01 +16%, long N00 +15%")
         self.assertEqual(self.box.run(OPEN + 900), [])  # the five count as posted
+
+    def test_the_week_s_unwatched_names_go_ahead_of_the_positions(self):
+        # the review's case: a first run with more position lines than the cap must not cut the names to a count
+        names = [f"N{i:02d}" for i in range(9)]
+        self.box.ledger([(WEEK, "long", n) for n in names] + [(WEEK, "short", "JCT"), (WEEK, "short", "SKYAI")])
+        for n in names + ["JCT", "SKYAI"]:
+            self.box.panel_xs(n, 1.0)
+        self.box.marks({**{n: 1.15 for n in names}, "BTC": 90000})  # no mark for JCT or SKYAI
+        lines = self.box.run()
+        self.assertEqual(lines[0], "NOTE week 2026-12-14 not watched: short JCT, short SKYAI (no live mark)")
+        self.assertEqual(len(lines), 8)
 
     def test_the_config_overrides_the_defaults(self):
         self.box.config(btc_watch=False, position_step_pct=5, max_lines=3, step_size=4, basket_step_pct=-1)
@@ -326,8 +411,19 @@ class Cap(Base):
         self.box.panel_xs("PIEVERSE", 2.0)
         self.box.marks({"PIEVERSE": 2.12, "BTC": 90000})
         self.assertEqual(self.box.run(), [
-            "ALERT long PIEVERSE +6.0% since entry 2026-12-15 (step +5%)",
+            "ALERT long PIEVERSE +6.0% since entry 2026-12-15",
             "NOTE ops/alerts.json: unknown key step_size ignored; basket_step_pct=-1 is not valid, 5.0 used"])
+
+    def test_a_quoted_number_is_a_note_not_a_crash(self):
+        # the review's case: "15" in quotes made every run raise TypeError, so no alert at all went out
+        self.box.config(btc_watch=False, position_step_pct="15", watch_max_per_day=0, mark_sanity_ratio=True)
+        self.box.ledger([(WEEK, "long", "PIEVERSE")])
+        self.box.panel_xs("PIEVERSE", 2.0)
+        self.box.marks({"PIEVERSE": 2.2, "BTC": 90000})
+        self.assertEqual(self.box.run(), [
+            "ALERT long PIEVERSE +10.0% since entry 2026-12-15",
+            "NOTE ops/alerts.json: position_step_pct=\"15\" is not valid, 10.0 used; watch_max_per_day=0 is not valid, "
+            "6 used; mark_sanity_ratio=true is not valid, 5.0 used"])
 
 
 def btc_panel(path, end="2026-12-16"):
@@ -363,10 +459,18 @@ class Watch(Base):
                 self.assertAlmostEqual(row["btc_vs_200d"], mine["btc_vs_200d"], places=6)
                 self.assertEqual(row["weekly_position"], mine["weekly_position"])
                 self.assertAlmostEqual(row["weekly_distance"], mine["weekly_distance"], places=6)
-        # today's close does not move today's band
-        moved = pd.concat([self.close, pd.Series([1.0], index=[today])])
-        same = pd.concat([self.close, pd.Series([1e9], index=[today])])
-        self.assertEqual(weekly_position(moved)[0].iloc[:-1].tolist(), weekly_position(same)[0].iloc[:-1].tolist())
+
+    def test_today_s_close_does_not_move_today_s_band(self):
+        # what watch_levels relies on, read at today's row itself. Sunday is the case that matters: its close is the
+        # week's last, and only the band's shift(1) keeps it out of the band it is judged against
+        for day in ("2026-12-17", "2026-12-20"):  # a Thursday and a Sunday
+            with self.subTest(day=day):
+                today = pd.Timestamp(day, tz="UTC")
+                close = btc_panel(os.path.join(self.tmp.name, "p.csv"), end=ia.add_days(day, -1))
+                low, high = (weekly_band(pd.concat([close, pd.Series([price], index=[today])])).loc[today]
+                             for price in (1.0, 1e9))
+                self.assertEqual(low.tolist(), high.tolist())
+                self.assertTrue(np.isfinite(low.to_numpy()).all())
 
     def test_a_cross_of_the_200_day_level_is_watched_once_with_the_state_it_would_give(self):
         lv = self.levels
@@ -383,8 +487,27 @@ class Watch(Base):
         self.assertEqual(self.box.run(OPEN + 1800), [
             f"WATCH BTC {back:,.0f} back below its 200-day level {lv['sma200_level']:,.0f}: no btc_vs_200d flip if it "
             "closes there on 2026-12-17; risk state stays risk_off_trend_down; provisional, decided at the close"])
+        # across again: said again, so the last line always names the side price is on (the review's whipsaw)
         self.box.marks({"BTC": price}, fetched_at=OPEN + 2640)
-        self.assertEqual(self.box.run(OPEN + 2700), [])  # both already posted today
+        self.assertEqual(self.box.run(OPEN + 2700), [expected])
+        self.box.marks({"BTC": price + 50}, fetched_at=OPEN + 3540)
+        self.assertEqual(self.box.run(OPEN + 3600), [])  # the same side
+
+    def test_a_whipsaw_posts_each_side_change_up_to_the_day_s_cap(self):
+        self.box.config(watch_max_per_day=3)
+        level = self.levels["sma200_level"]
+        up, down = round(level + 100), round(level - 100)
+        cross = (f"WATCH BTC {up:,.0f} above its 200-day level {level:,.0f}: btc_vs_200d below -> above if it closes "
+                 "there on 2026-12-17; risk state would be neutral (now risk_off_trend_down); provisional, decided at "
+                 "the close")
+        back = (f"WATCH BTC {down:,.0f} back below its 200-day level {level:,.0f}: no btc_vs_200d flip if it closes "
+                "there on 2026-12-17; risk state stays risk_off_trend_down; provisional, decided at the close")
+        out = []
+        for i, price in enumerate((up, down, up, down, up)):
+            self.box.marks({"BTC": price}, fetched_at=OPEN + i * 900 - 60)
+            out.append(self.box.run(OPEN + i * 900))
+        self.assertEqual(out, [[cross], [back],
+                               [cross + "; last btc_vs_200d WATCH today (3 of 3), later crossings not posted"], [], []])
 
     def test_the_hysteresis_is_said(self):
         self.box.risk(changed_on="2026-12-14")  # 3 days in the state at today's close
@@ -433,7 +556,7 @@ class Main(Base):
         with mock.patch.object(ia.time, "time", return_value=OPEN):
             code, out = self.call("--dry-run")
             self.assertFalse(os.path.exists(self.box.paths["state"]))
-            self.assertEqual(out.splitlines()[0], "POST ALERT long PIEVERSE +10.0% since entry 2026-12-15 (step +10%)")
+            self.assertEqual(out.splitlines()[0], "POST ALERT long PIEVERSE +10.0% since entry 2026-12-15")
             code, out = self.call()
         self.assertEqual(code, 0)
         lines = out.splitlines()

@@ -13,20 +13,25 @@ Inputs
              the close of the panel_xs row dated W+1 (entry lag 1) and held HOLD days to the close of row W+1+HOLD.
              Rows are dated by the day their bar opened, so row W+1 closes at W+2 00:00 UTC. A list whose entry close
              has not happened yet is pending: kept in the state file, its moves never alerted. Rows in
-             alt_ls_board.LATE are not positions. Entry prices are row W+1's close in data/panel_xs, from the first
-             file with a year of closes, as alt_ls_board.load_xs picks it. They are read once per week and kept in the
-             state file, so panel_xs is read for the book's names only, never the universe.
+             alt_ls_board.LATE are not positions. A row whose listed_at is after W+1 was written after its entry close
+             (a refresh that ran late, after an outage say): it is alerted like the others, and each of its lines says
+             'listed <day>, after the entry close', since the owner could not have entered at that close. Entry prices
+             are row W+1's close in data/panel_xs, from the first file with a year of closes, as alt_ls_board.load_xs
+             picks it. They are read once per week and kept in the state file, so panel_xs is read for the book's
+             names only, never the universe.
   risk card  dashboard/keys/risk.json (scripts/build_risk.py, each morning), and data/panel.csv btc_price once a day
              for the BTC watch levels.
 
 Lines (thresholds in ops/alerts.json; DEFAULTS below for a missing key)
-  ALERT <side> <SYM> <move>% since entry <W+1> (step <k>)
-      The side-adjusted move since entry, the P&L sign (a short whose price is up 10% is -10%), went past the next
-      position_step_pct step beyond the furthest step already posted on that side of zero this week. Dedupe key: week,
-      side, symbol, step. A move back inside a step posts nothing; a jump over several steps posts the furthest once.
-  ALERT basket spread <x>% since entry <W+1> (...)
-      Mean price move of the longs minus mean price move of the shorts (the book's P&L), past the next
-      basket_step_pct step, same dedupe.
+  ALERT <side> <SYM> <pnl>% since entry <W+1> (last posted <pnl>%; price <move>%)
+      The position's P&L since the entry close (the price move with the P&L sign: a short whose price is up 10% is
+      -10%) is position_step_pct or more from the P&L last posted for it this week, 0 at entry. Either way: a new
+      high, a fall from a posted high and a round trip all post, each time the P&L has moved a whole step from the
+      last line. A P&L that hovers posts once; a jump of several steps posts once. Shorts also give the price move.
+  ALERT basket spread <x>% since entry <W+1> (long leg <a>%, short leg <b>%; last posted <x>%)
+      Mean price move of the longs minus mean price move of the shorts: the book's P&L, the sum of the two legs,
+      each with the P&L sign (a short leg of +2% means the shorts fell 2%). Posts at basket_step_pct from the spread
+      last posted, as the positions do.
   ALERT risk state <a> -> <b> (dial <x> -> <y>), card <as_of>  or  ALERT risk dial <x> -> <y> (state <s>), card <as_of>
       The card's state differs from the one last posted, or its dial moved risk_dial_change or more from the dial
       last posted (the vol scalar moves the dial a little every day). The first run records the card and posts
@@ -36,19 +41,24 @@ Lines (thresholds in ops/alerts.json; DEFAULTS below for a missing key)
       exact for today's bar: btc_vs_200d >= 0 exactly when the close is at or above the mean of the previous 199
       closes, and the weekly band (regime_tester.risk.weekly_band) does not move with today's close. The state named
       is the card's own rule (risk._state_of) with its five-day hysteresis, the card's other inputs held as they
-      were; of those, only funding_pct could move with today's close. Dedupe key: the day, the input, its new flag;
-      one 'back' line when price returns to the card's side. Off until the morning build has yesterday's panel row.
+      were; of those, only funding_pct could move with today's close. Each input posts when live BTC changes side
+      from the side last said today (the card's flag at first): a cross, then a 'back' line when price returns to
+      the card's side, then a cross again, so the last line always names the side price is on. At most
+      watch_max_per_day lines per input a day; the last one says later crossings are not posted. Off until the
+      morning build has yesterday's panel row.
   STALE / NOTE / ERROR
       Marks too old or missing; the open week's names that cannot be watched (no live mark, no entry close
-      entry_grace_hours after the entry close, or a mark more than mark_sanity_ratio times off the entry: another
-      contract); bad keys in ops/alerts.json; a section that raised. Each at most once every notice_every_hours; the
-      week's unwatched names once per week.
+      entry_grace_hours after the entry close, or a first mark more than mark_sanity_ratio times off the entry, or a
+      mark that far from the name's last one: another contract); bad keys in ops/alerts.json; a section that raised.
+      Each at most once every notice_every_hours; the week's unwatched names once per week.
 
-At most max_lines lines a run: the first max_lines - 1 in order (risk, ERROR, STALE, WATCH, basket, positions by
-size of move, NOTE), then '+N more: ...' naming the rest; those count as posted.
+At most max_lines lines a run: the first max_lines - 1 in order (risk, ERROR, STALE, the week's unwatched names,
+WATCH, basket, positions by size of move, other NOTEs), then '+N more: ...' naming the rest; those count as posted.
 
-State: ops/alerts_state.json (box-local, gitignored), written atomically before anything is printed. A new open week
-replaces the week's record, so its steps start from zero. An unreadable state file starts afresh (one repeat at most).
+State: ops/alerts_state.json (box-local, gitignored), written atomically before anything is printed. The week's
+record is replaced only when another week opens, so its posts start from zero then; a run that cannot read the
+ledger, or reads it without the open week (a checkout rewriting it, say), leaves the record as it was and posts
+nothing again. An unreadable state file starts afresh (one repeat at most).
 
 Usage: sh scripts/py scripts/intraday_alerts.py [--dry-run]
   'POST <line>' for each line to post, then one 'END ...' line. --dry-run computes and prints without saving. Exit 0,
@@ -86,17 +96,22 @@ PATHS = {
     "store": os.path.join(ROOT, "data", "intraday", "5m"),
 }
 DEFAULTS = {
-    "position_step_pct": 10.0,  # per position: each further step of the side-adjusted move since entry
-    "basket_step_pct": 5.0,  # the long minus short spread since entry
+    "position_step_pct": 10.0,  # per position: P&L points since entry, from the P&L last posted, either way
+    "basket_step_pct": 5.0,  # the long minus short spread since entry, the same way
     "risk_dial_change": 0.05,  # dial move, from the dial last posted, that posts without a state change
     "marks_max_age_min": 20.0,  # the live daemon writes every 5 minutes; three missed pulls is stale
     "notice_every_hours": 6.0,  # STALE, NOTE and ERROR repeat at most this often
     "max_lines": 8,  # per run, the last one '+N more' when there are more
     "entry_grace_hours": 8.0,  # after the entry close, before a name with no entry row on the panel is named
-    "mark_sanity_ratio": 3.0,  # a mark this many times off the entry is another contract, not a move
+    # a first mark this many times off the entry, or a mark this far from the name's last one 15 minutes earlier, is
+    # another contract (1000PEPE against PEPE is 1000x), not a move. 5, not less: the book is the most extreme
+    # momentum names, and a 3x week is possible for them
+    "mark_sanity_ratio": 5.0,
     "btc_watch": True,  # the WATCH lines
+    "watch_max_per_day": 6,  # WATCH lines per input a day: a whipsaw at the level posts each side change up to this
 }
-RISK, ERROR, STALE, WATCH, BASKET, POSITION, NOTE = range(7)  # line order
+RISK, ERROR, STALE, UNWATCHED, WATCH, BASKET, POSITION, NOTE = range(8)  # line order, for the cap
+MARKS_FILE = "data/intraday/marks.json"
 SUFFIX = re.compile(r"(-USDT-SWAP|-USDT|USDT)$")  # alt_ls_board.load_xs's symbol from a panel_xs file name
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}$")
 
@@ -153,10 +168,10 @@ def load_config(path):
         default = DEFAULTS[key]
         if isinstance(default, bool):
             ok = isinstance(value, bool)
-        elif key == "max_lines":
-            ok = isinstance(value, int) and not isinstance(value, bool) and value >= 2
-        else:
-            ok = number(value) is not None and value > 0
+        elif isinstance(default, int):  # max_lines, watch_max_per_day: whole numbers
+            ok = isinstance(value, int) and not isinstance(value, bool) and value >= (2 if key == "max_lines" else 1)
+        else:  # a JSON number above zero; "15" in quotes is text, and a default used is better than a crash each run
+            ok = isinstance(value, (int, float)) and number(value) is not None and value > 0
         if ok:
             cfg[key] = value
         else:
@@ -202,10 +217,12 @@ def week_times(week):
 
 
 def read_ledger(path):
-    """{week: [(side, symbol), ...]} from results/ls_ledger.csv, LATE rows left out. Raises when the file is missing."""
+    """({week: [(side, symbol), ...]}, {(week, 'side symbol'): listed_at}) from results/ls_ledger.csv, LATE rows left
+    out. listed_at is the UTC day the row was written, '' on rows from before the column. Raises when the file is
+    missing."""
     with open(path, newline="") as fh:
         rows = list(csv.DictReader(fh))
-    weeks = {}
+    weeks, listed = {}, {}
     for r in rows:
         week, side, sym = (r.get("week") or "").strip(), (r.get("side") or "").strip(), (r.get("symbol") or "").strip()
         if not DAY.match(week) or side not in ("long", "short") or not sym:
@@ -215,7 +232,8 @@ def read_ledger(path):
         weeks.setdefault(week, [])
         if (side, sym) not in weeks[week]:
             weeks[week].append((side, sym))
-    return weeks
+            listed[(week, f"{side} {sym}")] = (r.get("listed_at") or "").strip()
+    return weeks, listed
 
 
 def pick_weeks(weeks, now):
@@ -319,35 +337,30 @@ def read_marks(now, cfg, marks_path, store, names):
     return fresh or {sym: c for sym, (_, c) in bars.items()}, newest, "data/intraday/5m"
 
 
-def steps_of(value, step):
-    """Whole steps of `value` toward zero: +12.4 at 10 is +1, -23 is -2, +9.9 is 0."""
-    whole = math.floor(abs(value) / step + 1e-9)
-    return whole if value >= 0 else -whole
-
-
-def crossed(rec, level):
-    """rec {'up': n, 'down': n} holds the furthest step posted on each side of zero. True, and recorded, when level
-    goes past it."""
-    if level > 0 and level > rec.get("up", 0):
-        rec["up"] = level
-        return True
-    if level < 0 and -level > rec.get("down", 0):
-        rec["down"] = -level
-        return True
-    return False
+def moved(value, was, step):
+    """True when value is a whole step or more from was, the value last posted (0 at entry), either way: a fall from a
+    posted high posts as well as a new high, and a value hovering at one level posts once."""
+    return abs(value - was) >= step - 1e-9
 
 
 def pct(value):
-    return f"{value:+.1f}%"
+    return f"{round(value, 1) + 0.0:+.1f}%"  # + 0.0: a short with no move is +0.0%, not -0.0%
 
 
-def step_label(level, step):
-    return f"{level * step:+g}%"
+def keep_unopened(state, now):
+    """No week open in the ledger read: the record stays, so the same week read again (the ledger rewritten by a
+    checkout, or read half-written) goes on from what it posted rather than posting it all again."""
+    rec = state.get("week")
+    if isinstance(rec, dict) and DAY.match(str(rec.get("week"))):
+        t = week_times(rec["week"])
+        rec["open"] = False
+        rec["status"] = (f"closed at the close of {t['exit_date']}" if now >= t["exit_at"]
+                         else "kept: the last read of results/ls_ledger.csv had no open week")
 
 
-def book(state, weeks, now, prices, cfg, panel_dir, add):
+def book(state, weeks, listed, now, prices, source, cfg, panel_dir, add):
     """The open week's position and basket lines (prices None: nothing alerted, entries still read), the week's record
-    in state['week'] and the pending list in state['pending']."""
+    in state['week'] and the pending list in state['pending']. source is where the marks came from."""
     open_w, pending = pick_weeks(weeks, now)
     state["pending"] = None
     if pending:
@@ -357,17 +370,24 @@ def book(state, weeks, now, prices, cfg, panel_dir, add):
                             "status": f"pending: enters at the close of {t['entry_date']} ({iso(t['entry_at'])}); "
                                       "its moves are not alerted before then"}
     if open_w is None:
-        state["week"] = None
+        keep_unopened(state, now)
         return
     t = week_times(open_w)
     rec = state.get("week")
-    if not isinstance(rec, dict) or rec.get("week") != open_w:  # a new week: its steps start from zero
+    if not isinstance(rec, dict) or rec.get("week") != open_w:  # another week: its posts start from zero
         rec = {"week": open_w, "entry_date": t["entry_date"], "entry_at": iso(t["entry_at"]),
-               "exit_date": t["exit_date"], "exit_at": iso(t["exit_at"]), "entries": {}, "steps": {}, "basket": {},
-               "unwatched_posted": []}
+               "exit_date": t["exit_date"], "exit_at": iso(t["exit_at"]), "entries": {}, "posted": {},
+               "basket_posted": None, "last": {}, "unwatched_posted": []}
     state["week"] = rec
+    rec["open"] = True
     rec["status"] = f"open: entered at the close of {t['entry_date']}, exits at the close of {t['exit_date']}"
     held = [f"{s} {n}" for s, n in weeks[open_w]]
+    late = {}  # listed after the entry row's day: written after the entry close, which the owner could not trade
+    for key in held:
+        day = listed.get((open_w, key)) or ""
+        if DAY.match(day) and day > t["entry_date"]:
+            late[key] = day
+    rec["late"] = late
     missing = [key for key in held if key not in rec["entries"]]
     if missing:  # once per name per week: the panel_xs files of the book's names only
         files = panel_files(panel_dir)
@@ -377,7 +397,10 @@ def book(state, weeks, now, prices, cfg, panel_dir, add):
                 rec["entries"][key] = close
     if prices is None:
         return
-    moves, unwatched, last = {}, {}, {}
+    since = f"since entry {t['entry_date']}"
+    step, ratio_max = cfg["position_step_pct"], cfg["mark_sanity_ratio"]
+    posted, seen = rec.setdefault("posted", {}), rec.setdefault("last", {})
+    moves, unwatched = {}, {}
     for key in held:
         side, sym = key.split(" ", 1)
         entry, mark = rec["entries"].get(key), prices.get(sym)
@@ -386,45 +409,58 @@ def book(state, weeks, now, prices, cfg, panel_dir, add):
                 unwatched[key] = f"no {t['entry_date']} close on the panel"
             continue
         if mark is None:
-            unwatched[key] = "no live mark"
+            # the top-100 store stands in until the live daemon writes marks.json: there a missing name is only
+            # outside the top 100 by open interest, not off Binance
+            unwatched[key] = "no live mark" if source == MARKS_FILE else "not in the top-100 5-minute store"
             continue
-        ratio = mark / entry
-        if not 1 / cfg["mark_sanity_ratio"] <= ratio <= cfg["mark_sanity_ratio"]:
-            unwatched[key] = "live mark far from the entry, another contract"
+        # against the name's last mark once it has one, so a squeeze that builds over the week is never taken for
+        # another contract; a switch of contract is a jump of 10x or more between two runs
+        last = number((seen.get(key) or {}).get("mark"))
+        ref, against = (last, "last one") if last is not None and last > 0 else (entry, "entry")
+        if not 1 / ratio_max <= mark / ref <= ratio_max:
+            unwatched[key] = f"live mark far from the {against}, another contract"
             continue
-        moves[key] = (ratio - 1) * 100
-        pnl = moves[key] if side == "long" else -moves[key]
-        last[key] = {"entry": entry, "mark": mark, "pnl_pct": round(pnl, 2)}
-        level = steps_of(pnl, cfg["position_step_pct"])
-        if crossed(rec["steps"].setdefault(key, {"up": 0, "down": 0}), level):
-            price = f", price {pct(moves[key])}" if side == "short" else ""
-            add(POSITION, f"ALERT {side} {sym} {pct(pnl)} since entry {t['entry_date']} "
-                          f"(step {step_label(level, cfg['position_step_pct'])}{price})",
-                f"{side} {sym} {pnl:+.0f}%", -abs(pnl))
-    rec["last"], rec["unwatched"] = last, unwatched
+        moves[key] = (mark / entry - 1) * 100
+        pnl = moves[key] if side == "long" else 0.0 - moves[key]
+        seen[key] = {"entry": entry, "mark": mark, "pnl_pct": round(pnl, 2), "at": iso(now)}
+        was = number(posted.get(key))
+        if moved(pnl, was or 0.0, step):
+            posted[key] = round(pnl, 4)
+            notes = ([f"last posted {pct(was)}"] if was is not None else []) + \
+                    ([f"price {pct(moves[key])}"] if side == "short" else []) + \
+                    ([f"listed {late[key]}, after the entry close"] if key in late else [])
+            add(POSITION, f"ALERT {side} {sym} {pct(pnl)} {since}" + (f" ({'; '.join(notes)})" if notes else ""),
+                f"{side} {sym} {pnl:+.0f}%", -abs(pnl - (was or 0.0)))
+    rec["unwatched"] = unwatched
     longs = [m for k, m in moves.items() if k.startswith("long ")]
     shorts = [m for k, m in moves.items() if k.startswith("short ")]
     if longs and shorts:
-        lm, sm = sum(longs) / len(longs), sum(shorts) / len(shorts)
-        spread = lm - sm
-        rec["basket_last"] = {"spread_pct": round(spread, 2), "longs_pct": round(lm, 2), "shorts_pct": round(sm, 2),
-                              "names": len(longs) + len(shorts)}
-        level = steps_of(spread, cfg["basket_step_pct"])
-        if crossed(rec.setdefault("basket", {}), level):
-            marked = len(longs) + len(shorts)
-            part = f"; {marked} of {len(held)} names marked" if marked < len(held) else ""
-            add(BASKET, f"ALERT basket spread {pct(spread)} since entry {t['entry_date']} (step "
-                        f"{step_label(level, cfg['basket_step_pct'])}; longs {pct(lm)}, shorts {pct(sm)}{part})",
-                f"basket {spread:+.0f}%")
+        long_leg, short_leg = sum(longs) / len(longs), 0.0 - sum(shorts) / len(shorts)  # each with the P&L sign
+        spread = long_leg + short_leg  # the mean long move minus the mean short move
+        marked = len(longs) + len(shorts)
+        rec["basket_last"] = {"spread_pct": round(spread, 2), "long_leg_pct": round(long_leg, 2),
+                              "short_leg_pct": round(short_leg, 2), "names": marked, "at": iso(now)}
+        was = number(rec.get("basket_posted"))
+        if moved(spread, was or 0.0, cfg["basket_step_pct"]):
+            rec["basket_posted"] = round(spread, 4)
+            lates = sorted(late[k] for k in moves if k in late)
+            notes = [f"long leg {pct(long_leg)}, short leg {pct(short_leg)}"] + \
+                    ([f"last posted {pct(was)}"] if was is not None else []) + \
+                    ([f"{marked} of {len(held)} names marked"] if marked < len(held) else []) + \
+                    ([f"listed {lates[-1]}, after the entry close"] if lates else [])
+            add(BASKET, f"ALERT basket spread {pct(spread)} {since} ({'; '.join(notes)})", f"basket {spread:+.0f}%",
+                -abs(spread - (was or 0.0)))
     new = [key for key in unwatched if key not in rec["unwatched_posted"]]
     if new:
         rec["unwatched_posted"] += new
         reasons = {}
         for key in new:
             reasons.setdefault(unwatched[key], []).append(key)
-        add(NOTE, f"NOTE week {open_w} not watched: " + "; ".join(f"{', '.join(keys)} ({why})"
-                                                                for why, keys in reasons.items()),
-            f"week {open_w} not watched")
+        # ahead of the position lines, and its names in the '+N more' text too: it posts once a week, and a cap that
+        # cut it would leave the names unsaid for the week
+        add(UNWATCHED, f"NOTE week {open_w} not watched: " + "; ".join(f"{', '.join(keys)} ({why})"
+                                                                     for why, keys in reasons.items()),
+            f"not watched: {', '.join(new)}")
 
 
 # ---------------------------------------------------------------- the risk card
@@ -529,7 +565,7 @@ def watch(state, card, btc, now, cfg, panel_path, add):
             levels, why = watch_levels(load_panel(panel_path)["btc_price"], as_of)
         except FileNotFoundError:  # the hourly job reports the panel; the state says why the watch is off
             levels, why = None, "data/panel.csv missing"
-        rec = {"date": today, "card_as_of": as_of, "levels": levels, "off": why, "posted": []}
+        rec = {"date": today, "card_as_of": as_of, "levels": levels, "off": why, "said": {}, "lines": {}}
         state["watch"] = rec
     levels = rec.get("levels")
     if not levels:
@@ -550,22 +586,25 @@ def watch(state, card, btc, now, cfg, panel_path, add):
     where = {"btc_vs_200d": lambda f: f"{f} its 200-day level {level:,.0f}",
              "weekly_band": lambda f: f"{f} the weekly band {lo:,.0f}-{hi:,.0f}"}
     rec["last"] = {"btc": btc, **live, "would": would}
-    posted = rec.setdefault("posted", [])
+    # the side last said for each input, the card's own flag until a line goes out: each change of side posts, so in
+    # a whipsaw at the level the last line names the side price is on, up to watch_max_per_day lines an input
+    said, count = rec.setdefault("said", {}), rec.setdefault("lines", {})
+    most = cfg["watch_max_per_day"]
     for rule in ("btc_vs_200d", "weekly_band"):
         was = flags.get(rule)
         if was not in ("above", "inside", "below"):
             continue  # unavailable on the card: nothing to flip
-        flag = live[rule]
+        flag, n = live[rule], count.get(rule, 0)
+        if flag == said.get(rule, was) or n >= most:
+            continue
+        said[rule], count[rule] = flag, n + 1
+        tail = f"; last {rule} WATCH today ({most} of {most}), later crossings not posted" if n + 1 == most else ""
         if flag != was:
-            key = f"{rule} {flag}"
-            if key not in posted:
-                posted.append(key)
-                add(WATCH, f"WATCH BTC {btc:,.0f} {where[rule](flag)}: {rule} {was} -> {flag} if it closes there on "
-                           f"{today}; {result}; provisional, decided at the close", f"BTC {rule} {flag}")
-        elif any(k.startswith(rule + " ") for k in posted) and f"{rule} {was}" not in posted:
-            posted.append(f"{rule} {was}")
+            add(WATCH, f"WATCH BTC {btc:,.0f} {where[rule](flag)}: {rule} {was} -> {flag} if it closes there on "
+                       f"{today}; {result}; provisional, decided at the close{tail}", f"BTC {rule} {flag}")
+        else:
             add(WATCH, f"WATCH BTC {btc:,.0f} back {where[rule](was)}: no {rule} flip if it closes there on {today}; "
-                       f"{result}; provisional, decided at the close", f"BTC back {rule} {was}")
+                       f"{result}; provisional, decided at the close{tail}", f"BTC back {rule} {was}")
 
 
 # ---------------------------------------------------------------- one run
@@ -608,10 +647,12 @@ def run(now, paths=None, save=True):
         except FileNotFoundError:
             if notice(state, "ledger", now, cfg):
                 add(NOTE, "NOTE position alerts off: results/ls_ledger.csv missing", "no ledger")
-            return {}
-    weeks = guarded("ledger", ledger) or {}
-    open_w, _ = pick_weeks(weeks, now)
-    names = sorted({sym for _, sym in weeks.get(open_w, [])} | {"BTC"})
+            return None
+    # None when the ledger could not be read: the book is skipped and the week's record kept as it is, so one run
+    # during a checkout (or a decode error) does not reset what was posted and post it all again the run after
+    weeks, listed = guarded("ledger", ledger) or (None, {})
+    open_w = None if weeks is None else pick_weeks(weeks, now)[0]
+    names = sorted({sym for _, sym in (weeks or {}).get(open_w, [])} | {"BTC"})
 
     def marks():
         prices, at, source = read_marks(now, cfg, p["marks"], p["store"], names)
@@ -630,7 +671,9 @@ def run(now, paths=None, save=True):
             add(STALE, line, "marks stale")
         return None
     prices = guarded("marks", marks)
-    guarded("book", lambda: book(state, weeks, now, prices, cfg, p["panel_xs"], add))
+    if weeks is not None:
+        source = (state.get("marks") or {}).get("source")
+        guarded("book", lambda: book(state, weeks, listed, now, prices, source, cfg, p["panel_xs"], add))
 
     def risk():
         card = read_json(p["risk"])
@@ -657,7 +700,8 @@ def run(now, paths=None, save=True):
 
 def summary(state):
     week, pending, marks, risk = (state.get(k) or {} for k in ("week", "pending", "marks", "risk"))
-    return (f"week={week.get('week') or 'none'} pending={pending.get('week') or 'none'} "
+    open_w = week.get("week") if week.get("open") else None  # a closed week's record is kept, not open
+    return (f"week={open_w or 'none'} pending={pending.get('week') or 'none'} "
             f"marks_age_min={marks.get('age_min')} risk={risk.get('state')}")
 
 

@@ -214,15 +214,14 @@ class Wrappers(unittest.TestCase):
 
     def test_alerts_posts_the_post_lines_only(self):
         out = ("/x/pandas/core/frame.py:1: FutureWarning: something\n"
-               "POST ALERT long RIVER +12.4% since entry 2026-12-15 (step +10%)\n"
-               "POST ALERT basket spread -5.2% since entry 2026-12-15 (step -5%; longs -3.1%, shorts +2.1%)\n"
+               "POST ALERT long RIVER +12.4% since entry 2026-12-15\n"
+               "POST ALERT basket spread -5.2% since entry 2026-12-15 (long leg -3.1%, short leg -2.1%)\n"
                "END regime_alerts lines=2 week=2026-12-14 pending=none marks_age_min=1.0 risk=neutral\n")
         for shell in SHELLS:
             with self.subTest(shell=shell):
                 self.fake_py(out)
-                self.assertEqual(self.run_script(ALERTS, shell), (0, "ALERT long RIVER +12.4% since entry 2026-12-15 "
-                                 "(step +10%)\nALERT basket spread -5.2% since entry 2026-12-15 (step -5%; longs -3.1%, "
-                                 "shorts +2.1%)\n"))
+                self.assertEqual(self.run_script(ALERTS, shell), (0, "ALERT long RIVER +12.4% since entry 2026-12-15\n"
+                                 "ALERT basket spread -5.2% since entry 2026-12-15 (long leg -3.1%, short leg -2.1%)\n"))
                 self.fake_py("END regime_alerts lines=0 week=2026-12-14 pending=none marks_age_min=2.0 risk=neutral\n")
                 self.assertEqual(self.run_script(ALERTS, shell), (0, ""))
 
