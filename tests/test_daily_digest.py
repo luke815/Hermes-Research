@@ -89,11 +89,20 @@ class LastRefresh(Root):
             self.assertEqual(digest_counter.refresh_missing(refresh), missing, failed)
             self.assertEqual(refresh["pushed"], failed != "push:research", failed)
 
-    def test_a_record_without_push_steps_is_not_a_failure_but_is_not_pushed(self):
+    def test_a_record_without_push_steps_is_a_run_still_going_for_two_hours_then_missing(self):
         self.recover("2026-12-17", "2026-12-17T06:37:00Z", steps=STEPS_OK[:5])
         refresh = digest_counter.last_refresh(self.root, NOW)
-        self.assertEqual((refresh["pushed"], refresh["failed"]), (False, []))
+        self.assertEqual((refresh["pushed"], refresh["failed"], refresh["age_hours"]), (False, [], 0.9))
         self.assertFalse(digest_counter.refresh_missing(refresh))
+        # The 06:00 digest reads yesterday's record. If a restart killed that run between its two writes, the record
+        # has no push step and nothing was published, though no step failed.
+        os.remove(os.path.join(self.root, "results", "2026-12-17_recover.json"))
+        self.recover("2026-12-16", "2026-12-16T06:37:00Z", steps=STEPS_OK[:5])
+        refresh = digest_counter.last_refresh(self.root, NOW)
+        self.assertEqual((refresh["pushed"], refresh["failed"], refresh["age_hours"]), (False, [], 24.9))
+        self.assertTrue(digest_counter.refresh_missing(refresh))
+        self.recover("2026-12-16", "2026-12-16T06:39:00Z")  # the same run, finished: both pushes recorded
+        self.assertFalse(digest_counter.refresh_missing(digest_counter.last_refresh(self.root, NOW)))
         write(os.path.join(self.root, "results", "2026-12-17_recover.json"), "{not json")
         self.assertTrue(digest_counter.refresh_missing(digest_counter.last_refresh(self.root, NOW)))
 

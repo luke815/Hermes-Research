@@ -22,6 +22,9 @@ from regime_tester.counter import read_counter, status_text  # noqa: E402
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # recover.py --refresh runs daily at 06:35 UTC; a newest record older than this means a day was missed.
 REFRESH_MAX_AGE_HOURS = 26
+# recover.py writes its record once before the commit and push and again after them, with the push steps. A record
+# older than this with no push step is a run that died before it pushed (a box restart), not one still running.
+REFRESH_RUN_HOURS = 2
 # A failed step among these means the page was not rebuilt or not published: the panel, data.json, and the commit and
 # push of both repos.
 REFRESH_STEPS = ("panel", "data_json")
@@ -97,8 +100,11 @@ def last_refresh(root=None, now=None):
 
 def refresh_missing(refresh):
     """True when there is no recover record within REFRESH_MAX_AGE_HOURS, or the last one lists a failed panel,
-    data_json, commit or push step. A record still being written (no push steps yet) is not a failure."""
+    data_json, commit or push step, or it is older than REFRESH_RUN_HOURS and still did not push both repos (the run
+    died between its two writes). A record younger than that with no push steps yet is a run still going."""
     if not refresh or refresh.get("age_hours") is None or refresh["age_hours"] > REFRESH_MAX_AGE_HOURS:
+        return True
+    if refresh["age_hours"] > REFRESH_RUN_HOURS and not refresh.get("pushed"):
         return True
     return any(step in REFRESH_STEPS or str(step).startswith(REFRESH_PREFIXES) for step in refresh.get("failed", []))
 

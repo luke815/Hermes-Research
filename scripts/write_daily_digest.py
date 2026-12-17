@@ -6,8 +6,9 @@ function hourly_health.py uses. The panel is rebuilt only by the daily refresh
 (recover.py --refresh, 06:35 UTC), so a digest run before it reads the bar the
 last refresh built. The refresh itself is read from its own record: "refresh"
 is the newest results/<date>_recover.json, and refresh_file_missing (the key
-the digest prompt reads) is true when that record is more than 26 hours old or
-lists a failed panel, data_json, commit or push step.
+the digest prompt reads) is true when that record is more than 26 hours old,
+lists a failed panel, data_json, commit or push step, or is more than 2 hours
+old without both pushes (the run died before it pushed).
 """
 
 import glob
