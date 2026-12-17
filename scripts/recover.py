@@ -785,6 +785,10 @@ def check_git(repair: bool) -> None:
             record(f"git:{name}", ok, f"{len(empty)} empty loose object(s); repair: {how}")
 
 
+DIGEST = "_regime-daily-digest.json"
+DIGEST_WRITERS = ("scripts/write_daily_digest.py", "scripts/record_daily_digest.py")
+
+
 def research_files(today: str) -> list:
     """The research files a run on `today` may commit. repair_git.box_owned('research') must cover every one, or a
     git repair refuses to reset over a recovery commit GitHub lacks (a test checks this)."""
@@ -793,9 +797,11 @@ def research_files(today: str) -> list:
     # results/<date>_l10_refresh.json is the record of laevitas_refresh.py (recover's laevitas step and the 05:35
     # slot, merged across the day's runs); the N10 notice cites it, so it goes to GitHub with the run's record.
     # commit_research adds an earlier day's left behind (l10_records)
+    # results/<date>_regime-daily-digest.json is the 07:30 digest's record: on GitHub it shows an outside check that the
+    # digest ran. The daily refresh is at 06:35, so the digest is usually committed by the next day's (digest_records)
     return [f"results/{today}_recover.json", f"results/{today}_ls_board.json", "results/ls_ledger.csv",
-            f"results/{today}_risk_daily.json", f"results/{today}_l10_refresh.json", "ops/daemons.default.json",
-            "reports/heat_data.json"]
+            f"results/{today}_risk_daily.json", f"results/{today}_l10_refresh.json", f"results/{today}{DIGEST}",
+            "ops/daemons.default.json", "reports/heat_data.json"]
 
 
 def l10_records() -> list:
@@ -805,12 +811,38 @@ def l10_records() -> list:
     return sorted(f"results/{f.name}" for f in (ROOT / "results").glob("*_l10_refresh.json") if f.is_file())
 
 
+def digest_records() -> list:
+    """Every day's results/<date>_regime-daily-digest.json on the box that may be committed. None reached GitHub from
+    2026-10-29 to 2026-12-17: nothing committed them.
+
+    What the two digest scripts write is this repository's own: the heat numbers, daemon names and states, counts of
+    cron runs by job name (no prompt and no delivery target), headings of research/log.md, the last recover record's
+    outcome, and write_result's stamp. But a model runs the job, and the files from before write_daily_digest.py
+    (2026-11-22) carry no stamp, so one that neither script stamped stays on the box: what it holds is unknown. So does
+    one that cannot be read, and one that holds a key's value, which is a FAIL step."""
+    out = []
+    for f in sorted((ROOT / "results").glob(f"*{DIGEST}")):
+        try:
+            text = f.read_text()
+            stamp = json.loads(text).get("provenance")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if not isinstance(stamp, dict) or stamp.get("script") not in DIGEST_WRITERS:
+            continue
+        if redact(text) != text:
+            record("digest_record", False, f"results/{f.name} holds the value of a key in {ENV}; not committed, tell "
+                   "the owner")
+            continue
+        out.append(f"results/{f.name}")
+    return out
+
+
 def commit_research(label: str, pe: str | None) -> None:
-    """Commit only the files this run wrote, and an earlier day's l10 record (ops/python_path is box state and is
-    never committed)."""
+    """Commit only the files this run wrote, an earlier day's l10 record and the digest's records (ops/python_path is
+    box state and is never committed)."""
     today = datetime.now(timezone.utc).date().isoformat()
-    mine = [m for m in research_files(today) if (ROOT / m).exists()]
-    mine += [m for m in l10_records() if m not in mine]
+    mine = [m for m in research_files(today) if (ROOT / m).exists() and not m.endswith(DIGEST)]
+    mine += [m for m in l10_records() + digest_records() if m not in mine]
     if mine:
         git(ROOT, "add", "-f", "--", *mine)
         if git(ROOT, "diff", "--cached", "--name-only", "--", *mine).stdout.strip():

@@ -168,7 +168,10 @@ Two kinds, in ops/cron/:
   writes into Hermes's scripts folder, so a merged change takes effect with the next pull. They keep the box
   supervised and refreshed while the model's credit is out (2026-12-15: a day of jobs was lost that way).
 - Model jobs: regime-research (08:00 and 20:00 UTC, not paused) and regime-daily-digest. Their prompts are installed
-  verbatim. An installed prompt that still says $(cat ops/python_path) is an old one.
+  verbatim. An installed prompt that still says $(cat ops/python_path) is an old one. The digest's record,
+  results/<date>_regime-daily-digest.json, goes to GitHub with the next recover run, at the latest the next day's
+  06:35 refresh. Once that day's recover record is there and the day before's digest is not, the digest did not run
+  its script (a record no committed script stamped stays on the box).
 The hourly job posts only what hourly_health.py marks POST, so a quiet channel means nothing changed.
 
 ## The model's credit runs out

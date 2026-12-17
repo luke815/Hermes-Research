@@ -14,7 +14,7 @@ ran older code.
 2. Code that arrives after the daemons were restarted (the push-time merge) is a FAIL code_after_push naming the
    commits, the files and the code of the daemons the next run restarts, and the SUMMARY line and exit code say so.
 3. results/<date>_l10_refresh.json, which the N10 notice cites, is committed with the record, an earlier day's left
-   behind too, and is box-owned.
+   behind too, and is box-owned. So is results/<date>_regime-daily-digest.json, when a committed script wrote it.
 
 No network and no vendor call: git runs only in temporary repositories, and os.execve is mocked except in the one
 test that execs a second python to check the lock.
@@ -575,6 +575,60 @@ class TheL10RecordIsCommitted(Repo):
         import repair_git
         for path in recover.l10_records():
             self.assertTrue(repair_git.owned(path, repair_git.box_owned("research")), path)
+
+
+class TheDigestRecordIsCommitted(Repo):
+    """results/<date>_regime-daily-digest.json had not reached GitHub since 2026-10-29, so nothing outside the box could
+    see whether the 07:30 digest ran."""
+
+    def digest(self, day, script="scripts/write_daily_digest.py", **payload):
+        path = self.repo / "results" / f"{day}_regime-daily-digest.json"
+        path.write_text(json.dumps({"job": "regime-daily-digest", **payload,
+                                    **({"provenance": {"script": script}} if script else {})}))
+        return f"results/{path.name}"
+
+    def committed(self):
+        return sorted(git(self.repo, "show", "--name-only", "--format=", "HEAD").split())
+
+    def test_research_files_and_box_owned_name_it(self):
+        import repair_git
+        path = "results/2026-12-18_regime-daily-digest.json"
+        self.assertIn(path, recover.research_files("2026-12-18"))
+        self.assertTrue(repair_git.owned(path, repair_git.box_owned("research")))
+
+    def test_the_days_left_behind_go_with_the_days_own(self):
+        # the digest runs at 07:30, after the 06:35 refresh: what a run finds is usually the day before's
+        today = recover.datetime.now(recover.timezone.utc).date().isoformat()
+        paths = [self.digest("2026-12-01"), self.digest("2026-12-08", "scripts/record_daily_digest.py"),
+                 self.digest(today)]
+        (self.repo / "results" / f"{today}_recover.json").write_text("{}\n")
+        recover.commit_research("recover refresh", "2026-12-16")
+        self.assertEqual(self.committed(), sorted(paths + [f"results/{today}_recover.json"]))
+        head = self.head()
+        recover.commit_research("recover refresh", "2026-12-16")
+        self.assertEqual(self.head(), head)  # committed and unchanged: no second commit
+
+    def test_one_no_script_wrote_stays_on_the_box(self):
+        today = recover.datetime.now(recover.timezone.utc).date().isoformat()
+        self.digest("2026-11-12", script=None, note="written by hand")
+        self.digest("2026-11-13", script="scripts/other.py")
+        self.digest(today, script=None)  # today's is in research_files, and is held to the same
+        (self.repo / "results" / "2026-12-02_regime-daily-digest.json").write_text('{"job": "regi')  # cut short
+        (self.repo / "results" / "2026-12-03_regime-daily-digest.json").write_text("[]")
+        good = self.digest("2026-12-04")
+        recover.commit_research("recover refresh", "2026-12-16")
+        self.assertEqual(self.committed(), [good])
+        self.assertEqual(recover.STEPS, [])
+
+    def test_one_that_holds_a_key_is_a_fail_and_is_not_committed(self):
+        head = self.head()
+        self.digest("2026-12-04", tested_last_day="pull with ghp_notarealtoken0123")
+        with mock.patch.object(recover, "env_values", return_value={"GITHUB_TOKEN": "ghp_notarealtoken0123"}):
+            recover.commit_research("recover refresh", "2026-12-16")
+        self.assertEqual(self.head(), head)
+        self.assertEqual([(s["step"], s["ok"]) for s in recover.STEPS], [("digest_record", False)])
+        self.assertIn("results/2026-12-04_regime-daily-digest.json holds the value of a key", recover.STEPS[0]["detail"])
+        self.assertNotIn("notarealtoken", json.dumps(recover.STEPS))
 
 
 class ARelaunchedRunIsOneRunInTheLog(unittest.TestCase):
