@@ -225,7 +225,8 @@ class Freeze(unittest.TestCase):
         day = (pd.Timestamp("2026-05-30"), "C001USDT")
         hole = changed(self.bars, close=lambda f: f.loc.__setitem__(day, np.nan))
         quiet = changed(self.bars, volume_usd=lambda f: f.loc.__setitem__(day, 0.0))
-        for got, want in ((hole, "daily bars it has to have are not on file"), (quiet, "it did not trade on every day it has to have")):
+        for got, want in ((hole, "daily bars it has to have are not on file"),
+                          (quiet, "it did not trade on every day it has to have")):
             self.assertEqual(target(got, MONDAY, ["C001", "C002"], ["C003"]).got["dropped"],
                              [{"symbol": "C001", "side": "long", "reason": want}])
 
@@ -468,7 +469,8 @@ class Missing(unittest.TestCase):
         desk = held(self.bars, [self.one, self.two], "2026-06-04")
         before = copy.deepcopy(desk)
         for hours in (9, 30):
-            self.assertEqual(desk.advance(part, at("2026-06-08", hours), missed), "not on file yet for 2026-06-04: C001, C003, C005")
+            self.assertEqual(desk.advance(part, at("2026-06-08", hours), missed),
+                             "not on file yet for 2026-06-04: C001, C003, C005")
         self.assertEqual((desk.nav, desk.positions, desk.trades), (before.nav, before.positions, before.trades))
         held(self.bars, None, "2026-06-12", desk=desk)
         clean = held(self.bars, [self.one, self.two], "2026-06-12")
@@ -507,10 +509,10 @@ class Missing(unittest.TestCase):
             if stop:
                 weeks[0].config["brake_pct"] = 1e-6
             desk = held(got, weeks, "2026-06-11")
-            rate = {(r["symbol"], r["kind"] == "entry"): r["rate_bps"] for r in desk.trades if r["symbol"] in ("C001", "C004")}
-            self.assertEqual({k: round(v, 9) for k, v in rate.items()},
-                             {("C001", True): 30, ("C004", True): 15, **({} if stop else {("C001", False): 15, ("C004", False): 30})}
-                             if not stop else {("C001", True): 30, ("C004", True): 15, ("C001", False): 30, ("C004", False): 15})
+            rate = {(r["symbol"], r["kind"] == "entry"): round(r["rate_bps"], 9) for r in desk.trades}
+            self.assertEqual((rate["C001", True], rate["C004", True]), (30, 15))
+            # the brake's exit comes after four days, when the months' medians have not turned yet
+            self.assertEqual((rate["C001", False], rate["C004", False]), (30, 15) if stop else (15, 30))
 
     def test_late_funding_is_waited_for_charged_and_replaced(self):
         gone = self.edit("funding", "2026-06-05", "C001USDT", np.nan)
@@ -1163,7 +1165,8 @@ class Runner(unittest.TestCase):
         frames = ("close", "high", "low", "volume_usd", "funding")
         for names, first, last in ((late, MONDAY, MONDAY), (late, "2026-05-28", MONDAY), (late, "2026-05-27", "2026-05-30"),
                                    (late, "2026-04-20", "2026-04-27"), (none, "2026-05-27", "2026-05-30")):
-            hole = lambda f: f.loc.__setitem__((slice(pd.Timestamp(first), pd.Timestamp(last)), names), np.nan)  # noqa: E731, B023
+            days = slice(pd.Timestamp(first), pd.Timestamp(last))
+            hole = lambda f: f.loc.__setitem__((days, names), np.nan)  # noqa: E731, B023
             self.box.panel(changed(self.bars, **dict.fromkeys(frames, hole)))
             for hours in (2, 7, 23):
                 code, said = self.box.run(at("2026-06-02", hours), done=last != MONDAY)
@@ -1179,9 +1182,8 @@ class Runner(unittest.TestCase):
         self.start()
         self.box.run(at("2026-06-08"))
         self.box.list("2026-06-08", ["C001"], ["C002"])
-        real = ls.load
-        self.box.panel(changed(self.bars, close=lambda f: f.loc.__setitem__((pd.Timestamp("2026-06-08"), ["C005USDT", "C009USDT"]),
-                                                                            np.nan)))
+        real, gone = ls.load, (pd.Timestamp("2026-06-08"), ["C005USDT", "C009USDT"])
+        self.box.panel(changed(self.bars, close=lambda f: f.loc.__setitem__(gone, np.nan)))
 
         def load(*a, **kw):
             got = real(*a, **kw)
@@ -1218,7 +1220,7 @@ class Runner(unittest.TestCase):
             box.run(at("2026-06-02"))
             got = self.squeeze(factor, gap)
             box.panel(got)
-            loaded = ls.load(box.root, json.loads(box.read("research/outside/ls2_classes.json")), history=False, today="2026-06-10")
+            loaded = ls.load(box.root, json.loads(box.read("research/outside/ls2_classes.json")), False, "2026-06-10")
             self.assertIn("C004USDT__life2", loaded.close.columns)  # the case this is about
             for n in range(3, 11):
                 self.assertEqual(box.run(at(f"2026-06-{n:02d}"))[0], 75 if n == 9 else 0)  # no list on the 9th
@@ -1264,8 +1266,9 @@ class Runner(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             clean = os.path.join(folder, "clean")
             shutil.copytree(self.box.root, clean)
-            self.box.write("research/outside/ls2_classes.json", json.dumps(
-                {"exclude": {"BTC": "the hedge", "ETH": "a benchmark", "C001": "a stablecoin after all"}, "left_out": {"C004USDT": "a broken file"}}))
+            self.box.write("research/outside/ls2_classes.json", json.dumps({
+                "exclude": {"BTC": "the hedge", "ETH": "a benchmark", "C001": "a stablecoin after all"},
+                "left_out": {"C004USDT": "a broken file"}}))
             self.box.write("data/binance_listings.csv", "symbol,underlying_type\n" + "".join(
                 f"{c},{'EQUITY' if c == 'C009USDT' else 'COIN'}\n" for c in self.bars.close.columns))
             rows = [["C001", "C002"], ["C004", "C005"]]
@@ -1292,7 +1295,8 @@ class Runner(unittest.TestCase):
         note = ("The desk is switched off in ops/desk.json, so no new list is taken. What is held or sized already runs to its "
                 "exit.")
         self.box.list("2026-06-08", ["C001"], ["C002"])
-        for day, status in (("2026-06-02", "waiting"), ("2026-06-03", "running"), ("2026-06-09", "running"), ("2026-06-10", "flat")):
+        for day, status in (("2026-06-02", "waiting"), ("2026-06-03", "running"), ("2026-06-09", "running"),
+                            ("2026-06-10", "flat")):
             self.assertEqual(self.box.run(at(day))[0], 0)
             key = self.box.key()
             self.assertEqual((key["status"], note in key["notes"]), (status, status != "flat"), day)
@@ -1556,8 +1560,8 @@ class Score(unittest.TestCase):
             key = self.box.key()
             self.assertEqual((key["status"], key["rule"], key["as_of"], len(key["positions"])),
                              ("running", "LS2_THREE", "2026-06-08", 4))
-            self.assertRegex(key["notes"][0], "^The LS2 score record cannot be used .* no new list is taken until it is back as it "
-                                              "was written\\.$")
+            self.assertTrue(key["notes"][0].startswith(f"The LS2 score record cannot be used ({why}"), key["notes"])
+            self.assertTrue(key["notes"][0].endswith("): no new list is taken until it is back as it was written."))
             self.assertEqual(os.listdir(os.path.join(self.box.root, "results", "desk_targets")), ["2026-06-01.json"])
             for name in gone:
                 self.box.write(name, kept[name].decode())

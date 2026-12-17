@@ -60,7 +60,8 @@ class Together(unittest.TestCase):
 
     # ---- the box
     def write(self, name, payload, script="ls2_run.py", **kw):
-        return results_io.write_result(name, payload, argv0=os.path.join(self.root, "scripts", script), **{"root": self.root, **kw})
+        return results_io.write_result(name, payload, argv0=os.path.join(self.root, "scripts", script),
+                                       **{"root": self.root, **kw})
 
     def study(self, stage, now):
         out = io.StringIO()
@@ -97,7 +98,8 @@ class Together(unittest.TestCase):
             last = frame.iloc[-1]
             late = pd.DataFrame({"date": more.strftime("%Y-%m-%d"), "close": last["close"] * steps})
             late = late.assign(high=late["close"] * 1.02, low=late["close"] * 0.98, volume_usd=last["volume_usd"],
-                               volume_base=last["volume_usd"] / late["close"], funding_rate=1e-4 * (1 + len(name) % 3), oi_usd=1.0)
+                               volume_base=last["volume_usd"] / late["close"], oi_usd=1.0,
+                               funding_rate=1e-4 * rng.integers(-3, 4))
             late.loc[late["date"] == unpaid, "funding_rate"] = np.nan
             pd.concat([frame, late]).to_csv(os.path.join(folder, name), index=False)
         os.makedirs(os.path.join(self.root, "ops"), exist_ok=True)
@@ -158,7 +160,8 @@ class Together(unittest.TestCase):
             self.assertEqual((code, "FROZEN" in said), (0, day in ("2026-12-29", "2027-01-05")), said)
         self.assertEqual(self.made, 3)  # twice on the first Tuesday, once on the last
         key = self.key("desk")
-        self.assertEqual((key["status"], key["as_of"], key["live"]["weeks"], key["live"]["missed"]), ("running", "2027-01-05", 2, 0))
+        self.assertEqual((key["status"], key["as_of"], key["live"]["weeks"], key["live"]["missed"]),
+                         ("running", "2027-01-05", 2, 0))
         self.assertEqual((misfits(key, DESK), misfits(self.key("ls2"), LS2)), ([], []))
         self.assertEqual(self.key("ls2")["held_by_desk"], "three")
 
@@ -194,7 +197,8 @@ class Together(unittest.TestCase):
             book = books[at.t]
             want = ls.week(bars, at.t, book.w, book.h, at.risk["beta"])
             mine = booked[booked["week"] == f"{at.t:%Y-%m-%d}"]
-            for part, columns in (("price", ["price_pct"]), ("funding", ["funding_pct"]), ("charges", ["missing_pct", "settled_pct"])):
+            for part, columns in (("price", ["price_pct"]), ("funding", ["funding_pct"]),
+                                  ("charges", ["missing_pct", "settled_pct"])):
                 self.assertAlmostEqual(mine[columns].astype(float).to_numpy().sum(), 10 * want[part].sum(), delta=1e-8)
 
     def test_a_record_that_is_lost_or_unverified_stops_both(self):
@@ -231,8 +235,8 @@ class Together(unittest.TestCase):
         for folder in ("regime_tester", "scripts", "research/outside"):
             shutil.copytree(os.path.join(REPO, folder), os.path.join(root, folder), ignore=shutil.ignore_patterns("__pycache__"))
         for rule in dk.BOOKS:
-            self.assertRegex(dr.make_list(root, rule), r"^ls2_run\.py exit 75: SUMMARY ls2 week \d{4}-\d\d-\d\d: waiting: no score "
-                                                       r"record, so no LS2 book is on the desk$")
+            self.assertRegex(dr.make_list(root, rule), r"^ls2_run\.py exit 75: SUMMARY ls2 week \d{4}-\d\d-\d\d: waiting: "
+                                                       r"no score record, so no LS2 book is on the desk$")
         got = subprocess.run([sys.executable, "scripts/desk_run.py", "--help"], cwd=root, capture_output=True, text=True)
         self.assertEqual(got.returncode, 0, got.stderr)
 
