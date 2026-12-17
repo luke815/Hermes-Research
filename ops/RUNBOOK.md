@@ -161,12 +161,46 @@ Two kinds, in ops/cron/:
 - No-agent jobs (no model, no tokens; since 2026-12-16): regime-hourly (every hour at :40), regime-daily-refresh
   (06:35 UTC) and regime-supervise (every 5 minutes, since 2026-12-17: restarts dead daemons within five minutes of
   a box restart, and posts only when one was dead or the box restarted, the same dead list at most once in six
-  hours). Each runs a committed script in ops/cron/scripts/ through a stub that scripts/install_cron_scripts.sh
+  hours) and regime-alerts (every 15 minutes, since 2026-12-17: see "Intraday alerts" below). Each runs a committed
+  script in ops/cron/scripts/ through a stub that scripts/install_cron_scripts.sh
   writes into Hermes's scripts folder, so a merged change takes effect with the next pull. They keep the box
   supervised and refreshed while the model's credit is out (2026-12-15: a day of jobs was lost that way).
 - Model jobs: regime-research (08:00 and 20:00 UTC, not paused) and regime-daily-digest. Their prompts are installed
   verbatim. An installed prompt that still says $(cat ops/python_path) is an old one.
 The hourly job posts only what hourly_health.py marks POST, so a quiet channel means nothing changed.
+
+## Intraday alerts
+regime-alerts-script (ops/cron/regime-alerts.md) runs scripts/intraday_alerts.py every 15 minutes and posts a line only
+when something crossed a threshold. The thresholds are in ops/alerts.json, committed config: the owner changes them
+through a pull request (say which number and to what), never by an edit on the box; each run reads the file, so a merged
+change applies from the next run after recover merges it. A key left out takes the script's default.
+- Positions (position_step_pct, 10): the open week of results/ls_ledger.csv, entered at the close of the row after the
+  week's Monday (that bar closes at 00:00 UTC two days after the Monday) and held to the close of the row eight days
+  after it. Each name posts when its move since the entry close, with the P&L sign (a short up 10% is -10%), passes
+  the next 10% step beyond the furthest posted this week on that side of zero. A step posts once a week; a move back
+  inside it posts nothing. Before the entry close the list is pending and nothing is alerted. LATE rows are not
+  positions. A new week starts its steps from zero.
+- Basket (basket_step_pct, 5): mean move of the longs minus mean move of the shorts since entry, the same steps.
+- Risk card (risk_dial_change, 0.05): dashboard/keys/risk.json's state differs from the one last posted, or its dial
+  moved 0.05 from the dial last posted. The card is built each morning, so this posts after the morning build. The
+  first run records the card and posts nothing.
+- BTC watch (btc_watch, true): live BTC past the level at which the card's btc_vs_200d input (the mean of the previous
+  199 closes) or weekly_band input (the band of the last closed weeks) flips at today's close, with the state the
+  card's rules and five-day hysteresis would give, the other inputs held. Labelled "provisional, decided at the close":
+  the card is only rebuilt the next morning. Once per day, input and flag, plus one line if price goes back. Off from
+  00:00 UTC until the morning build, when the panel does not have yesterday's row yet. A state change the hysteresis
+  releases without a price crossing is not watched; the next morning's risk line reports it.
+- Marks (marks_max_age_min, 20): data/intraday/marks.json, written by the live daemon every five minutes from the call
+  it already makes. Older marks are not used: one STALE line, at most once every six hours (notice_every_hours), and
+  no position or BTC alert until they are fresh. A STALE line means the live daemon is down or failing: the supervise
+  job restarts it; if STALE repeats, post `sh scripts/py scripts/box_report.py --only daemons` and the tail of
+  ops/logs/live.log.
+- NOTE lines name what the week cannot watch: a name with no live mark (not listed on Binance futures), no entry row
+  on data/panel_xs 8 hours after the entry close (entry_grace_hours), or a mark more than 3 times off the entry
+  (mark_sanity_ratio: another contract). Once a week per name.
+- At most 8 lines a run (max_lines); past that, 7 and "+N more: ...". The state is ops/alerts_state.json (box-local);
+  `sh scripts/py scripts/intraday_alerts.py --dry-run` prints what a run would post and saves nothing. Never edit or
+  delete the state file to re-post an alert: a deleted state re-posts every step already passed this week.
 
 ## The model's credit runs out
 The no-agent jobs go on: daemons are restarted within five minutes and the data refreshes daily. Research and the digest

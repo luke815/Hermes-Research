@@ -6,7 +6,8 @@ hourly_health.py's POST line without the word POST, nothing on QUIET, and a cras
 regime_daily_refresh.sh prints recover.py --background's one line. install_cron_scripts.sh writes stubs that run them.
 regime_supervise.sh (2026-12-17, every 5 minutes) prints procmgr supervise's line only when a daemon was dead or the
 box restarted, and the same dead list at most once in six hours; its tests run under sh and, where it is installed,
-dash (the box's /bin/sh).
+dash (the box's /bin/sh). regime_alerts.sh (2026-12-17, every 15 minutes) prints intraday_alerts.py's POST lines
+without the word POST, nothing when there are none, and a crash line at most once in six hours.
 """
 
 import os
@@ -20,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HOURLY = ROOT / "ops" / "cron" / "scripts" / "regime_hourly.sh"
 DAILY = ROOT / "ops" / "cron" / "scripts" / "regime_daily_refresh.sh"
 SUPERVISE = ROOT / "ops" / "cron" / "scripts" / "regime_supervise.sh"
+ALERTS = ROOT / "ops" / "cron" / "scripts" / "regime_alerts.sh"
 INSTALL = ROOT / "scripts" / "install_cron_scripts.sh"
 SHELLS = ["sh"] + (["dash"] if shutil.which("dash") else [])
 
@@ -210,6 +212,53 @@ class Wrappers(unittest.TestCase):
                                      "by=cron-supervise args=scripts/procmgr.py supervise\n"))
 
 
+    def test_alerts_posts_the_post_lines_only(self):
+        out = ("/x/pandas/core/frame.py:1: FutureWarning: something\n"
+               "POST ALERT long RIVER +12.4% since entry 2026-12-15 (step +10%)\n"
+               "POST ALERT basket spread -5.2% since entry 2026-12-15 (step -5%; longs -3.1%, shorts +2.1%)\n"
+               "END regime_alerts lines=2 week=2026-12-14 pending=none marks_age_min=1.0 risk=neutral\n")
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                self.fake_py(out)
+                self.assertEqual(self.run_script(ALERTS, shell), (0, "ALERT long RIVER +12.4% since entry 2026-12-15 "
+                                 "(step +10%)\nALERT basket spread -5.2% since entry 2026-12-15 (step -5%; longs -3.1%, "
+                                 "shorts +2.1%)\n"))
+                self.fake_py("END regime_alerts lines=0 week=2026-12-14 pending=none marks_age_min=2.0 risk=neutral\n")
+                self.assertEqual(self.run_script(ALERTS, shell), (0, ""))
+
+    def test_alerts_posts_a_crash_once_in_six_hours(self):
+        state = self.repo / "ops" / "alerts_last_crash"
+        crash = "POST ALERT long X +10.0%\nTraceback (most recent call last):\n  File x\nValueError: bad\n\n"
+        held = ("FAIL regime_alerts: ops/alerts_state.json not written (OSError: [Errno 28] No space left on device); "
+                "nothing posted, alerts held\n")
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                (self.repo / "ops").mkdir(exist_ok=True)
+                state.unlink(missing_ok=True)
+                self.fake_py(crash, 1)
+                self.assertEqual(self.run_script(ALERTS, shell), (0, "regime_alerts crashed: ValueError: bad\n"))
+                self.assertEqual(self.run_script(ALERTS, shell), (0, ""))  # the same crash 15 minutes later
+                at, line = state.read_text().splitlines()
+                state.write_text(f"{int(at) - 6 * 3600}\n{line}\n")
+                self.assertEqual(self.run_script(ALERTS, shell), (0, "regime_alerts crashed: ValueError: bad\n"))
+                self.fake_py(held)  # no END: the alerts are held, and that is posted
+                self.assertEqual(self.run_script(ALERTS, shell), (0, "regime_alerts crashed: " + held))
+                self.fake_py("", 137)
+                self.assertEqual(self.run_script(ALERTS, shell), (0, "regime_alerts crashed: no output, exit 137\n"))
+                self.fake_py("END regime_alerts lines=0\nTraceback (most recent call last):\nOSError: x\n", 1)
+                self.assertEqual(self.run_script(ALERTS, shell), (0, "regime_alerts crashed: OSError: x\n"))
+
+    def test_alerts_runs_the_alerts_script_and_says_a_missing_repo(self):
+        (self.repo / "scripts" / "py").write_text('#!/bin/sh\necho "POST args=$*"\necho "END regime_alerts lines=1"\n')
+        env = dict(os.environ, HERMES_REPO=str(Path(self.tmp.name) / "nope"))
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                self.assertEqual(self.run_script(ALERTS, shell), (0, "args=scripts/intraday_alerts.py\n"))
+                p = subprocess.run([shell, str(ALERTS)], capture_output=True, text=True, env=env, timeout=30)
+                self.assertEqual((p.returncode, p.stdout),
+                                 (0, f"regime-alerts: {Path(self.tmp.name) / 'nope'} is missing\n"))
+
+
 class Install(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -227,11 +276,11 @@ class Install(unittest.TestCase):
         home = self.data / ".hermes"
         p = self.run_install(home)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        for name in ("regime_hourly.sh", "regime_daily_refresh.sh", "regime_supervise.sh"):
+        for name in ("regime_hourly.sh", "regime_daily_refresh.sh", "regime_supervise.sh", "regime_alerts.sh"):
             stub = home / "scripts" / name
             self.assertTrue(os.access(stub, os.X_OK))
             self.assertIn(f"exec sh '{ROOT}/ops/cron/scripts/{name}' \"$@\"", stub.read_text())
-        self.assertEqual(p.stdout.count("OK   install_cron_scripts"), 3)
+        self.assertEqual(p.stdout.count("OK   install_cron_scripts"), 4)
         self.assertEqual([f.name for f in (home / "scripts").iterdir() if f.name.startswith(".")], [])
         self.assertEqual(self.run_install(home).returncode, 0)  # idempotent
 
