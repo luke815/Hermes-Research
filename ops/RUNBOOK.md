@@ -159,14 +159,51 @@ directories; FAIL at 80 percent. Pruning is the owner's decision: post the list,
 ## The scheduled jobs
 Two kinds, in ops/cron/:
 - No-agent jobs (no model, no tokens; since 2026-12-16): regime-hourly (every hour at :40), regime-daily-refresh
-  (06:35 UTC) and regime-supervise (every 5 minutes, since 2026-12-17: restarts dead daemons within five minutes of
-  a box restart, and posts only when one was dead or the box restarted, the same dead list at most once in six
-  hours). Each runs a committed script in ops/cron/scripts/ through a stub that scripts/install_cron_scripts.sh
-  writes into Hermes's scripts folder, so a merged change takes effect with the next pull. They keep the box
-  supervised and refreshed while the model's credit is out (2026-12-15: a day of jobs was lost that way).
-- Model jobs: regime-research (08:00 and 20:00 UTC, not paused) and regime-daily-digest. Their prompts are installed
-  verbatim. An installed prompt that still says $(cat ops/python_path) is an old one.
+  (06:35 UTC), regime-inbox (every 3 minutes, see "The GitHub inbox") and regime-supervise (every 5 minutes, since
+  2026-12-17: restarts dead daemons within five minutes of a box restart, and posts only when one was dead or the box
+  restarted, the same dead list at most once in six hours). Each runs a committed script in ops/cron/scripts/ through a
+  stub that scripts/install_cron_scripts.sh writes into Hermes's scripts folder, so a merged change takes effect with
+  the next pull. They keep the box supervised and refreshed while the model's credit is out (2026-12-15: a day of jobs
+  was lost that way).
+- Model jobs: regime-research (08:00 and 20:00 UTC, not paused), regime-daily-digest, and regime-inbox-ask, which a gate
+  script keeps asleep until a question was merged. Their prompts are installed verbatim. An installed prompt that still
+  says $(cat ops/python_path) is an old one.
 The hourly job posts only what hourly_health.py marks POST, so a quiet channel means nothing changed.
+
+## The GitHub inbox
+Since 2026-12-17 an instruction can come as a file: the owner merges a pull request that adds inbox/<id>.md, the job
+regime-inbox picks it up within about 3 minutes, and the answer is outbox/<id>.md on GitHub with one line in Telegram.
+Format and allowed commands: inbox/README.md. Jobs and their lines: ops/cron/regime-inbox.md.
+    sh scripts/py scripts/inbox_run.py --status    # read only: every item this box took, and how it ended
+- Never write, edit or push a file in inbox/ or outbox/ on the box. An item that did not come by a pull request merged on
+  GitHub is refused, and an answer goes out only through scripts/outbox_write.py.
+- "refused: it came to main in <commit>, which is not a pull request merged on GitHub": the reason follows. A squash or
+  rebase merge reads like that too: open the item again with a new id and use "Create a merge commit".
+- "refused: ... signed with key <id>, which is not GitHub's key on file": GitHub changed its signing key. Nothing on the
+  box is wrong; the key in scripts/github_signature.py is replaced by a pull request.
+- "interrupted": the box restarted or the process was killed. Nothing is repeated. outbox/<id>.md names the command that
+  was cut off; check what it left behind, then the owner side opens a new item.
+- "the answer is not on GitHub yet": the job ended and its answer is safe in ops/inbox_state/<id>/final.md. Each pass
+  tries again. If it lasts, recover.py's push step says why GitHub refuses.
+- ops/inbox_state/ is the record of what was taken. Do not delete from it. An item whose record is gone is still not run
+  twice, because its outbox file was on main, but one that was cut off then cannot say how far it got.
+- ops/logs/inbox.log has the workers' errors. recover.lock is held for a few seconds around each fetch and push, with
+  ops/locks/inbox_git.lock beside it; recover.py and the scheduler wait that out.
+What git proves about an item, and what it does not:
+- Proven: GitHub itself made the merge that brought the file. Every commit GitHub makes carries its signature, checked
+  against the key in the repository; the name "GitHub <noreply@github.com>" alone proves nothing, since any git can write
+  it, and is not trusted. Also proven: the merge has two parents, the file came to main once and is unchanged, and the
+  pull request it names exists and is what it brought (refs/pull/<n>/head, which GitHub keeps and nobody can push to).
+- Not proven: who pressed the button. GitHub signs a merge asked for through its API in the same way. Whoever holds a
+  token that may open and merge pull requests here can approve an item, and the box holds a token (GITHUB_TOKEN; what it
+  may do is only visible on GitHub). The checks stop a model from writing itself an instruction by a push, by mistake or
+  under a forged name. They do not stop one that sets out to use the token against GitHub's API, or that edits these
+  scripts in the box's checkout. The box can also push to a branch, so a merge approves what the pull request holds at
+  that moment: look at its files before merging.
+- To close the first, the owner can give the box a fine-grained token for these two repositories with Contents read and
+  write and no Pull requests permission: it then cannot open a pull request, so no item of its own can pass. It could
+  still merge one that Claude opened and the owner has not looked at, through the API's branch merge.
+- The list of commands limits what a merged file can do. It is no fence around the model, which has a shell of its own.
 
 ## The model's credit runs out
 The no-agent jobs go on: daemons are restarted within five minutes and the data refreshes daily. Research and the digest

@@ -29,7 +29,7 @@ inside "$dir" || { echo "FAIL install_cron_scripts: $dir is outside $root; not w
 { mkdir -p "$dir" && inside "$dir"; } || { echo "FAIL install_cron_scripts: cannot create $dir under $root"; exit 1; }
 q=$(printf '%s\n' "$repo" | sed "s/'/'\\\\''/g")  # single-quoted in the stub: a space or a quote in the path is kept
 status=0
-for name in regime_hourly.sh regime_daily_refresh.sh regime_supervise.sh; do
+for name in regime_hourly.sh regime_daily_refresh.sh regime_supervise.sh regime_inbox.sh regime_inbox_ask.sh; do
   tmp="$dir/.$name.$$"
   if printf '%s\n' '#!/bin/sh' "HERMES_REPO=\${HERMES_REPO:-'$q'}; export HERMES_REPO" \
       "exec sh '$q/ops/cron/scripts/$name' \"\$@\"" > "$tmp" && chmod 755 "$tmp" && mv -f "$tmp" "$dir/$name"; then

@@ -975,9 +975,31 @@ def adopt_lock(fd, path: Path):
         return None
 
 
+INBOX_LOCK = "inbox_git.lock"
+INBOX_HOLD = 60  # seconds to wait out the inbox: it holds recover.lock for one fetch or one push
+
+
+def inbox_holds_lock() -> bool:
+    """The GitHub inbox (scripts/inbox_lib.py git_lock, since 2026-12-17) holds recover.lock, for the seconds a fetch
+    or a push takes. It holds ops/locks/inbox_git.lock around that, so whoever finds recover.lock taken can tell. A
+    recover started in those seconds would otherwise end with 'another recover is running', and the daily refresh
+    be lost for a day."""
+    import fcntl
+    path = ROOT / "ops" / "locks" / INBOX_LOCK
+    if not path.exists():
+        return False
+    with open(path, "a+") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return True
+    return False
+
+
 def take_lock(wait: float = 0, inherited=None):
     """One recover at a time: the hourly catch-up and the daily refresh must not run the pullers twice at once.
     wait: seconds to keep trying before giving up (a background child, which starts just after its parent let go).
+    While the holder is the inbox, it is waited out for INBOX_HOLD seconds whatever wait says.
     inherited: the fd of the lock a re-launch handed over (adopt_lock); the file is opened anew only without one."""
     import fcntl
     path = ROOT / "ops" / "locks" / "recover.lock"
@@ -987,15 +1009,21 @@ def take_lock(wait: float = 0, inherited=None):
         if held is not None:
             return held
     fh = open(path, "a+")
-    until = time.monotonic() + wait
+    start = time.monotonic()
+    again = False  # tried once more since the inbox was last seen to hold it: it may have let go between two looks
     while True:
         try:
             fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return fh  # held until the process exits
         except OSError:
-            if time.monotonic() >= until:
-                fh.close()
-                return None
+            waited, brief = time.monotonic() - start, inbox_holds_lock()
+            if waited >= max(wait, INBOX_HOLD if brief else 0):
+                if brief or again:
+                    fh.close()
+                    return None
+                again = True
+                continue
+            again = False
             time.sleep(1)
 
 

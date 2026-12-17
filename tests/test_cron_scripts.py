@@ -227,11 +227,14 @@ class Install(unittest.TestCase):
         home = self.data / ".hermes"
         p = self.run_install(home)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        for name in ("regime_hourly.sh", "regime_daily_refresh.sh", "regime_supervise.sh"):
+        names = ("regime_hourly.sh", "regime_daily_refresh.sh", "regime_supervise.sh", "regime_inbox.sh",
+                 "regime_inbox_ask.sh")
+        for name in names:
+            self.assertTrue((ROOT / "ops" / "cron" / "scripts" / name).is_file())
             stub = home / "scripts" / name
             self.assertTrue(os.access(stub, os.X_OK))
             self.assertIn(f"exec sh '{ROOT}/ops/cron/scripts/{name}' \"$@\"", stub.read_text())
-        self.assertEqual(p.stdout.count("OK   install_cron_scripts"), 3)
+        self.assertEqual(p.stdout.count("OK   install_cron_scripts"), len(names))
         self.assertEqual([f.name for f in (home / "scripts").iterdir() if f.name.startswith(".")], [])
         self.assertEqual(self.run_install(home).returncode, 0)  # idempotent
 
