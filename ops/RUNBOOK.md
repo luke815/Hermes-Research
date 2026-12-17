@@ -45,7 +45,10 @@ PYTHONUSERBASE, HOME, user site), and is committed again with the push results o
   use it. It is posted once when it changes. basis_btc and basis_eth come from laevitas_refresh.py (recover's
   laevitas step and the 05:35 slot), which extends them into data/raw/basis_<asset>_v.json. When its guard refuses
   the vendor's rows it writes nothing, prints a line naming the series and the reason, and exits 3: a laevitas FAIL
-  that is not retried, because the same rows come back. Report that line to the owner; do not pull by hand.
+  that is not retried, because the same rows come back. Report that line to the owner; do not pull by hand. It never
+  rewrites a saved day: a line '<stem>: kept the saved row on N overlap days the vendor now reports differently' is a
+  vendor revision it did not take, and a 'restated' or 'filled' line names days it wrote that held another quantity
+  or nothing. Both are history changes: post them to the owner. results/<date>_l10_refresh.json lists every day.
 - GitHub behind or ahead: merged, never reset or forced. A conflict is aborted and reported, except on
   dashboard/data.json, where the box's freshly built copy wins.
 - Push rejected: the repo is merged with GitHub once and pushed again.
