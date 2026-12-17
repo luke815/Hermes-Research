@@ -41,7 +41,7 @@ def main():
     recover = load(os.path.join(RESULTS, "2026-12-17_recover.json"))
     ls_board = load(os.path.join(ROOT, "dashboard", "keys", "ls_board.json"))
     ls_step = next(step for step in recover["steps"] if step["step"] == "ls_board")
-    rows = ls_board.get("rows") or ls_board.get("names") or []
+    rows = (ls_board.get("longs") or []) + (ls_board.get("shorts") or [])
     rs7_rows = sum(1 for row in rows if isinstance(row, dict) and row.get("rs7") is not None)
     history = ls_board.get("history") or {}
     payload = {
