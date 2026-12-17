@@ -56,6 +56,21 @@ def percentile(series, window=PCT_WINDOW, minimum=PCT_MIN):
     return pd.Series(out, index=series.index)
 
 
+def weekly_band(close):
+    """The band each daily bar is read against: lo and hi of the 20-week SMA and 21-week EMA, on close's index.
+
+    Weeks close on Sunday, and the band at bar t uses only weeks already
+    closed, so the close at t never moves the band at t. Split out of
+    weekly_position on 2026-12-17 so scripts/intraday_alerts.py reads the
+    same two numbers the card's weekly_band input is decided against.
+    """
+    weekly = close.resample("W-SUN").last().dropna()
+    sma = weekly.rolling(20).mean()
+    ema = weekly.ewm(span=21, adjust=False).mean()
+    band = pd.DataFrame({"lo": np.minimum(sma, ema), "hi": np.maximum(sma, ema)})
+    return band.shift(1).reindex(close.index, method="ffill")
+
+
 def weekly_position(close):
     """Where daily price sits against the 20-week SMA and 21-week EMA.
 
@@ -64,11 +79,7 @@ def weekly_position(close):
     Returns position (above, inside, below), the distance to the band edge
     in percent, and the weeks since the last cross of either edge.
     """
-    weekly = close.resample("W-SUN").last().dropna()
-    sma = weekly.rolling(20).mean()
-    ema = weekly.ewm(span=21, adjust=False).mean()
-    band = pd.DataFrame({"lo": np.minimum(sma, ema), "hi": np.maximum(sma, ema)})
-    band = band.shift(1).reindex(close.index, method="ffill")
+    band = weekly_band(close)
     position = pd.Series(np.nan, index=close.index, dtype="object")
     known = band["hi"].notna() & close.notna()
     position[known & (close > band["hi"])] = "above"
