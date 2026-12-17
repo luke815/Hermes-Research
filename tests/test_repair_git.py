@@ -177,6 +177,31 @@ class RepairGit(unittest.TestCase):
                          [f"results/{day}_recover.json", f"results/{day}_risk_daily.json"])
         self.assertEqual(self.push().returncode, 0)
 
+    def test_an_older_inbox_answer_is_not_committed_over_githubs(self):
+        # with the head commit unreadable there is no merge base, so the box's older copy of outbox/<id>.md counts as a
+        # change of its own; committed again it would put 'running' back over the answer on GitHub
+        answer, seed = "outbox/2026-12-17-01-x.md", self.base / "seed"
+        for status in ("running", "done"):
+            (seed / "outbox").mkdir(exist_ok=True)
+            (seed / answer).write_text(f"status: {status}\n")
+            sh(seed, "add", "outbox")
+            sh(seed, "commit", "-q", "-m", f"inbox: {status}")
+            sh(seed, "push", "-q", "origin", "HEAD:main")
+            if status == "running":
+                sh(self.box, "pull", "-q", "origin", "main")
+        (self.box / "results").mkdir()
+        (self.box / "results" / "2026-12-17_recover.json").write_text("{}\n")
+        sh(self.box, "add", "results")
+        sh(self.box, "commit", "-q", "-m", "recover: record")
+        head = sh(self.box, "rev-parse", "HEAD")
+        empty(Path(sh(self.box, "rev-parse", "--absolute-git-dir")) / "objects" / head[:2] / head[2:])
+        with mock.patch.object(recover, "ROOT", self.box):
+            ok, out = self.run_repair("research")
+        self.assertTrue(ok, out)
+        self.assertIn("reset:research", out)
+        self.assertEqual(sh(self.box, "diff", "--name-only", "origin/main", "HEAD"), "results/2026-12-17_recover.json")
+        self.assertEqual((self.box / answer).read_text(), "status: done\n")
+
     def test_unpushed_work_in_another_file_is_not_reset(self):
         (self.box / "index.html").write_text("<html>work</html>\n")
         (self.box / "data.json").write_text('{"panel_end": "2026-12-13"}\n')

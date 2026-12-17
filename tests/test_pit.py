@@ -48,6 +48,21 @@ class UniverseTests(unittest.TestCase):
         late = listed_on(universe, "2025-01-01")
         self.assertEqual(set(late["symbol"]), {"BTCUSDT", "SOL"})
 
+    def test_each_venue_is_cut_at_its_own_newest_day(self):
+        # universe_refresh moves the Binance file every day; the other two stay where they were pulled
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        _write(tmp.name, "binance_span.csv", [
+            {"symbol": "BTCUSDT", "first": "2021-01-01", "last": "2026-12-16", "days": 100},
+            {"symbol": "BNXUSDT", "first": "2021-01-01", "last": "2025-03-17", "days": 100},
+        ])
+        _write(tmp.name, "bybit_span.csv", [
+            {"symbol": "ETHUSDT", "first": "2021-06-01", "last": "2026-11-02", "days": 100, "stopped": 0},
+            {"symbol": "OLDUSDT", "first": "2021-06-01", "last": "2024-01-01", "days": 100, "stopped": 1},
+        ])
+        universe = span_rows(tmp.name).set_index("symbol")
+        self.assertEqual(universe["delisted"].to_dict(), {"BTCUSDT": 0, "BNXUSDT": 1, "ETHUSDT": 0, "OLDUSDT": 1})
+
     def test_delisted_names_are_counted_per_date(self):
         universe = span_rows()
         counts = delisted_by_date(universe)

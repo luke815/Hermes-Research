@@ -5,6 +5,8 @@ copy exits on the lock. The health check reads heartbeats and the hosted files
 and posts to Telegram when the set of problems changes, plus one daily list.
 
 Jobs, UTC:
+  04:10  Binance universe refresh: settled perps retired, new coin perps added (exit 3, a listing that failed or a
+         guard that refused, writes nothing and is tried again like any failure)
   05:30  Coinalyze refresh (refresh_coinalyze.py --deadline 780); exit 75, work
          left, closes the slot: recover's catch-up retries it, not this loop
   05:35  laevitas refresh; exit 3, a guard refusing the vendor's daily rows, closes
@@ -14,9 +16,16 @@ Jobs, UTC:
   06:40  derivatives key from the raw store
   06:45  heat_stats key from the panel (exit 3, panel stale, counts as ran)
   06:50  risk state and dial (scripts/score_r2.py)
-  06:51  macro pull (exit 2, a source stale and reported, counts as ran)
+  06:51  macro pull (exit 2, a source failed but its last file is recent, counts as ran; exit 3, a series is stale, is
+         reported and not run again: the pull retries each series itself)
   every hour at :15  hourly store backfill for the relative-strength board
   every hour at :25  refill of interior holes in data/panel_xs (time-boxed; idle once filled)
+  every hour at :35  funding_rate on data/panel_xs rows without it (time-boxed; idle once current; exit 3, a guard
+                     refusing a name's page, closes the slot as a failure, and every run exits 3 while the refusal
+                     stands, a run that waits for panel_append included; the health check names each refused name)
+  every hour at :45, but 05-07  the long daily store data/panel_xs_long (time-boxed; idle between weekly rounds; exit 3,
+                     a listing or a name refused, closes the slot as a failure, on every run while the refusal stands,
+                     and the health check names each, as for panel_xs_funding)
   every hour at :05  health check
 
 A daily job may start from its minute until 120 minutes later, the same UTC
@@ -24,12 +33,15 @@ day, so one long job ahead of it does not cost it the day. A slot gets at most
 3 attempts, at least 5 minutes apart. A script that is missing, exits outside
 its ok_codes or times out is recorded as a failure and reported by the health
 check until a clean run replaces it; a daily window that closes without a
-clean run gets a final record saying so. book_composite.py is not in the repo,
-so the book-marks job is off until it is.
+clean run gets a final record saying so, which counts as a failure unless the
+job has no record of an earlier day: a job merged in the afternoon has not
+missed its morning. book_composite.py is not in the repo, so the book-marks job
+is off until it is.
 
 Usage: python3 scripts/scheduler.py
 """
 
+import glob
 import json
 import os
 import re
@@ -50,8 +62,14 @@ COUNTER = os.path.join(ROOT, "results", "sweeps", "counter.json")
 STATUS = os.path.join(ROOT, "ops", "sweep_status")
 
 # ok_codes: exits that count as a clean run (default [0]). done_codes: exits that close the slot for the day
-# although the run is not clean. args: appended to the script, run under the same PY and ENV.
+# although the run is not clean. args: appended to the script, run under the same PY and ENV. standing: a JSON file the
+# script keeps of what a done code is about, {name: {"why", "since"}}; the health check posts each name on its own.
+# notices: such a file of names a clean run leaves for the owner to decide on, posted likewise whatever the exit was.
+# not_hours: the UTC hours an hourly job leaves out.
 JOBS = [
+    # after panel_append's day (done about 00:45), so yesterday's zero-volume bars are there to confirm a settled name
+    {"name": "universe_refresh", "at": "04:10", "script": "scripts/universe_refresh.py",
+     "notices": "ops/universe_relisted.json"},
     {"name": "daily_refresh", "at": "05:30", "script": "scripts/refresh_coinalyze.py",
      "args": ["--deadline", "780"], "timeout": 900, "done_codes": [75]},
     # exit 3: a guard refused the vendor's daily basis, funding or vol rows (backlog N10); the same rows come back, so
@@ -62,16 +80,31 @@ JOBS = [
     {"name": "derivatives_key", "at": "06:40", "script": "scripts/build_derivatives_key.py"},
     {"name": "heat_stats", "at": "06:45", "script": "scripts/build_heat_stats.py", "ok_codes": [0, 3]},
     {"name": "risk_state", "at": "06:50", "script": "scripts/score_r2.py"},
-    {"name": "macro_pull", "at": "06:51", "script": "scripts/macro_pull.py", "timeout": 600, "ok_codes": [0, 2]},
+    {"name": "macro_pull", "at": "06:51", "script": "scripts/macro_pull.py", "timeout": 600, "ok_codes": [0, 2],
+     "done_codes": [3]},
     {"name": "intraday_backfill", "at": ":15", "script": "scripts/backfill_intraday.py", "timeout": 900},
     # the 2026-11-29..12-08 hole in data/panel_xs (backlog N0e): a few hours of runs, then a read of the files an hour
     {"name": "refill_panel_xs", "at": ":25", "script": "scripts/refill_panel_xs.py", "args": ["--max-seconds", "420"],
      "timeout": 900, "ok_codes": [0, 75]},  # 420 s of new holes, then room for the last call's waits
+    # funding_rate on the live data/panel_xs rows, which no committed writer extended after the 2026-11-20 A1 swap:
+    # most liquid names first, idle once each file reaches yesterday. Exit 3 is a guard refusing a name's page: the
+    # hour's slot closes on it, still a failure in the health check until a clean run. The script exits 3 on every run
+    # while a refusal stands, the 00:35 wait for panel_append included: failed_jobs reads the job's last record, and
+    # a clean wait would post the refusal as cleared at 01:05 and as new again at 02:05
+    {"name": "panel_xs_funding", "at": ":35", "script": "scripts/panel_xs_funding.py", "args": ["--max-seconds", "420"],
+     "timeout": 900, "ok_codes": [0, 75], "done_codes": [3], "standing": "ops/panel_xs_funding_refused.json"},
+    # every USDT perp from its first day, for studies (2026-12-17): its own call allowances, last of the hour, and not
+    # while the 05:30 to 07:00 pulls run. 420 s, then room for the chunk of files in flight. Exit 3 as above: on every
+    # run while a name stands refused, so a round that goes on past it, or is idle, does not read as 'cleared'
+    {"name": "panel_xs_long", "at": ":45", "script": "scripts/panel_xs_long.py", "args": ["--max-seconds", "420"],
+     "timeout": 900, "ok_codes": [0, 75], "done_codes": [3], "not_hours": (5, 6, 7),
+     "standing": "ops/panel_xs_long_refused.json"},
     {"name": "health", "at": ":05", "script": None},
 ]
 WINDOW_MIN = 120  # a daily job may start from its minute until this many minutes later, same UTC day
 MAX_ATTEMPTS = 3
 RETRY_GAP_MIN = 5
+LOOK_BACK_H = 24  # hours back the health check looks for an hourly job's last record
 
 
 def hourly(job):
@@ -106,7 +139,7 @@ def due(job, now):
     second fire.
     """
     if hourly(job):
-        return now.strftime("%M") >= job["at"][1:]
+        return now.hour not in job.get("not_hours", ()) and now.strftime("%M") >= job["at"][1:]
     start, end = window(job)
     return start <= now.hour * 60 + now.minute < end
 
@@ -235,6 +268,9 @@ def close_window(job, now):
     the record's path that is not this slot's record is left alone:
     laevitas_snapshot.py writes its own result under the same name, and a run
     of it outside the scheduler is not ours to replace with 'not run'.
+
+    A job without a record of any earlier day was not here when its window was
+    open, so its first closed window is recorded as skipped, not as a failure.
     """
     rec = read_record(job, now)
     if rec is None and os.path.exists(record_path(job, now)):
@@ -246,6 +282,8 @@ def close_window(job, now):
     if rec is None:
         rec = {"job": job["name"], "slot": slot_key(job, now), "ran_at": None, "attempts": 0, "last_attempt": None,
                "result": {"exit": None, "ok": False, "tail": f"not run: window {span} closed without an attempt"}}
+        if not glob.glob(os.path.join(RESULTS, f"????-??-??_{job['name']}.json")):
+            rec["result"].update(ok=True, skipped="first day")
     tries = rec.get("attempts", 1)
     rec = {**rec, "final": f"window {span} closed " + (f"after {tries} attempt(s) without a clean run" if tries
                                                        else "without an attempt"),
@@ -259,17 +297,31 @@ PULLERS = ("scripts/refresh_coinalyze.py", "scripts/laevitas_refresh.py", "scrip
 
 def recover_running():
     """True while scripts/recover.py holds ops/locks/recover.lock: it runs the same pullers, and two at once double
-    the vendor calls and hit the rate limit."""
+    the vendor calls and hit the rate limit. The GitHub inbox holds the same lock for the seconds of a fetch or a push,
+    with ops/locks/inbox_git.lock around it: that is waited out (a minute at most), since a slot skipped for it would be
+    closed as if a recover had pulled."""
     import fcntl
-    path = os.path.join(ROOT, "ops", "locks", "recover.lock")
-    if not os.path.exists(path):
+    locks = os.path.join(ROOT, "ops", "locks")
+
+    def taken(name):
+        path = os.path.join(locks, name)
+        if not os.path.exists(path):
+            return False
+        with open(path, "a+") as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return True
+            fcntl.flock(fh, fcntl.LOCK_UN)
         return False
-    with open(path, "a+") as fh:
-        try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+
+    until = time.monotonic() + 60
+    while taken("recover.lock"):
+        if not taken("inbox_git.lock"):
+            return taken("recover.lock")  # looked at again: the inbox may have let go of both in between
+        if time.monotonic() >= until:
             return True
-        fcntl.flock(fh, fcntl.LOCK_UN)
+        time.sleep(1)
     return False
 
 
@@ -290,23 +342,62 @@ def run_script(script, timeout=600, args=(), ok_codes=(0,)):
     return {"exit": proc.returncode, "ok": proc.returncode in ok_codes, "tail": (proc.stdout + proc.stderr)[-300:]}
 
 
+STANDING_SHOWN = 10  # refused names with a line of their own; past it one more line counts the rest
+
+
+def name_lines(job, field, word):
+    """[line] for the names in the JSON file job[field] names, {name: {"why", "since"}}, the oldest first."""
+    names = load(os.path.join(ROOT, job[field])) if job.get(field) else None
+    rows = sorted((str(v.get("since")), name, str(v.get("why"))) for name, v in names.items()
+                  if isinstance(v, dict)) if isinstance(names, dict) else []
+    return [f"{job['name']}: {name} {word} since {since}: {why[:120]}" for since, name, why in rows]
+
+
+def standing_lines(job):
+    """One line per name in the job's standing file, the oldest first, so a name refused later is a new line after them.
+
+    One key for the whole job hid a second refusal while the first stood, and the post never said which name."""
+    lines = name_lines(job, "standing", "refused")
+    if len(lines) > STANDING_SHOWN:
+        more = f"{job['name']}: more names refused: {len(lines) - STANDING_SHOWN}, see {job['standing']}"
+        lines = lines[:STANDING_SHOWN] + [more]
+    return lines
+
+
+def owner_notices():
+    """One line per name a clean run left for the owner to decide on. All of them: they are sorted by a date that says
+    nothing about when the name came up, so a cut could hide the new one."""
+    return [line for job in JOBS for line in name_lines(job, "notices", "relisted")]
+
+
+def last_hourly(job, now):
+    """An hourly job's record of the previous hour, or of the last hour before it that has one.
+
+    An hour without a record is one the job left out (not_hours) or that a long job ahead of it took, not a clean run:
+    read as one, a failure that went on was posted as cleared and, hours later, as new."""
+    records = (read_record(job, now - timedelta(hours=back)) for back in range(1, LOOK_BACK_H + 1))
+    return next((rec for rec in records if rec is not None), None)
+
+
 def failed_jobs(now):
-    """Jobs whose latest settled slot did not finish cleanly, one line each.
+    """Jobs whose latest settled slot did not finish cleanly, one line each, or one per name of standing_lines when
+    the run closed on a done code; any other failure of that job has its own line beside them.
 
     A daily job is read from its latest record (today's, else yesterday's
     before today's first attempt) and stays reported until a clean run
     replaces it, so a failure is one standing line instead of one that
     appeared at 07:05 and was gone at 08:05. An hourly job is read from the
     previous hour: at :05 the current hour's :15 record does not exist yet, so
-    reading it hid every intraday_backfill failure. Each line starts with the
-    job name, which problem_key turns into '<job>: failed'.
+    reading it hid every intraday_backfill failure. An hour that had no slot is
+    passed over (last_hourly). Each line starts with the job name, which
+    problem_key turns into '<job>: failed'.
     """
     out = []
     for job in JOBS:
         if job["script"] is None:
             continue
         if hourly(job):
-            rec = read_record(job, now - timedelta(hours=1))
+            rec = last_hourly(job, now)
         else:
             rec = read_record(job, now) or read_record(job, now - timedelta(days=1))
         if rec is None:
@@ -314,8 +405,11 @@ def failed_jobs(now):
         result = rec.get("result", {})
         if clean(job, result):
             continue
-        how = rec.get("final") or f"{rec.get('attempts', 1)} attempt(s)"
-        out.append(f"{job['name']}: exit {result.get('exit')}, {how}: {str(result.get('tail', ''))[-120:]}")
+        standing = standing_lines(job)
+        if not standing or result.get("exit") not in job.get("done_codes", ()):
+            how = rec.get("final") or f"{rec.get('attempts', 1)} attempt(s)"
+            out.append(f"{job['name']}: exit {result.get('exit')}, {how}: {str(result.get('tail', ''))[-120:]}")
+        out.extend(standing)
     return out
 
 
@@ -441,6 +535,7 @@ def health(now):
         "live": (os.path.join(ROOT, "ops", "live_heartbeat"), 900),
     }
     problems.extend(failed_jobs(now))
+    problems.extend(owner_notices())
     for name, (path, limit) in heartbeats.items():
         try:
             data = json.loads(open(path).read())
@@ -479,7 +574,9 @@ def problem_key(line):
     """The stable part of a problem line: what decides whether it is new, standing or cleared."""
     for job in JOBS:
         if job["script"] is not None and line.startswith(job["name"] + ": "):
-            return job["name"] + ": failed"
+            named = re.match(r"(\S+|more names) (refused|relisted)(?= since |: )", line[len(job["name"]) + 2:])
+            kept = named and job.get("standing" if named[2] == "refused" else "notices")
+            return f"{job['name']}: {named[0] if kept else 'failed'}"
     for pattern, repl in VOLATILE:
         line = pattern.sub(repl, line)
     return line

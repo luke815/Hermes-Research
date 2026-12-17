@@ -374,21 +374,21 @@ class MacroPull(unittest.TestCase):
             p.stop()
         self.tmp.cleanup()
 
-    def fake_fetch(self, fail=()):
-        def fetch(url, path, timeout=120, tries=3):
-            name = os.path.basename(path)
-            if name in fail:
-                self.mp.FAILED.append(f"{name}: URLError: stubbed")
-                if not os.path.exists(path):
-                    return False
-            if name.endswith(".csv"):
-                Path(path).write_text("observation_date,V\n2026-11-30,1.5\n2026-12-02,2.5\n")
-            else:
-                Path(path).write_text(json.dumps([{"date": str(int(pd.Timestamp(d, tz="UTC").timestamp())),
-                                                   "totalCirculating": {"peggedUSD": 1e9}}
-                                                  for d in ("2026-12-01", "2026-12-02", "2026-12-03")]))
-            return True
-        return fetch
+    TODAY = date(2026, 12, 3)
+
+    def fake_pull(self, fail=()):
+        def pull(names):
+            for name in names:
+                path = Path(self.mp.path_of(name))
+                if name in fail:
+                    self.mp.FAILED.append(f"{name}: URLError: stubbed")
+                elif path.suffix == ".csv":
+                    path.write_text(f"observation_date,{name}\n2026-11-30,1.5\n2026-12-02,2.5\n")
+                else:
+                    path.write_text(json.dumps([{"date": str(int(pd.Timestamp(d, tz="UTC").timestamp())),
+                                                 "totalCirculating": {"peggedUSD": 1e9}}
+                                                for d in ("2026-12-01", "2026-12-02", "2026-12-03")]))
+        return pull
 
     def test_no_utcnow(self):
         tree = ast.parse((REPO / "scripts" / "macro_pull.py").read_text())
@@ -401,34 +401,34 @@ class MacroPull(unittest.TestCase):
         # run with exit 1, and recover reported macro as failed every day (2026-12-08 to 12-10)
         def refuse(*_a, **_k):
             raise SystemExit("data/macro: no manifest")
-        with mock.patch.object(self.mp, "fetch", self.fake_fetch()), mock.patch.object(self.mp, "declare_writes", refuse), \
+        with mock.patch.object(self.mp, "pull", self.fake_pull()), mock.patch.object(self.mp, "declare_writes", refuse), \
                 redirect_stdout(io.StringIO()) as out:
             with self.assertRaises(SystemExit) as stop:
-                self.mp.main()
+                self.mp.main(self.TODAY)
         self.assertEqual(stop.exception.code, 2)
         self.assertIn("data_guard: data/macro: no manifest", out.getvalue())
         self.assertEqual(json.loads(self.dash.read_text())["series"]["macro_dxy"], [1.5, 2.5, 2.5])
 
     def test_all_fresh_exits_zero_and_stamps_the_dashboard(self):
-        with mock.patch.object(self.mp, "fetch", self.fake_fetch()), redirect_stdout(io.StringIO()):
-            self.mp.main()  # returns: exit 0
+        with mock.patch.object(self.mp, "pull", self.fake_pull()), redirect_stdout(io.StringIO()):
+            self.mp.main(self.TODAY)  # returns: exit 0
         dash = json.loads(self.dash.read_text())
         self.assertEqual(dash["series"]["macro_dxy"], [1.5, 2.5, 2.5])
         self.assertTrue(dash["meta"]["as_of"]["macro"].endswith("Z"))
         self.assertEqual(dash["series"]["macro_stable_supply"], [2e9, 2e9, 2e9])
 
-    def test_one_stale_source_exits_two(self):
+    def test_one_failed_source_exits_two(self):
         os.makedirs(self.mp.OUT)
-        Path(self.mp.OUT, "VIXCLS.csv").write_text("observation_date,V\n2026-11-30,20\n")
-        with mock.patch.object(self.mp, "fetch", self.fake_fetch(fail=("VIXCLS.csv",))), redirect_stdout(io.StringIO()):
+        Path(self.mp.OUT, "VIXCLS.csv").write_text("observation_date,VIXCLS\n2026-11-30,20\n")
+        with mock.patch.object(self.mp, "pull", self.fake_pull(fail=("VIXCLS",))), redirect_stdout(io.StringIO()):
             with self.assertRaises(SystemExit) as stop:
-                self.mp.main()
+                self.mp.main(self.TODAY)
         self.assertEqual(stop.exception.code, 2)
 
     def test_a_download_cut_short_keeps_yesterdays_file(self):
         os.makedirs(self.mp.OUT)
         path = os.path.join(self.mp.OUT, "DGS10.csv")
-        Path(path).write_text("observation_date,DGS10\n2026-12-01,4.1\n")
+        Path(path).write_text("observation_date,DGS10\n2026-11-28,4.1\n")
         body = ("observation_date,DGS10\n" + "".join(f"2026-11-{d:02d},4.{d}\n" for d in range(1, 30))).encode()
 
         class Response(io.BytesIO):
@@ -441,11 +441,13 @@ class MacroPull(unittest.TestCase):
         with mock.patch.object(self.mp.urllib.request, "urlopen", side_effect=lambda req, timeout: Response(body)), \
                 mock.patch.object(self.mp.time, "sleep"):
             with mock.patch.object(self.mp.os, "fsync", side_effect=OSError(28, "No space left on device")):
-                self.assertTrue(self.mp.fetch("https://example.invalid/x", path))  # the old file is still usable
-            self.assertEqual(Path(path).read_text(), "observation_date,DGS10\n2026-12-01,4.1\n")
+                self.mp.pull(["DGS10"])
+                self.assertEqual(self.mp.saved("DGS10").iloc[-1], 4.1)  # the old file is still usable
+            self.assertEqual(Path(path).read_text(), "observation_date,DGS10\n2026-11-28,4.1\n")
             self.assertEqual(os.listdir(self.mp.OUT), ["DGS10.csv"])  # no tmp left behind
             self.assertEqual(len(self.mp.FAILED), 1)
-            self.assertTrue(self.mp.fetch("https://example.invalid/x", path))
+            self.mp.pull(["DGS10"])
+            self.assertEqual(len(self.mp.FAILED), 1)
         self.assertEqual(Path(path).read_bytes(), body)
         self.assertEqual(os.listdir(self.mp.OUT), ["DGS10.csv"])
 
@@ -608,7 +610,7 @@ class LsBoardDatedReadings(unittest.TestCase):
         c = oi["C"]
         self.assertAlmostEqual(sig.loc["C", "oi_chg30"], c.iloc[-1] / c.iloc[-31] - 1)
         self.assertEqual(sig.loc["C", "oi_date"], day(-1))
-        # the rule's filter is unchanged: the percentile reads the last value it has, as before
+        # fund_pct stays the third column; its 3-day age cut (2026-12-17) is tested in tests/test_ls_funding_age.py
         self.assertEqual(list(sig.columns[:3]), ["rs30", "rs7", "fund_pct"])
 
     def test_a_carried_oi_change_is_still_thirty_days_and_its_base_is_never_carried(self):

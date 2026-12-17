@@ -565,7 +565,7 @@ class RefreshRunsContractC8(unittest.TestCase):
         self.assertEqual(by["panel"][1][1:], ["-m", "regime_tester.panel"])
         self.assertTrue(by["heat"][1][-1].endswith("rebuild_dashboard.py"))
         self.assertEqual(tuple(by["heat_stats"][2]["ok_codes"]), (0, 3))
-        self.assertEqual(tuple(by["macro"][2]["ok_codes"]), (0, 2))
+        self.assertEqual(tuple(by["macro"][2]["ok_codes"]), (0, 2))  # 3, a stale series, is a FAIL
         self.assertEqual(tuple(by["ls_board"][2].get("ok_codes", (0,))), (0,))
         self.assertEqual(by["ls_board"][1][-2:], ["--mode", "xs"])
         # breadth and the risk card are rebuilt every morning; a refusal (exit 3) is a FAIL, never an OK
@@ -609,21 +609,30 @@ class RefreshRunsContractC8(unittest.TestCase):
         self.assertEqual(ran[-3:], ["internals.py", "build_risk.py", "--no-push"])
 
     def test_every_daemon_on_changed_code_is_restarted(self):
+        # stale_code is procmgr's and means the code changed (tests/test_code_since.py): the supervisor and the
+        # scheduler are no exception since 2026-12-17, so panel_append's row (only results changed) and theirs on
+        # such a day restart nothing
         import recover
         rows = [{"name": "supervisor", "alive": True, "stale_code": True, "version": "a1"},
                 {"name": "scheduler", "alive": True, "stale_code": True, "version": "a1"},
                 {"name": "live", "alive": True, "stale_code": True, "version": "a1"},
-                {"name": "panel_append", "alive": True, "stale_code": True, "version": "b2"},
+                {"name": "panel_append", "alive": True, "stale_code": False, "version": "b2"},
                 {"name": "sweep_xs", "alive": False, "stale_code": True, "version": "a1", "disabled": True},
                 {"name": "high_low", "alive": True, "stale_code": False, "version": "c3"}]
         status = mock.Mock(stdout="\n".join(json.dumps(r) for r in rows), returncode=0)
         names = []
         with mock.patch.object(recover, "run", side_effect=lambda name, cmd, **kw: names.append(name)), \
                 mock.patch.object(recover.subprocess, "run", return_value=status), \
-                mock.patch.object(recover, "code_changed", side_effect=lambda v: v == "a1"), \
                 mock.patch.object(recover, "record"):
             recover.supervise()
         self.assertEqual(names, ["supervise", "restart:supervisor", "restart:scheduler", "restart:live"])
+        names.clear()
+        status.stdout = "\n".join(json.dumps({**r, "stale_code": False}) for r in rows)
+        with mock.patch.object(recover, "run", side_effect=lambda name, cmd, **kw: names.append(name)), \
+                mock.patch.object(recover.subprocess, "run", return_value=status), \
+                mock.patch.object(recover, "record"):
+            recover.supervise()
+        self.assertEqual(names, ["supervise"])
 
     def test_panel_end_more_than_two_days_old_is_a_fail(self):
         import recover
@@ -747,9 +756,10 @@ class HourlyHealthNeedsNoPandasToStart(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, "scripts"))
             os.makedirs(os.path.join(tmp, "ops"))
-            with open(os.path.join(root, "scripts", "recover.py")) as src, \
-                    open(os.path.join(tmp, "scripts", "recover.py"), "w") as dst:
-                dst.write(src.read())
+            for name in ("recover.py", "code_since.py"):  # recover.py imports the second from beside itself
+                with open(os.path.join(root, "scripts", name)) as src, \
+                        open(os.path.join(tmp, "scripts", name), "w") as dst:
+                    dst.write(src.read())
             with mock.patch.object(hh, "ROOT", pathlib.Path(tmp)), \
                     mock.patch.dict(os.environ, {"HERMES_ROOT": tmp, "HERMES_PY": sys.executable,
                                                  "HERMES_DATA_ROOT": tmp}):
@@ -891,7 +901,7 @@ class LauncherFindsAWorkingPython(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, "scripts"))
             os.makedirs(os.path.join(tmp, "ops"))
-            for name in ("py", "recover.py"):
+            for name in ("py", "recover.py", "code_since.py"):
                 with open(os.path.join(root, "scripts", name)) as src, \
                         open(os.path.join(tmp, "scripts", name), "w") as dst:
                     dst.write(src.read())

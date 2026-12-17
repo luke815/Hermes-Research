@@ -52,6 +52,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import code_since  # beside this file, stdlib only: whether code changed between two commits, procmgr's rule too
+
 ROOT = Path(os.environ.get("HERMES_ROOT", "/opt/data/workspace/regime-tester"))
 ENV = Path(os.environ.get("HERMES_ENV", "/opt/data/.env"))
 DATA_ROOT = Path(os.environ.get("HERMES_DATA_ROOT", "/opt/data"))
@@ -59,6 +61,7 @@ DASH = ROOT / "dashboard"
 REMOTES = {"research": "https://github.com/luke815/Hermes-Research.git",
            "dashboard": "https://github.com/luke815/Hermes-Dashboard-1.git"}
 KEYS = ("GITHUB_TOKEN", "COINALYZE_API_KEY", "LAEVITAS_API_KEY")
+REDACTED = (*KEYS, "TELEGRAM_BOT_TOKEN")  # masked in every line and record; recover itself needs only KEYS
 REG = ROOT / "ops" / "daemons.json"
 DEFAULT_REG = ROOT / "ops" / "daemons.default.json"
 MAX_PANEL_AGE = 2  # days; the same bound as hourly_health.MAX_AGE
@@ -188,10 +191,11 @@ def ensure_interpreter() -> tuple:
 
 # ---------------------------------------------------------------- secrets
 def env_values() -> dict:
-    """Values of the known keys, from the process env first, then /opt/data/.env. Used only for redaction and auth."""
+    """Values of the REDACTED names, from the process env first, then /opt/data/.env. Used only for redaction and
+    auth."""
     out = {}
     lines = ENV.read_text().splitlines() if ENV.exists() else []
-    for name in KEYS:
+    for name in REDACTED:
         if os.environ.get(name):
             out[name] = os.environ[name]
             continue
@@ -288,11 +292,11 @@ def git(repo: Path, *args: str, auth: bool = False, timeout: int = 300,
 
 
 BOX_LOCAL = ("ops/python_path",)  # box state, gitignored; a checkout that still tracks one stops tracking it here
-# The repository's Python: this script, what it imports in-process (push.py, env_token.py, repair_git.py,
-# regime_tester/results_io.py) and every script and daemon it starts. A process keeps the code it loaded, so a merge
-# that changes any of it leaves this run, and each daemon, on the old code until it starts again. scripts/py is not
-# here: a re-launch execs this interpreter directly, so a new launcher takes effect at the next run anyway.
-CODE = ("scripts/*.py", "regime_tester/*.py")
+# The repository's Python: this script, what it imports in-process (code_since.py, push.py, env_token.py,
+# repair_git.py, regime_tester/results_io.py) and every script and daemon it starts. A process keeps the code it loaded,
+# so a merge that changes any of it leaves this run, and each daemon, on the old code until it starts again. scripts/py
+# is not here: a re-launch execs this interpreter directly, so a new launcher takes effect at the next run anyway.
+CODE = code_since.CODE
 
 
 def head(repo: Path | None = None) -> str:
@@ -303,8 +307,7 @@ def head(repo: Path | None = None) -> str:
 
 def code_files(old: str, new: str) -> list | None:
     """The files under CODE that differ between two commits of the research checkout; None when git cannot say."""
-    r = git(ROOT, "diff", "--name-only", old, new, "--", *CODE)
-    return [ln for ln in r.stdout.splitlines() if ln.strip()] if r.returncode == 0 else None
+    return code_since.code_files(ROOT, old, new)
 
 
 def untrack_box_local(repo: Path) -> None:
@@ -355,9 +358,60 @@ def untrack_box_local(repo: Path) -> None:
             Path(scratch).unlink(missing_ok=True)
 
 
+OUTBOX = ":(glob)outbox/[0-9]*.md"  # the inbox's answers (scripts/inbox_lib.py), README.md aside
+ITEMS = ":(glob)inbox/[0-9]*.md"  # and its items, which come by a merged pull request only
+
+
+def restore_outbox() -> list:
+    """Put every outbox/<id>.md that was written by hand in the research checkout back to HEAD's copy, or away when HEAD
+    has none, and return their names. Answers are published straight to GitHub's main and come here by a merge only. A
+    model that writes its answer into that file (2026-12-17, found in review) leaves an edit that makes git refuse every
+    later merge of main, so no merged pull request would reach the box. What was written is kept in
+    ops/inbox_state/strays/. Nothing is touched while a merge is open: its own new answers look the same.
+    The same for an inbox/<id>.md drafted or edited here, once it is in the way: GitHub's main has another one under that
+    name, or it is staged. A draft that stops no merge stays where it is."""
+    if git(ROOT, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
+        return []
+    r = git(ROOT, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", OUTBOX, ITEMS)
+    paths = [rec[3:] for rec in r.stdout.split("\0") if rec and (
+        rec[3:].startswith("outbox/") or rec[0] not in " ?"
+        or git(ROOT, "diff", "--quiet", "HEAD", "origin/main", "--", rec[3:]).returncode == 1)] if r.returncode == 0 else []
+    for path in paths:
+        full = ROOT / path
+        if full.is_file() and not full.is_symlink():
+            strays = ROOT / "ops" / "inbox_state" / "strays"
+            strays.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(full, strays / f"{full.stem}.{time.time_ns()}.md")
+        if git(ROOT, "cat-file", "-e", f"HEAD:{path}").returncode == 0:
+            git(ROOT, "checkout", "-q", "HEAD", "--", path)
+        else:
+            git(ROOT, "rm", "-q", "--cached", "-f", "--ignore-unmatch", "--", path)
+            full.unlink(missing_ok=True)
+    return paths
+
+
+def settle_conflicts(repo: Path, keep_local: tuple = ()) -> bool:
+    """After a merge of origin/main that stopped: True when every conflict could be settled without a judgement, so the
+    merge can be committed. A file in keep_local is generated here: the local build stays. An answer of the inbox
+    (OUTBOX) and an item (ITEMS) are GitHub's: a copy committed here by hand gives way."""
+    conflicts = git(repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
+    theirs = (git(repo, "diff", "--name-only", "--diff-filter=U", "--", OUTBOX, ITEMS).stdout.split()
+              if repo == ROOT else [])
+    if not conflicts or not set(conflicts) <= {*keep_local, *theirs}:
+        return False
+    for path in conflicts:
+        if path in theirs and git(repo, "cat-file", "-e", f"MERGE_HEAD:{path}").returncode != 0:
+            git(repo, "rm", "-q", "-f", "--", path)  # GitHub's main has no such file any more
+            continue
+        git(repo, "checkout", "--theirs" if path in theirs else "--ours", "--", path)
+        git(repo, "add", "--", path)
+    return True
+
+
 def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     """Fetch origin and merge origin/main. Local edits to tracked files are committed first so nothing is lost;
-    for files in keep_local a conflicting hunk keeps the local side (generated files only). A conflict aborts."""
+    for files in keep_local a conflicting hunk keeps the local side (generated files only), and the inbox's answers and
+    items are always GitHub's (restore_outbox, settle_conflicts). Any other conflict aborts."""
     if not (repo / ".git").exists():
         record(f"sync:{name}", False, f"{repo} is not a git checkout")
         return
@@ -369,8 +423,10 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     if branch != "main":
         record(f"sync:{name}", False, f"{repo} is on {branch!r}, not main; not merged")
         return
+    put_back = []
     if repo == ROOT:
         untrack_box_local(repo)
+        put_back = restore_outbox()
     dirty = [ln[3:] for ln in git(repo, "status", "--porcelain", "--untracked-files=no",
                                   "--ignore-submodules=all").stdout.splitlines() if ln.strip()]
     mine = [p for p in keep_local if p in dirty]
@@ -382,15 +438,13 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     code = [p for p in dirty if p.endswith((".py", ".sh")) or p == "scripts/py"]
     left = (f"{len(dirty)} uncommitted edits left as they were, code first: {code + [p for p in dirty if p not in code]}"
             if dirty else "uncommitted edits left as they were: none")
+    if put_back:
+        left = f"{put_back} written by hand here, put back (copies in ops/inbox_state/strays); {left}"
     behind = git(repo, "rev-list", "--count", "HEAD..origin/main").stdout.strip() or "?"
     ahead = git(repo, "rev-list", "--count", "origin/main..HEAD").stdout.strip() or "?"
     m = git(repo, "merge", "--no-edit", "origin/main")
-    if m.returncode != 0:
-        conflicts = git(repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
-        if conflicts and set(conflicts) <= set(keep_local):  # generated files only: keep the local build
-            git(repo, "checkout", "--ours", "--", *conflicts)
-            git(repo, "add", "--", *conflicts)
-            m = git(repo, "commit", "-q", "--no-edit")
+    if m.returncode != 0 and settle_conflicts(repo, keep_local):
+        m = git(repo, "commit", "-q", "--no-edit")
     if m.returncode != 0:
         conflicts = git(repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
         if git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
@@ -569,14 +623,6 @@ def check_registry() -> None:
                "procmgr.py register NAME -- CMD (the scripts are in scripts/*daemon*.py and scheduler.py), then rerun")
 
 
-def code_changed(since: str) -> bool:
-    """Daemon code (a .py under scripts/ or regime_tester/) differs between the commit a daemon started from and HEAD.
-    Unknown counts as changed. This run's own commits of results and data.json move HEAD every run, so HEAD alone
-    would restart every daemon on every run."""
-    r = git(ROOT, "diff", "--name-only", since, "HEAD", "--", *CODE)
-    return r.returncode != 0 or bool(r.stdout.strip())
-
-
 def daemon_rows() -> list:
     """procmgr status, one dict per registered daemon (lines that are not JSON skipped)."""
     p = subprocess.run(script("procmgr.py") + ["status"], cwd=str(ROOT), capture_output=True, text=True, timeout=120)
@@ -592,12 +638,11 @@ def daemon_rows() -> list:
 
 
 def restart_due(row: dict) -> bool:
-    """supervise()'s rule: a live daemon is restarted when it started on another commit (procmgr's stale_code, never
-    set for a daemon with no version file, '?') and is the supervisor or the scheduler (they import procmgr and
-    hourly_health once), or its code changed since its start (code_changed)."""
-    if not row.get("stale_code") or row.get("disabled"):
-        return False
-    return row.get("name") in ("supervisor", "scheduler") or code_changed(str(row.get("version")))
+    """supervise()'s rule: a live daemon is restarted when code changed since it started (procmgr's stale_code, from
+    code_since.stale; never set for a daemon with no version file, '?'). The supervisor and the scheduler too: until
+    2026-12-17 they were restarted whenever HEAD moved, because they import procmgr and hourly_health once, but both
+    files are in CODE, and this run's own commits of results move HEAD every time."""
+    return bool(row.get("stale_code")) and not row.get("disabled")
 
 
 def code_after_push(since: str) -> str:
@@ -662,7 +707,7 @@ def supervise() -> None:
     ok, detail, extra = daemons_step(rows)
     record("daemons", ok, detail, **extra)
     # a long-running daemon keeps the code it started with until restarted, so after a merge restart every one that
-    # started on an older commit and whose code changed since, the supervisor and the scheduler on any (restart_due)
+    # started before code changed (restart_due); a commit of results alone restarts nothing
     for r in rows:
         if restart_due(r):
             run(f"restart:{r['name']}", script("procmgr.py") + ["restart", r["name"]], timeout=120)
@@ -707,7 +752,9 @@ def refresh() -> None:
     run("data_json", script("build_data_json.py"), timeout=900)
     run("derivatives_key", script("build_derivatives_key.py"), timeout=600)
     run("heat_stats", script("build_heat_stats.py"), timeout=600, ok_codes=(0, 3))  # 3: panel stale, said above
-    run("macro", script("macro_pull.py"), timeout=900, ok_codes=(0, 2))  # 2: a source stale, reported in its tail
+    # 2: a source failed and its last good file is recent. 3: a series has had no print for more than 5 business days,
+    # a FAIL. Either way its SUMMARY, first in the detail, gives every series' last print and age
+    run("macro", script("macro_pull.py"), timeout=900, ok_codes=(0, 2))
     run("ls_board", script("alt_ls_board.py") + ["--mode", "xs"], timeout=1800)
     # the breadth key, rebuilt daily from data/panel_xs; exit 3 (no complete day, or THIN-BREADTH: fewer than half the
     # names have a full 50-day window, as after a panel_xs hole) writes nothing and is a FAIL, the last key stays
@@ -793,6 +840,14 @@ def check_git(repair: bool) -> None:
             record(f"git:{name}", ok, f"{len(empty)} empty loose object(s); repair: {how}")
 
 
+DIGEST = "_regime-daily-digest.json"
+DIGEST_WRITERS = ("scripts/write_daily_digest.py", "scripts/record_daily_digest.py")
+# Tokens known by their shape, whatever name they have in the env file: GitHub, Telegram bot, 'sk-' and 'xai-' API keys,
+# Fly.io. No ordinary word in a digest looks like one (a job name, a path, a hash and a time do not).
+TOKEN_SHAPE = re.compile(r"\b(?:gh[oprsu]|github_pat)_[A-Za-z0-9_]{16,}|(?<!\d)\d{6,}:[A-Za-z0-9_-]{30,}"
+                         r"|\b(?:sk|xai)-[A-Za-z0-9_-]{20,}|\bf[mo]\d[a-z]?_[A-Za-z0-9+/=_-]{16,}")
+
+
 def research_files(today: str) -> list:
     """The research files a run on `today` may commit. repair_git.box_owned('research') must cover every one, or a
     git repair refuses to reset over a recovery commit GitHub lacks (a test checks this)."""
@@ -801,9 +856,11 @@ def research_files(today: str) -> list:
     # results/<date>_l10_refresh.json is the record of laevitas_refresh.py (recover's laevitas step and the 05:35
     # slot, merged across the day's runs); the N10 notice cites it, so it goes to GitHub with the run's record.
     # commit_research adds an earlier day's left behind (l10_records)
+    # results/<date>_regime-daily-digest.json is the 07:30 digest's record: on GitHub it shows an outside check that the
+    # digest ran. The daily refresh is at 06:35, so the digest is usually committed by the next day's (digest_records)
     return [f"results/{today}_recover.json", f"results/{today}_ls_board.json", "results/ls_ledger.csv",
-            f"results/{today}_risk_daily.json", f"results/{today}_l10_refresh.json", "ops/daemons.default.json",
-            "reports/heat_data.json"]
+            f"results/{today}_risk_daily.json", f"results/{today}_l10_refresh.json", f"results/{today}{DIGEST}",
+            "ops/daemons.default.json", "reports/heat_data.json"]
 
 
 def l10_records() -> list:
@@ -813,12 +870,60 @@ def l10_records() -> list:
     return sorted(f"results/{f.name}" for f in (ROOT / "results").glob("*_l10_refresh.json") if f.is_file())
 
 
+def digest_records() -> list:
+    """Every day's results/<date>_regime-daily-digest.json on the box that may be committed. None reached GitHub from
+    2026-10-29 to 2026-12-17: nothing committed them.
+
+    What the two digest scripts write is this repository's own: the heat numbers, daemon names and states, counts of
+    cron runs by job name (no prompt and no delivery target), headings of research/log.md, the last recover record's
+    outcome, and write_result's stamp. But a model runs the job, so a file goes out only as a script wrote it:
+      - one that neither script stamped (all from before 2026-11-22), or that cannot be read, stays on the box;
+      - one changed since, whose payload no longer has the hash in its stamp, stays too, and a digest_record line names
+        it: an outside check would otherwise take the missing file for a digest that did not run;
+      - one that holds a secret stays and is a FAIL step. A secret is the value of a REDACTED name or anything shaped
+        like a token (TOKEN_SHAPE). A key with neither, under another name in the env file, is not recognised.
+    The hash covers the payload, not the stamp, and shows an edit, not a forgery: whoever recomputes it passes."""
+    out, changed, files = [], [], sorted((ROOT / "results").glob(f"*{DIGEST}"))
+    if not files:
+        return out
+    try:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from regime_tester.results_io import payload_sha256
+    except ImportError as exc:
+        record("digest_record", False, f"no digest committed, its hash cannot be checked: {exc}")
+        return out
+    for f in files:
+        try:
+            text = f.read_text()
+            payload = json.loads(text)
+            stamp = payload.pop("provenance", None)
+        except (OSError, ValueError, AttributeError, TypeError):  # cut short, or not an object
+            continue
+        if not isinstance(stamp, dict) or stamp.get("script") not in DIGEST_WRITERS:
+            continue
+        intact = False
+        with contextlib.suppress(ValueError):  # a NaN: write_result never writes one
+            intact = stamp.get("payload_sha256") == payload_sha256(payload)
+        if redact(text) != text or TOKEN_SHAPE.search(text):
+            record("digest_record", False, f"results/{f.name} holds a key or token (a value in {ENV}, or the shape of "
+                   "one); not committed, tell the owner")
+        elif intact:
+            out.append(f"results/{f.name}")
+        else:
+            changed.append(f.name)
+    if changed:  # not a failure of this run, and the file stays: a FAIL here would come back every day
+        record("digest_record", True, f"{len(changed)} left on the box, changed after the script wrote it: "
+               + ", ".join(reversed(changed)))
+    return out
+
+
 def commit_research(label: str, pe: str | None) -> None:
-    """Commit only the files this run wrote, and an earlier day's l10 record (ops/python_path is box state and is
-    never committed)."""
+    """Commit only the files this run wrote, an earlier day's l10 record and the digest's records (ops/python_path is
+    box state and is never committed)."""
     today = datetime.now(timezone.utc).date().isoformat()
-    mine = [m for m in research_files(today) if (ROOT / m).exists()]
-    mine += [m for m in l10_records() if m not in mine]
+    mine = [m for m in research_files(today) if (ROOT / m).exists() and not m.endswith(DIGEST)]
+    mine += [m for m in l10_records() + digest_records() if m not in mine]
     if mine:
         git(ROOT, "add", "-f", "--", *mine)
         if git(ROOT, "diff", "--cached", "--name-only", "--", *mine).stdout.strip():
@@ -975,9 +1080,31 @@ def adopt_lock(fd, path: Path):
         return None
 
 
+INBOX_LOCK = "inbox_git.lock"
+INBOX_HOLD = 60  # seconds to wait out the inbox: one hold has at most 40 s of network (inbox_lib.NET_TIMEOUT)
+
+
+def inbox_holds_lock() -> bool:
+    """The GitHub inbox (scripts/inbox_lib.py git_lock, since 2026-12-17) holds recover.lock, for the seconds a fetch
+    or a push takes. It holds ops/locks/inbox_git.lock around that, so whoever finds recover.lock taken can tell. A
+    recover started in those seconds would otherwise end with 'another recover is running', and the daily refresh
+    be lost for a day."""
+    import fcntl
+    path = ROOT / "ops" / "locks" / INBOX_LOCK
+    if not path.exists():
+        return False
+    with open(path, "a+") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return True
+    return False
+
+
 def take_lock(wait: float = 0, inherited=None):
     """One recover at a time: the hourly catch-up and the daily refresh must not run the pullers twice at once.
     wait: seconds to keep trying before giving up (a background child, which starts just after its parent let go).
+    While the holder is the inbox, it is waited out for INBOX_HOLD seconds whatever wait says.
     inherited: the fd of the lock a re-launch handed over (adopt_lock); the file is opened anew only without one."""
     import fcntl
     path = ROOT / "ops" / "locks" / "recover.lock"
@@ -987,15 +1114,21 @@ def take_lock(wait: float = 0, inherited=None):
         if held is not None:
             return held
     fh = open(path, "a+")
-    until = time.monotonic() + wait
+    start = time.monotonic()
+    again = False  # tried once more since the inbox was last seen to hold it: it may have let go between two looks
     while True:
         try:
             fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return fh  # held until the process exits
         except OSError:
-            if time.monotonic() >= until:
-                fh.close()
-                return None
+            waited, brief = time.monotonic() - start, inbox_holds_lock()
+            if waited >= max(wait, INBOX_HOLD if brief else 0):
+                if brief or again:
+                    fh.close()
+                    return None
+                again = True
+                continue
+            again = False
             time.sleep(1)
 
 

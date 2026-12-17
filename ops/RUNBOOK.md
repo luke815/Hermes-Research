@@ -28,12 +28,15 @@ pandas (PYTHONPATH set or not, PYTHONUSERBASE, HOME, user site), and is committe
 both pushes succeed.
 
 ## What the steps fix, and what they cannot
-- Daemons dead: procmgr supervise restarts everything in ops/daemons.json. A daemon whose Python code changed since
-  it started is restarted onto the new code; the supervisor and the scheduler are restarted whenever HEAD moved. If
-  the registry is empty or unreadable it is restored from ops/daemons.default.json, which procmgr writes beside every
-  good save; commit it whenever it changes. Why they died is in ops/daemons.log: a BOOT line means the whole box
-  restarted (every process killed at once; see "The box restarted" below for why), a DEAD line names each daemon a
-  pass found not running (boot=previous: it died with the box), and START/STOP lines say who started or stopped what.
+- Daemons dead: procmgr supervise restarts everything in ops/daemons.json. A daemon, the supervisor and the scheduler
+  included, is restarted onto the new code when Python (scripts/*.py, regime_tester/*.py) changed since it started:
+  stale_code in procmgr status, STALE in box_report. The box's own commits of results move HEAD several times a day
+  and restart nothing (until 2026-12-17 they restarted those two on every run), so a version that differs from head
+  with stale_code false is the normal state. A version git cannot read counts as changed. If the registry is empty or
+  unreadable it is restored from ops/daemons.default.json, which procmgr writes beside every good save; commit it
+  whenever it changes. Why they died is in ops/daemons.log: a BOOT line means the whole box restarted (every process
+  killed at once; see "The box restarted" below for why), a DEAD line names each daemon a pass found not running
+  (boot=previous: it died with the box), and START/STOP lines say who started or stopped what.
   `python3 scripts/box_report.py --only box` prints them with the box's uptime, memory and OOM counters.
 - A daemon's pidfile and lock disagree: procmgr status prints lock (own, pidfile_stale, orphan, free, held) and
   holder_pid. pidfile_stale (the daemon runs under another pid, e.g. after two starts at once) is repaired by the next
@@ -65,6 +68,15 @@ both pushes succeed.
   vendor revision it did not take, and a 'restated' or 'filled' line names days it wrote that held another quantity
   or nothing. Both are history changes: post them to the owner. results/<date>_l10_refresh.json lists every day;
   recover commits it with its own record, and any earlier day's still uncommitted.
+- Macro (FRED and DefiLlama): the macro step's line gives every series' last print and its age in business days, 'age:
+  DGS10 2bd (12-15), WALCL 6bd (12-09, weekly), ...'. OK with exit 2 and failed=<names>: those downloads failed, their
+  last good files are recent and in use. FAIL with exit 3 and stale=<names>: no print for more than 5 business days (6
+  for the two weekly series, WALCL and DTWEXBGS), whether FRED stopped answering or stopped printing; post the line.
+  Each series is tried up to four times inside 300 s, so a rerun by hand adds little. FRED answers only an agent name
+  it knows: the one in macro_pull.py starts with Python's own, and a name of ours alone is left hanging until it times
+  out (2026-12-12 to 12-17, all seven series). 'the reply has N values, the saved file M; kept the file' (or 'the
+  reply ends <date>') is a download that held less than the file it would replace. Once is a bad reply. Every day, FRED
+  has shortened the series: ask the owner before moving data/macro/<ID>.csv aside, which makes the next run take it.
 - GitHub behind or ahead: merged, never reset or forced. A conflict is aborted and reported, except on
   dashboard/data.json, where the box's freshly built copy wins.
 - Code merged at the start: a running process keeps the code it started with. When the first sync (or a git
@@ -161,20 +173,215 @@ Two kinds, in ops/cron/:
 - No-agent jobs (no model, no tokens; since 2026-12-16): regime-hourly (every hour at :40), regime-daily-refresh
   (06:35 UTC) and regime-supervise (every 5 minutes, since 2026-12-17: restarts dead daemons within five minutes of
   a box restart, and posts only when one was dead or the box restarted, the same dead list at most once in six
-  hours). Each runs a committed script in ops/cron/scripts/ through a stub that scripts/install_cron_scripts.sh
+  hours), regime-alerts (every 15 minutes, since 2026-12-17: see "Intraday alerts" below) and regime-inbox (every 3
+  minutes, since 2026-12-17: see "The GitHub inbox" below). Each runs a committed
+  script in ops/cron/scripts/ through a stub that scripts/install_cron_scripts.sh
   writes into Hermes's scripts folder, so a merged change takes effect with the next pull. They keep the box
   supervised and refreshed while the model's credit is out (2026-12-15: a day of jobs was lost that way).
-- Model jobs: regime-research (08:00 and 20:00 UTC, not paused) and regime-daily-digest. Their prompts are installed
-  verbatim. An installed prompt that still says $(cat ops/python_path) is an old one.
+- Model jobs: regime-research (08:00 and 20:00 UTC, not paused), regime-daily-digest, and regime-inbox-ask, which a gate
+  script keeps asleep until a question was merged. Their prompts are installed
+  verbatim. An installed prompt that still says $(cat ops/python_path) is an old one. The digest's record,
+  results/<date>_regime-daily-digest.json, goes to GitHub with the next recover run, at the latest the next day's
+  06:35 refresh. Once that day's recover record is there and the day before's digest is not, the digest did not run
+  its script, unless the recover record has a digest_record step. 'OK   digest_record N left on the box, changed after
+  the script wrote it: <files>' means someone edited the file after the script; the digest did run. 'FAIL digest_record'
+  means the file holds a key or token: tell the owner and do not post the file. Never edit a digest record by hand.
 The hourly job posts only what hourly_health.py marks POST, so a quiet channel means nothing changed.
+
+## Intraday alerts
+regime-alerts-script (ops/cron/regime-alerts.md) runs scripts/intraday_alerts.py every 15 minutes and posts a line only
+when something crossed a threshold. The thresholds are in ops/alerts.json, committed config: the owner changes them
+through a pull request (say which number and to what), never by an edit on the box; each run reads the file, so a merged
+change applies from the next run after recover merges it. A key left out takes the script's default.
+- Positions (position_step_pct, 10): the open week of results/ls_ledger.csv, entered at the close of the row after the
+  week's Monday (that bar closes at 00:00 UTC two days after the Monday) and held to the close of the row eight days
+  after it. Each name posts when its P&L since the entry close (the price move with the P&L sign: a short up 10% is
+  -10%) is 10 points or more from the P&L last posted for it this week (0 at entry), either way: a new high, a fall
+  from a posted high and a round trip all post, and the line gives the P&L last posted. Shorts also give the price
+  move. Before the entry close the list is pending and nothing is alerted. LATE rows are not positions. A list written
+  after its entry close (listed_at after the entry row's day: the Tuesday refresh ran late) is alerted, and each line
+  says "listed <day>, after the entry close": its P&L is the model's, from a close the owner could not trade. A new
+  week starts from zero.
+- Basket (basket_step_pct, 5): mean move of the longs minus mean move of the shorts since entry, posted the same way.
+  The line gives the long leg and the short leg with the P&L sign, so they add up to the spread: "short leg +2.0%"
+  means the shorts fell 2%.
+- Risk card (risk_dial_change, 0.05): dashboard/keys/risk.json's state differs from the one last posted, or its dial
+  moved 0.05 from the dial last posted. The card is built each morning, so this posts after the morning build. The
+  first run records the card and posts nothing.
+- BTC watch (btc_watch, true; watch_max_per_day, 6): live BTC past the level at which the card's btc_vs_200d input
+  (the mean of the previous 199 closes) or weekly_band input (the band of the last closed weeks) flips at today's
+  close, with the state the card's rules and five-day hysteresis would give, the other inputs held. Labelled
+  "provisional, decided at the close": the card is only rebuilt the next morning. Each change of side posts (a cross,
+  a "back" line, a cross again), so the last WATCH line names the side price is on; at most 6 lines per input a day,
+  and the sixth says "later crossings not posted": from then on only the close decides. Off from 00:00 UTC until the
+  morning build, when the panel does not have yesterday's row yet. A state change the hysteresis releases without a
+  price crossing is not watched; the next morning's risk line reports it.
+- Marks (marks_max_age_min, 20): data/intraday/marks.json, written by the live daemon every five minutes from the call
+  it already makes. Older marks are not used: one STALE line, at most once every six hours (notice_every_hours), and
+  no position or BTC alert until they are fresh. A STALE line means the live daemon is down or failing: the supervise
+  job restarts it; if STALE repeats, post `sh scripts/py scripts/box_report.py --only daemons` and the tail of
+  ops/logs/live.log.
+- NOTE lines name what the week cannot watch, once a week per name and reason (again when the name was watched in
+  between and its last such line is more than six hours old):
+  - "no live mark": the name is not in data/intraday/marks.json, so it is not a Binance USDT perpetual.
+  - "not in the top-100 5-minute store": marks.json is not there yet, because the live daemon still runs code from
+    before 2026-12-17, and the store it falls back on has the top 100 by open interest only. Not a listing problem:
+    post `ls -l data/intraday/marks.json` and `sh scripts/py scripts/procmgr.py status live`; recover restarts the
+    daemon onto the new code.
+  - "no <day> close on the panel": no entry row on data/panel_xs 8 hours after the entry close (entry_grace_hours).
+  - "live mark far from the entry" (or "the entry and the last one"), "another contract or a real jump": the mark is
+    more than 5 times off both (mark_sanity_ratio). A squeeze that builds run by run is followed, and the name is
+    watched again once a mark is back inside. After a gap in the marks (a STALE line before it) the jump can be real and
+    the loss is not alerted: post the mark in data/intraday/marks.json beside the entry.
+- At most 8 lines a run (max_lines); past that, 7 and "+N more: ...". The state is ops/alerts_state.json (box-local);
+  `sh scripts/py scripts/intraday_alerts.py --dry-run` prints what a run would post and saves nothing. Never edit or
+  delete the state file to re-post an alert: a deleted state re-posts every open position this week.
+
+## The GitHub inbox
+Since 2026-12-17 an instruction can come as a file: the owner merges a pull request that adds inbox/<id>.md, the job
+regime-inbox picks it up within about 3 minutes, and the answer is outbox/<id>.md on GitHub with one line in Telegram.
+Format and allowed commands: inbox/README.md. Jobs and their lines: ops/cron/regime-inbox.md.
+    sh scripts/py scripts/inbox_run.py --status    # read only: every item this box took, and how it ended
+- Never write, edit or push a file in inbox/ or outbox/ on the box. An item that did not come by a pull request merged on
+  GitHub is refused, and an answer goes out only through scripts/outbox_write.py.
+- "refused: it came to main in <commit>, which is not a pull request merged on GitHub": the reason follows. A squash or
+  rebase merge reads like that too: open the item again with a new id and use "Create a merge commit".
+- "refused: ... signed with key <id>, which is not GitHub's key on file": GitHub changed its signing key. Nothing on the
+  box is wrong; the key in scripts/github_signature.py is replaced by a pull request.
+- "interrupted": the box restarted or the process was killed. Nothing is repeated. outbox/<id>.md names the command that
+  was cut off; check what it left behind, then the owner side opens a new item. When only the worker was killed (out of
+  memory), its command runs on: the line comes when that has ended or its time is up, and no other item starts before.
+- "the answer is not on GitHub yet": the job ended and its answer is safe in ops/inbox_state/<id>/final.md. Each pass
+  tries again. If it lasts, recover.py's push step says why GitHub refuses.
+- "not started yet, its claim cannot be put on GitHub": nothing starts before outbox/<id>.md with 'status: running' is on
+  main. A recover at work or a GitHub that refuses the push delays the item; each pass tries again until it expires.
+- "its file was changed after the item was taken": ids are used once. The answer on GitHub is the one to the first version.
+- "not run: outbox/<id>.md was on GitHub before this box took the item": someone put a file there by hand, and an id with
+  an answer is never run. The owner side opens a new item with a new id.
+- An outbox/<id>.md edited or committed on the box would stop every merge of main. recover.py and the inbox put it back to
+  GitHub's copy first and keep what it said in ops/inbox_state/strays/; the sync:research line names it. The same happens
+  to an inbox/<id>.md drafted or edited on the box, once GitHub's main has another one under that name.
+- ops/inbox_state/ is the record of what was taken. Do not delete from it. An item whose record is gone is still not run
+  twice, because its claim was on main before it started, but one that was cut off then cannot say how far it got.
+- ops/logs/inbox.log has the workers' errors. recover.lock is held for a few seconds around each fetch and push, 40 seconds
+  at most when GitHub hangs, with ops/locks/inbox_git.lock beside it; recover.py and the scheduler wait that out.
+What git proves about an item, and what it does not:
+- Proven: GitHub itself made the merge that brought the file. Every commit GitHub makes carries its signature, checked
+  against the key in the repository; the name "GitHub <noreply@github.com>" alone proves nothing, since any git can write
+  it, and is not trusted. Also proven: the merge has two parents, the file came to main once and is unchanged, and the
+  pull request it names exists and is what it brought (refs/pull/<n>/head, which GitHub keeps and nobody can push to).
+- Not proven: who pressed the button. GitHub signs a merge asked for through its API in the same way. Whoever holds a
+  token that may open and merge pull requests here can approve an item, and the box holds a token (GITHUB_TOKEN; what it
+  may do is only visible on GitHub). The checks stop a model from writing itself an instruction by a push, by mistake or
+  under a forged name. They do not stop one that sets out to use the token against GitHub's API, or that edits these
+  scripts in the box's checkout. The box can also push to a branch, so a merge approves what the pull request holds at
+  that moment: look at its files before merging.
+- The owner can narrow the first by giving the box a fine-grained token for these two repositories with Contents read and
+  write and no Pull requests permission: it then cannot open a pull request of its own. That does not close it. By GitHub's
+  documentation (not tried), Contents write is enough to push a file to the branch of a pull request that is open, and to
+  merge that branch through the API with the words of a pull-request merge, which GitHub signs like the owner's click.
+  So keep no pull request open longer than needed.
+- The list of commands limits what a merged file can do. It is no fence around the model, which has a shell of its own.
 
 ## The model's credit runs out
 The no-agent jobs go on: daemons are restarted within five minutes and the data refreshes daily. Research and the digest
 stop until the credit returns or the owner pins those jobs to another provider (`hermes cron edit <id> --provider
 <name> --model <model>`); that is the owner's decision.
 
+## The Binance universe
+The scheduler runs scripts/universe_refresh.py daily at 04:10 UTC (since 2026-12-17; before, data/universe.csv was
+frozen at about 2026-11-02). One exchangeInfo call says which USDT perps trade and which settled. A settled name is
+marked delisted with the last day it traded, once data/panel_xs (or Binance's klines) shows no volume after its
+settlement day; a new coin perp is added 7 days after its listing. It never removes a name, and the panel files stay.
+Lines to read:
+- `REFUSED universe_refresh <day>: <reason>; nothing written` (exit 3): the listing failed, came back short, or the run
+  would change more names than a day explains. Post it unedited. The slot tries three times, then again the next day.
+  If the reason ends with `--allow-retire N`, check the names in results/<day>_binance_listing.json (found.ended)
+  against Binance's delisting announcements first; the owner decides.
+- `RETIRED`, `ADDED`: what changed. The backlog of the freeze (about 139 names) leaves 20 a day, for about a week:
+  faster would make the long/short board and the internals read the day as a partial refresh. While it runs, breadth
+  and universe counts fall as names that had not traded for months drop out; that is the repair, not a market move.
+- `HELD`: the exchange and the panel do not agree; the name stays live. Also a name whose listing date moved while our file
+  only lacks rows before it and Binance's klines show no break. `FLAT`: trading per the exchange, no volume for 3 days.
+- `RELISTED`: the symbol names a new contract now, a coin listed again or a stock under a dead coin's ticker. The old one
+  is retired at its last trade, also when its row was still live, and the new one is not added: the owner decides. If the
+  line says that days of the new one are in the old file, post it: the boards read data/panel_xs by file, so those days
+  read as the old coin's until the file is repaired.
+- The health check posts `universe_refresh: <SYMBOL> relisted since <date>: <what>` once for each of these that needs the
+  owner (ops/universe_relisted.json): a coin that is not live until the owner decides, or any symbol with days of the new
+  contract in its old file. Post it unedited and change nothing by hand. The decision goes into DECIDED in
+  scripts/universe_refresh.py through a pull request; the line is cleared after the next 04:10 run.
+- `ENDS-SOON`: a live name with a settlement date set by the exchange.
+Perps on stocks, indices, FX and commodities are not added; data/binance_listings.csv has every USDT perp with its type,
+listing date and status. The files before a change are in data/universe_history/. Do not run build_universe_csv.py to
+refresh: it builds from the span files, and refuses when the Binance one is old.
+
 ## data/panel_xs holes
 The scheduler runs scripts/refill_panel_xs.py every hour at :25 for at most 7 minutes. It asks only for interior holes,
 remembers a run the vendor had no bar for (ops/refill_panel_xs_nobar.json, 14 days) and is idle once filled. It waits
 (exit 75, a WAITING line) until ops/panel_append_state.json says yesterday is done, since the panel_append daemon
 rewrites the same files with no lock between them.
+
+## data/panel_xs funding
+The scheduler runs scripts/panel_xs_funding.py every hour at :35 for at most 7 minutes (since 2026-12-17; before, no
+committed writer extended funding_rate on the panel after the A1 swap of 2026-11-20). It writes the day's funding sum
+into rows that have the date and no funding yet, never into a filled cell and never a new row, whole days only (a day
+with a blank rate is not whole), most liquid names first, names whose call failed on the last runs after them, and is
+idle once each live file's funding reaches yesterday. It waits (exit 75, a WAITING line) for panel_append's day, as the
+refill does. Lines to read:
+- `SUMMARY panel_xs_funding <day>: ... written (... days, newest <day>), ... current, ... refused, ...`: the run.
+  `left for the next run` above 0 with exit 75 is the 7-minute budget; the next hour goes on.
+- `REFUSED panel_xs_funding <SYMBOL>: <reason>, nothing written` (exit 3): the vendor's sums did not match the saved
+  funding on the overlap days, or too few overlapped. Post the line unedited. Do not pull by hand, do not edit the
+  file: the owner decides.
+- `REFUSED panel_xs_funding: N name(s) still refused since <date>, ...` (exit 3): a refusal from an earlier run that
+  this run did not pass (it waited, or stopped before the name). It stands in ops/panel_xs_funding_refused.json until a
+  run asks the name again and its page passes. Do not edit that file.
+- `REFUSED panel_xs_funding <SYMBOL>: the call failed on N runs in a row, last <error>` (exit 3): every call for that
+  one name has failed for about a day (24 runs), as for a symbol delisted since data/universe.csv was built. The other
+  names are not held up. Post the line.
+- The health check posts `panel_xs_funding: <SYMBOL> refused since <date>: <reason>` once for each of these names, so a
+  second one is a new line while the first stands.
+- `without saved funding` counts live files with fewer than 5 funding days to check a page against (a new listing, or
+  a file whose funding column A1 removed). On the board their rows have fund_pct null, and fund_note says why: `no
+  funding on file`, `funding stale since <date>`, or `funding history too short for the percentile`.
+To see how far funding and OI reach per name (read-only, no vendor call):
+`sh scripts/py scripts/probe_panel_xs_funding.py` (`--names ICNT,IDOL` adds names to the table). This job does not
+write oi_usd. Feeding OI is still open (the owner's call: it switches on the $20M OI floor), so post the probe's
+`oi_usd` figures as they are, whatever they show.
+
+The long/short board reads funding only when the reading is at most 3 days old (owner decision 2026-12-17), from the
+next week's basket on; past weeks in the ledger and in the history keep the reading they had. For that the job notes
+every cell it fills up to 2026-12-17 in ops/panel_xs_funding_filled.json (box-local) and the board leaves those cells
+out of the past weeks (`history.past_funding` in its key says how many, and an `error` there means past weeks may have
+moved: post it). Never delete or edit that file. If it is lost although a results/<day>_xs_funding.json says that days up
+to 2026-12-17 were filled, the board says so in that `error`, and the job stops at once (`panel_xs_funding_filled.json is
+missing`, nothing asked or written) instead of starting it again from empty: put the file back from a backup, or post the
+line and leave it to the owner. The board's
+`FUND-STALE ls_board` line says how many names had none on the day and which decile names were left unfiltered.
+
+## The long history store
+data/panel_xs_long holds every USDT perp Binance ever listed, one file per contract life, daily from its first day, in
+data/panel_xs's columns and units. It exists because the panel's live names start around 2022-10-06 while the names that
+stopped before then are whole. It is for studies; no board reads it, and data/panel_xs is never written from it.
+The scheduler runs scripts/panel_xs_long.py every hour at :45 for at most 7 minutes, not from 05 to 07 UTC. The first
+round takes about 3 to 5 days; then a round a week, a few runs, and idle in between. It has its own request allowances,
+so it does not slow another pull. Any run may be stopped; the next one goes on where it was. Lines to read:
+- `SUMMARY panel_xs_long <day>: to <day>: N symbols built, M of K left, ...` with exit 75: the round goes on next hour.
+  `round complete` ends it and writes results/<day>_long_store.json: names by year alive and dead, holes, the agreement
+  with data/panel_xs, refused names. The same table any time, no network: `sh scripts/py scripts/panel_xs_long.py --report`.
+- `REFUSED panel_xs_long <SYMBOL>: <reason>` (exit 3): the name's closes differ from data/panel_xs, or an archive file
+  is not what its name says. Its file is in data/panel_xs_long/refused/, not in the store. Post the line unedited. Do
+  not copy the file back by hand. `--redo SYMBOL` fetches the name again from nothing.
+  Every run exits 3 while a name stands refused, the ones that go on with the round included, and the health check posts
+  `panel_xs_long: <SYMBOL> refused since <date>: <reason>` once for each (ops/panel_xs_long_refused.json; do not edit it).
+- `REFUSED panel_xs_long <day>: no new listing: ...`: the archive's or the exchange's listing came back short. Nothing
+  changed; the next hour tries again. The health check calls it `round refused`, as it does for a disk under 2 GB free.
+- `WAITING panel_xs_long: a request failed for ...`: asked again next hour. The same name for days needs a look.
+Before any study reads the store: `sh scripts/py scripts/check_panel_long.py` (no network, about 10 seconds), or
+`require()` from it in the study. Exit 1 and FAIL lines: do not run the study; post them. A jump, or a file that starts
+long after the listing date, that is real goes into its ACCEPTED table with the reason, through a pull request. The
+first full store will likely need a few. Its column crypto is 1 for coins. A dead coin whose ticker a stock has now is a
+life of its own with kind unknown and crypto 1; a WARN line names the ones whose type is a guess. The last days of a
+contract that ended this month come from the archive's daily files, in the round after its end, and their funding once the
+month is over; until then a WARN line says so, and neither is a failure.
