@@ -20,9 +20,11 @@ is named: 'held' with the reason. A contract that is TRADING is never retired, w
 A symbol can be TRADING while the contract in our file is dead: Binance lists a new contract under an old symbol, also a
 stock under a dead coin's. When the row is still live then (in the backlog, held, or after refused runs), panel_append
 would join the two in one file. So a live row is also retired, at the old contract's last trade, when the exchange's
-listing date is later than that trade, at most RELIST_DAYS days ago, and the trading did break off in between: a day
-without volume, or a close PRICE_BREAK times away. A listing date that moved without such a break is named, not acted on.
-These leave at once, before the backlog.
+listing date is later than that trade, at most RELIST_DAYS days ago, and the trading did break off in between: a close
+PRICE_BREAK times away, FLAT_ROWS days without volume, or, when the file just lacks the days before the listing, Binance's
+klines that show no trade on one of them. A row the file lacks proves nothing by itself: the box has had such holes, and a
+coin retired over one would not come back. A listing date that moved without such a break is named, not acted on. These
+leave at once, before the backlog.
 
 The run writes nothing and prints one REFUSED line (exit 3) when
   - the listing is not a full answer: wrong shape, a server clock more than a day off, under MIN_TRADING trading perps,
@@ -48,7 +50,10 @@ in data/binance_listings.csv with every other perp.
 A delisted name that trades again: the same contract (listed before its delisting date) goes back to live, a wrong
 retirement put right. A new contract under an old symbol is named on every run (RELISTED) and not added: the owner
 decides. One listed and traded before the first run that could see it has left its first day or days in the old file;
-the line says how many. data/panel_xs is not edited here.
+the line says how many. data/panel_xs is not edited here. The ones that need the owner are written to
+ops/universe_relisted.json, and the scheduler's health check posts each of them once: a coin, which has left the live
+universe, and any symbol whose old file holds days of the new contract. A stock under a dead coin's ticker with a clean
+file needs nothing. A line goes once its cause is gone, or through DECIDED.
 
 Writes data/universe.csv and data/binance_span.csv (the Binance rows only; the other venues' rows are kept as read),
 a copy of both as they were in data/universe_history/ on a day names change, data/binance_listings.csv (every USDT
@@ -84,6 +89,7 @@ URL = "https://fapi.binance.com/fapi/v1/exchangeInfo"
 SPAN = os.path.join(ROOT, "data", "binance_span.csv")
 LISTINGS = os.path.join(ROOT, "data", "binance_listings.csv")
 HISTORY = os.path.join(ROOT, "data", "universe_history")
+RELISTED_STATE = os.path.join(ROOT, "ops", "universe_relisted.json")  # box state, gitignored; the scheduler reads it
 
 MIN_TRADING = 300  # USDT perps trading; 776 on 2026-12-17. Fewer is not a full answer
 MAX_ABSENT = 3  # live names the listing may lack although they traded in the last 3 days the panel has
@@ -102,6 +108,9 @@ UNIVERSE_FIELDS = ["exchange", "symbol", "first_bar", "last_bar", "delisted", "d
 LISTING_FIELDS = ["symbol", "contract_type", "underlying_type", "status", "onboard_date", "settle_date", "first_seen",
                   "last_seen"]
 SHOW = 12  # names on a printed line; the record has all of them
+# (symbol, listing date of the new contract): what the owner decided about a relisted symbol and why, so the health check
+# stops naming it. Added through a pull request
+DECIDED = {}
 
 
 class Refused(Exception):
@@ -170,9 +179,10 @@ def panel_facts(path, listed=""):
     """{last_row, last_trade, flat, before} from one panel file: flat is the dates after last_trade with a zero-volume row.
 
     before is there when the file has trades from before the day `listed`, which no contract listed on that day made:
-    {last: the latest of them, next: the first trade from `listed` on or "", days: traded days from then on, jump: how
-    many times apart the closes of last and next are}. None when there is no file, no date or volume column, or it
-    cannot be parsed. A row with no volume at all (an old funding-only row) is neither a trade nor proof of none.
+    {last: the latest of them, flat: how many zero-volume rows lie between it and `listed`, next: the first trade from
+    `listed` on or "", days: traded days from then on, jump: how many times apart the closes of last and next are}. None
+    when there is no file, no date or volume column, or it cannot be parsed. A row with no volume at all (an old
+    funding-only row) is neither a trade nor proof of none.
     """
     try:
         frame = pd.read_csv(path, usecols=lambda c: c in ("date", "close", "volume_usd", "volume_base"))
@@ -195,7 +205,8 @@ def panel_facts(path, listed=""):
         if len(new) and "close" in frame.columns:
             a, b = (float(frame["close"][days == day].iloc[-1]) for day in (old.max(), new.min()))
             jump = max(a / b, b / a) if a > 0 and b > 0 else 1.0
-        out["before"] = {"last": old.max(), "next": new.min() if len(new) else "", "days": new.nunique(), "jump": jump}
+        out["before"] = {"last": old.max(), "flat": days[(vol == 0) & (days > old.max()) & (days < listed)].nunique(),
+                         "next": new.min() if len(new) else "", "days": new.nunique(), "jump": jump}
     return out
 
 
@@ -217,16 +228,67 @@ def ask_klines(symbol, settled, yesterday, getter):
     return True, max(traded) if traded else settled
 
 
+def broke_off(symbol, before, listed, yesterday, getter, out):
+    """(the day the contract before the one listed on `listed` last traded, who says so), or (None, why it may be the same).
+
+    before is panel_facts's. Days the file has no row for are asked of Binance: the symbol's bars next to the listing day,
+    with no trade on a day before it, show the break. A symbol with a new contract answers with that one's bars only.
+    """
+    if before["jump"] >= PRICE_BREAK or before["flat"] >= FLAT_ROWS:
+        return before["last"], "panel"
+    if _shift(before["last"], 1) >= listed:
+        return None, ("it traded through that day: the same contract as far as the panel shows" if before["next"] else
+                      "its panel file has no day of it yet")
+    if out["calls"] >= MAX_CALLS or out["stopped"]:
+        return None, "its panel file lacks days before that: asked on a later run"
+    out["calls"] += 1
+    first = max(before["last"], _shift(listed, -10))
+    try:
+        bars = ap.fetch_bars(symbol, first, min(yesterday, _shift(listed, 3)), getter)
+    except ap.BudgetStop as exc:
+        out["stopped"], bars = str(exc)[:120], []
+    except Exception:  # noqa: BLE001 - nothing is sure then, and a later run asks again
+        bars = []
+    if not bars:
+        return None, "its panel file lacks days before that, and the klines do not say whether it traded on them"
+    traded, day, quiet = {row["date"] for row in bars if row["volume_base"] > 0}, _shift(first, 1), False
+    while day < listed:
+        quiet, day = quiet or day not in traded, _shift(day, 1)
+    if not quiet:
+        return None, "it traded through that day per the klines: the same contract"
+    return max([before["last"], *(d for d in traded if d < listed)]), "klines"
+
+
+def relisted_notice(seen, old_end, days_in_file):
+    """What the owner has to decide about a symbol with a new contract, or None: see the module text."""
+    coin = seen["contract_type"] == "PERPETUAL" and seen["underlying_type"] in ("", "COIN")
+    if not coin and not days_in_file:
+        return None
+    return {"since": seen["onboard_date"],
+            "why": f"{_new(seen)}, the old one ended {old_end}"
+                   + (f"; {days_in_file} days of the new one are in its file" if days_in_file else "")
+                   + ("; not live until the owner decides" if coin else "")}
+
+
 def decide(rows, listing, yesterday, getter, facts_of=None):
     """What the listing and the panel say about every Binance row. Nothing is written here.
 
     rows are the universe's Binance rows, one per symbol. Returns ended {symbol: how}, added, revived, held
-    {symbol: why}, flat (trading, but no volume for FLAT_ROWS days), waiting and the rest the summary names.
+    {symbol: why}, flat (trading, but no volume for FLAT_ROWS days), owner (the relisted names that need a decision),
+    waiting and the rest the summary names.
     """
     facts_of = facts_of or (lambda symbol, listed: panel_facts(ap.path_for(symbol), listed))
     out = {"ended": {}, "added": {}, "revived": {}, "held": {}, "relisted": {}, "flat": {}, "settling": {},
            "waiting": {}, "not_coin": [], "pending": [], "ends_soon": {}, "absent_trading": [], "calls": 0,
-           "stopped": None}
+           "stopped": None, "owner": {}}
+
+    def relisted(symbol, seen, said, old_end, days_in_file):
+        out["relisted"][symbol] = (f"{_new(seen)} listed {seen['onboard_date']}, the old one {said} {old_end}"
+                                   + (f"; {days_in_file} days of the new one are in its file" if days_in_file else ""))
+        notice = relisted_notice(seen, old_end, days_in_file)
+        if notice and seen["status"] == "TRADING" and (symbol, seen["onboard_date"]) not in DECIDED:
+            out["owner"][symbol] = notice
+
     since = _shift(yesterday, -RELIST_DAYS)
     listed = {s: seen["onboard_date"] for s, seen in listing.items() if seen["onboard_date"] > since}
     known = {symbol: facts_of(symbol, listed.get(symbol, "")) for symbol, row in rows.items() if row["delisted"] != "1"}
@@ -240,24 +302,22 @@ def decide(rows, listing, yesterday, getter, facts_of=None):
             if seen and seen["status"] == "TRADING":
                 gone = row.get("delisting_date") or row["last_bar"]
                 if seen["onboard_date"] > gone:
-                    out["relisted"][symbol] = f"{_new(seen)} listed {seen['onboard_date']}, the old one ended {gone}"
+                    inside = (facts_of(symbol, seen["onboard_date"]) or {}).get("before")
+                    relisted(symbol, seen, "ended", gone, inside["days"] if inside else 0)
                 else:
                     out["revived"][symbol] = f"trading since {seen['onboard_date']}, was marked delisted {gone}"
             continue
         facts = known[symbol]
         before = facts and facts["before"]
         if before:
-            stop = (date.fromisoformat(before["next"] or _shift(front, 1)) - date.fromisoformat(before["last"])).days - 1
-            if stop > 0 or before["jump"] >= PRICE_BREAK:
-                out["ended"][symbol] = {"last": before["last"], "settled": None, "by": "panel", "basis": "relisted",
-                                        "flat_rows": len(facts["flat"])}
-                out["relisted"][symbol] = (f"{_new(seen)} listed {seen['onboard_date']}, the old one last traded "
-                                           f"{before['last']}" + (f"; {before['days']} days of the new one are in its file"
-                                                                  if before["days"] else ""))
+            last, how = broke_off(symbol, before, seen["onboard_date"], yesterday, getter, out)
+            if last:
+                out["ended"][symbol] = {"last": last, "settled": None, "by": how, "basis": "relisted",
+                                        "flat_rows": before["flat"]}
+                relisted(symbol, seen, "last traded", last, before["days"])
                 continue
             if seen["status"] == "TRADING":
-                out["held"][symbol] = (f"the exchange now lists it since {seen['onboard_date']}, but it traded through that "
-                                       "day: the same contract as far as the panel shows")
+                out["held"][symbol] = f"the exchange now lists it since {seen['onboard_date']}, but {how}"
                 continue
         if seen and seen["status"] == "TRADING":
             if seen["settle_date"]:
@@ -488,6 +548,8 @@ def run(getter=None, now=None, dry_run=False, allow_retire=None):
     write_rows(ap.UNIVERSE, fields, table_after)
     old = read_rows(LISTINGS)[1] if os.path.exists(LISTINGS) else []
     write_rows(LISTINGS, LISTING_FIELDS, merge_listings(old, listing, today))
+    os.makedirs(os.path.dirname(RELISTED_STATE), exist_ok=True)
+    data_guard.write_atomic(RELISTED_STATE, lambda handle: json.dump(found["owner"], handle, indent=1, sort_keys=True))
     return out
 
 

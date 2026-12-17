@@ -66,7 +66,8 @@ class Base(unittest.TestCase):
                 (ap, "PANEL", self.panel), (ap, "UNIVERSE", os.path.join(data, "universe.csv")),
                 (ur, "SPAN", os.path.join(data, "binance_span.csv")),
                 (ur, "LISTINGS", os.path.join(data, "binance_listings.csv")),
-                (ur, "HISTORY", os.path.join(data, "universe_history")), (ur, "MIN_TRADING", 4)):
+                (ur, "HISTORY", os.path.join(data, "universe_history")), (ur, "MIN_TRADING", 4),
+                (ur, "RELISTED_STATE", os.path.join(self.root, "ops", "universe_relisted.json"))):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -290,6 +291,91 @@ class Relisted(Base):
         self.assertEqual({self.table()[("binance", s)]["delisted"] for s in ("MOVEDUSDT", "TODAYUSDT", "OLDJOINUSDT")}, {"0"})
         self.assertIn("MOVEDUSDT: the exchange now lists it since 2026-12-10, but it traded through that day", text)
         self.assertNotIn("OLDJOINUSDT", text)  # joined long before this script ran; data/panel_xs stays as it is
+
+    def without(self, symbol, *gone):
+        """The symbol's panel file lacks these days."""
+        frame = pd.read_csv(ap.path_for(symbol))
+        frame[~frame["date"].isin(gone)].to_csv(ap.path_for(symbol), index=False)
+
+    def test_a_row_the_panel_lacks_retires_no_living_coin(self):
+        # a coin retired by mistake here never came back: its moved listing date is later than its delisting date
+        self.name("HOLEUSDT", onboard="2026-12-02")
+        self.without("HOLEUSDT", "2026-12-01")
+        self.name("BEHINDUSDT", onboard="2026-12-16", traded_to="2026-12-15")
+        self.name("ASKUSDT", onboard="2026-12-02")  # the call for its days fails
+        self.without("ASKUSDT", "2026-12-01")
+        self.klines = {"HOLEUSDT": [(d, 5) for d in days("2026-11-01", YESTERDAY)]}
+        self.write()
+        for _ in range(2):
+            code, text = self.go()
+            self.assertEqual(code, 0, text)
+            self.assertEqual({self.table()[("binance", s)]["delisted"] for s in ("HOLEUSDT", "BEHINDUSDT", "ASKUSDT")}, {"0"})
+            self.assertIn("HOLEUSDT: the exchange now lists it since 2026-12-02, but it traded through that day per the "
+                          "klines", text)
+            self.assertIn("BEHINDUSDT: the exchange now lists it since 2026-12-16, but its panel file has no day of it", text)
+            self.assertIn("ASKUSDT: the exchange now lists it since 2026-12-02, but its panel file lacks days before that, "
+                          "and the klines do not say", text)
+            self.assertNotIn("RELISTED", text)
+
+    def test_a_break_the_panel_has_no_rows_for_is_shown_by_the_klines(self):
+        self.joined("GAPUSDT", "2026-12-01", None, "2026-12-10", price=2.0)
+        self.joined("LATERUSDT", "2026-12-01", None, "2026-12-10", price=2.0)
+        new = [(d, 5) for d in days("2026-12-10", YESTERDAY)]
+        self.klines = {"GAPUSDT": new,  # the new contract's bars are all there is; the next one's old bars are still served
+                       "LATERUSDT": [("2026-12-01", 5), ("2026-12-02", 5), ("2026-12-03", 5), ("2026-12-04", 0)] + new}
+        self.write()
+        code, text = self.go()
+        self.assertEqual(code, 0, text)
+        self.assertEqual([(self.table()[("binance", s)]["delisted"], self.table()[("binance", s)]["delisting_date"])
+                          for s in ("GAPUSDT", "LATERUSDT")], [("1", "2026-12-01"), ("1", "2026-12-03")])
+
+    def test_the_owner_is_told_of_each_relisted_symbol_once(self):
+        # exit 0 and a line past the 300 characters the scheduler keeps: nobody read that MDTUSDT had left the universe
+        # with 57 days of another contract in its file (2026-12-17 review)
+        self.joined("MDTUSDT", "2026-10-12", "2026-10-20", "2026-10-21")
+        self.listed[-1].update(contractType="TRADIFI_PERPETUAL", underlyingType="EQUITY")
+        self.name("COINUSDT", traded_to="2026-12-10", flat_to="2026-12-14", onboard="2026-12-15")
+        self.name("STOCKUSDT", traded_to="2026-12-10", flat_to=YESTERDAY, kind="TRADIFI_PERPETUAL", under="EQUITY",
+                  onboard="2026-12-17")  # no day of it in the file, and stocks are not added: nothing to decide
+        self.name("LITUSDT", last="2025-11-01", dead=True, onboard="2025-12-23", panel=False)
+        self.write()
+        job, posts = next(j for j in scheduler.JOBS if j["name"] == "universe_refresh"), []
+        results = os.path.join(self.root, "results")
+        os.makedirs(results)
+        for name, value in (("ROOT", self.root), ("RESULTS", results), ("UNWRITTEN", {}), ("JOBS", [job]),
+                            ("guard_problems", lambda: []),
+                            ("post", lambda text: posts.append(text) or {"posted": True})):
+            p = mock.patch.object(scheduler, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+        def morning(day, getter=None):
+            now = NOW + timedelta(days=day)
+            code, text = self.go(getter=getter)
+            scheduler.record(job, now, {"exit": code, "ok": code == 0, "tail": text[-300:]})
+            now += timedelta(minutes=55)
+            told = len(posts)
+            with mock.patch.object(scheduler.urllib.request, "urlopen", side_effect=OSError("no network")):
+                found = [p for p in scheduler.health(now)["problems"] if p.startswith("universe_refresh")]
+            scheduler.post_on_change(found, now)
+            return code, posts[told:]
+
+        code, new = morning(0)
+        self.assertEqual((code, len(new)), (0, 1), new)
+        self.assertEqual(new[0].replace("; universe_refresh", "\nuniverse_refresh").splitlines(), [
+            "health new: universe_refresh: LITUSDT relisted since 2025-12-23: a new contract, the old one ended 2025-11-01; "
+            "not live until the owner decides",
+            "universe_refresh: MDTUSDT relisted since 2026-10-21: a new EQUITY contract, the old one ended 2026-10-12; 57 "
+            "days of the new one are in its file",
+            "universe_refresh: COINUSDT relisted since 2026-12-15: a new contract, the old one ended 2026-12-10; not live "
+            "until the owner decides"])
+        self.assertEqual(morning(1), (0, []))  # the three rows are delisted now; their lines stand as they were
+        code, new = morning(2, getter=lambda url, timeout=30: b"{}")  # a refused run clears none of them
+        self.assertEqual((code, len(new), "cleared" in new[0]), (3, 1, False), new)
+        with mock.patch.object(ur, "DECIDED", {("LITUSDT", "2025-12-23"): "left out", ("COINUSDT", "2026-12-15"): "left out"}):
+            code, new = morning(3)
+        self.assertEqual((code, new), (0, ["health cleared: universe_refresh: COINUSDT relisted; universe_refresh: LITUSDT "
+                                           "relisted; universe_refresh: failed (1 standing)"]))
 
     def test_many_new_listing_dates_at_once_are_refused(self):
         for i in range(ur.MAX_FRESH + 1):
