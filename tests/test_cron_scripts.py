@@ -40,8 +40,9 @@ class Wrappers(unittest.TestCase):
         (self.repo / "scripts" / "out.txt").write_text(output)
         (self.repo / "scripts" / "py").write_text(f'#!/bin/sh\ncat "$(dirname "$0")/out.txt"\nexit {code}\n')
 
-    def run_script(self, script, shell="sh"):
-        env = dict(os.environ, HERMES_REPO=str(self.repo))
+    def run_script(self, script, shell="sh", **extra):
+        spare = str(Path(self.tmp.name) / "spare")
+        env = dict(os.environ, HERMES_REPO=str(self.repo), HERMES_ALERTS_SPARE=spare, **extra)
         p = subprocess.run([shell, str(script)], capture_output=True, text=True, env=env, timeout=30)
         return p.returncode, p.stdout
 
@@ -246,6 +247,33 @@ class Wrappers(unittest.TestCase):
                 self.assertEqual(self.run_script(ALERTS, shell), (0, "regime_alerts crashed: no output, exit 137\n"))
                 self.fake_py("END regime_alerts lines=0\nTraceback (most recent call last):\nOSError: x\n", 1)
                 self.assertEqual(self.run_script(ALERTS, shell), (0, "regime_alerts crashed: OSError: x\n"))
+
+    def test_alerts_posts_a_crash_once_when_ops_cannot_be_written(self):
+        # the 2026-12-17 review: the crash is often that ops/ cannot be written (a full disk), and then neither could
+        # ops/alerts_last_crash, so the line went out every 15 minutes
+        spare = Path(self.tmp.name) / "spare"
+        line = "regime_alerts crashed: FAIL regime_alerts: ops/alerts_state.json not written (OSError: [Errno 28] x)\n"
+        clock = Path(self.tmp.name) / "bin"
+        clock.mkdir()
+        (clock / "date").write_text('#!/bin/sh\necho "$FAKE_NOW"\n')
+        (clock / "date").chmod(0o755)
+        path = f"{clock}:{os.environ['PATH']}"
+        self.fake_py(line.split(": ", 1)[1])
+        (self.repo / "ops").mkdir()
+        # a folder at each record's path: nothing can be written there, whoever runs the test (root ignores modes)
+        (self.repo / "ops" / "alerts_last_crash").mkdir()
+        start = 1_797_465_600 + 900  # 2026-12-17 00:15 UTC
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                spare.unlink(missing_ok=True)
+                runs = [self.run_script(ALERTS, shell, FAKE_NOW=str(start + i * 900), PATH=path) for i in range(26)]
+                self.assertEqual([i for i, (_, out) in enumerate(runs) if out], [0, 24])  # six hours apart, from /tmp
+                self.assertEqual(runs[0], (0, line))
+                spare.unlink()
+                spare.mkdir()  # no record anywhere: the first run of each six hours, 06:00, 12:00, 18:00 and 00:00
+                runs = [self.run_script(ALERTS, shell, FAKE_NOW=str(start + i * 900), PATH=path) for i in range(96)]
+                self.assertEqual([i for i, (_, out) in enumerate(runs) if out], [23, 47, 71, 95])
+                spare.rmdir()
 
     def test_alerts_runs_the_alerts_script_and_says_a_missing_repo(self):
         (self.repo / "scripts" / "py").write_text('#!/bin/sh\necho "POST args=$*"\necho "END regime_alerts lines=1"\n')

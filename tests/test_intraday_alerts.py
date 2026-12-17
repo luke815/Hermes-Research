@@ -287,7 +287,57 @@ class Positions(Base):
     def test_a_mark_far_from_the_entry_is_another_contract(self):
         self.box.marks({"PIEVERSE": 2000.0, "EVAA": 0.5, "BTC": 90000})
         self.assertEqual(self.box.run(), ["NOTE week 2026-12-14 not watched: long PIEVERSE (live mark far from the "
-                                          "entry, another contract)"])
+                                          "entry, another contract or a real jump)"])
+
+    def follow(self, prices, start=0):
+        """EVAA (short, entry 0.5) marked at each price, 15 minutes apart; None is no mark. PIEVERSE stays flat."""
+        out = []
+        for i, price in enumerate(prices, start):
+            marks = {"PIEVERSE": 2.0, "EVAA": price, "BTC": 90000}
+            self.box.marks({k: v for k, v in marks.items() if v is not None}, fetched_at=OPEN + i * 900 - 60)
+            out.append(self.alerts(self.box.run(OPEN + i * 900), ("ALERT short ", "NOTE ")))
+        return out
+
+    def test_one_bad_mark_does_not_lock_a_name_out(self):
+        # the review's case: a bad mark inside 5x of the entry is accepted, and against that mark alone every true
+        # one after it was 'another contract' for the rest of the week, so a real loss was silent
+        self.assertEqual(self.follow([2.4, 0.45, 0.6]), [
+            ["ALERT short EVAA -380.0% since entry 2026-12-15 (price +380.0%)"],
+            ["ALERT short EVAA +10.0% since entry 2026-12-15 (last posted -380.0%; price -10.0%)"],
+            ["ALERT short EVAA -20.0% since entry 2026-12-15 (last posted +10.0%; price +20.0%)"]])
+
+    def test_a_jump_across_a_gap_in_the_marks_is_named_as_maybe_real(self):
+        self.follow([0.5])
+        # two days without a mark, then 5.5x: it cannot be told from another contract, so the line says both
+        self.assertEqual(self.follow([2.75, 2.8, 2.4], start=192), [
+            ["NOTE week 2026-12-14 not watched: short EVAA (live mark far from the entry and the last one, another "
+             "contract or a real jump)"], [],
+            ["ALERT short EVAA -380.0% since entry 2026-12-15 (price +380.0%)"]])  # back inside: watched again
+
+    def test_a_name_lost_for_another_reason_or_again_later_is_said_again(self):
+        # the review's case: a name whose one line of the week was used (a bad mark) lost its mark for good unsaid
+        far = "live mark far from the entry and the last one, another contract or a real jump"
+        out = self.follow([0.5, 4.5, 0.75, None, None, 0.75, None])
+        self.assertEqual([lines[0] if lines else None for lines in out], [
+            None, f"NOTE week 2026-12-14 not watched: short EVAA ({far})",
+            "ALERT short EVAA -50.0% since entry 2026-12-15 (price +50.0%)",
+            "NOTE week 2026-12-14 not watched: short EVAA (no live mark)", None, None,
+            None])  # back for one run, gone again within six hours: the last line about its marks still holds
+        # watched again a day later, then gone: said again, once
+        self.assertEqual(self.follow([0.75, None, None], start=100),
+                         [[], ["NOTE week 2026-12-14 not watched: short EVAA (no live mark)"], []])
+
+    def test_a_name_outside_the_store_and_then_not_on_binance_is_said_twice(self):
+        # the store's reason is 'not a listing problem' in the RUNBOOK; marks.json without the name is one
+        os.remove(self.box.paths["marks"])
+        os.makedirs(self.box.paths["store"])
+        t = int(OPEN) - 300
+        Path(self.box.paths["store"], "PIEVERSEUSDT_PERP.A.csv").write_text(f"t,o,h,l,c,v\n{t - 300},1,1,1,1,0\n"
+                                                                            f"{t},2,2,2,2,0\n")
+        self.assertEqual(self.box.run(), ["NOTE week 2026-12-14 not watched: short EVAA (not in the top-100 5-minute "
+                                          "store)"])
+        self.assertEqual(self.follow([None, None], start=1),
+                         [["NOTE week 2026-12-14 not watched: short EVAA (no live mark)"], []])
 
     def test_a_squeeze_past_the_ratio_is_still_a_move(self):
         # the review's case: a short squeezed past 3x and on is followed, run to run; only a jump of the ratio or
@@ -301,7 +351,8 @@ class Positions(Base):
             ["ALERT short EVAA -190.0% since entry 2026-12-15 (price +190.0%)"],
             ["ALERT short EVAA -220.0% since entry 2026-12-15 (last posted -190.0%; price +220.0%)"],
             ["ALERT short EVAA -420.0% since entry 2026-12-15 (last posted -220.0%; price +420.0%)"],  # 5.2x entry
-            ["NOTE week 2026-12-14 not watched: short EVAA (live mark far from the last one, another contract)"]])
+            ["NOTE week 2026-12-14 not watched: short EVAA (live mark far from the entry and the last one, another "
+             "contract or a real jump)"]])
 
     def test_the_five_minute_store_stands_in_until_the_live_daemon_writes_marks(self):
         os.remove(self.box.paths["marks"])
@@ -534,6 +585,10 @@ class Watch(Base):
         self.box.marks({"BTC": 200_000}, fetched_at=OPEN - 3600)  # past both levels, but stale: no watch
         self.assertEqual([line[:5] for line in self.box.run(OPEN + 900)], ["STALE"])
         self.assertEqual(self.box.state()["watch"]["off"], "data/panel.csv missing")  # not even read
+        # fresh marks and the panel back: on again the same day (it stayed off until the next UTC day)
+        self.box.marks({"BTC": 200_000}, fetched_at=OPEN + 1740)
+        self.assertEqual([line[:17] for line in self.box.run(OPEN + 1800)], ["WATCH BTC 200,000"] * 2)
+        self.assertIsNone(self.box.state()["watch"]["off"])
 
     def test_a_panel_that_does_not_end_on_the_card_day_is_off(self):
         btc_panel(self.box.paths["panel"], end="2026-12-15")
@@ -574,6 +629,23 @@ class Main(Base):
         self.assertEqual(code, 0)
         self.assertEqual(out, "FAIL regime_alerts: ops/alerts_state.json not written (OSError: [Errno 28] No space "
                               "left on device); nothing posted, alerts held\n")
+
+    def test_the_line_for_a_state_not_written_is_the_same_at_every_run(self):
+        # the review's case: the error named the temp file, whose name holds the process id, so the wrapper saw a new
+        # crash line at each run and posted 96 a day
+        def refuse(path, mode="r", *args, **kwargs):
+            if "w" in mode:
+                raise PermissionError(13, "Permission denied", path)
+            return open(path, mode, *args, **kwargs)
+
+        import alt_ls_board
+        out = []
+        for pid in (5638, 5663):
+            with mock.patch.object(ia.time, "time", return_value=OPEN), mock.patch("os.getpid", return_value=pid), \
+                    mock.patch.object(alt_ls_board, "open", refuse, create=True):
+                out.append(self.call()[1])
+        self.assertEqual(out, ["FAIL regime_alerts: ops/alerts_state.json not written (PermissionError: [Errno 13] "
+                               "Permission denied); nothing posted, alerts held\n"] * 2)
 
 
 if __name__ == "__main__":

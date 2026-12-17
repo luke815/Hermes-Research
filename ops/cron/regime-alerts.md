@@ -14,8 +14,9 @@ Install (once, from /opt/data/workspace/regime-tester; check `hermes cron create
 What it does: ops/cron/scripts/regime_alerts.sh runs `sh scripts/py scripts/intraday_alerts.py` and prints its POST
 lines without the word POST, and nothing when there are none. Hermes posts the stdout as it is and posts nothing for an
 empty one. A run without the script's END line prints "regime_alerts crashed: <last line>" ("no output, exit <code>"
-when it printed nothing), the same line at most once every six hours (ops/alerts_last_crash, box-local). It always
-exits 0.
+when it printed nothing), the same line at most once every six hours (ops/alerts_last_crash, box-local; while ops/
+cannot be written, /tmp/regime_alerts_last_crash; while neither can, only the first run after 00, 06, 12 and 18 UTC
+posts it). It always exits 0.
 
 The lines, with the defaults of ops/alerts.json (ops/RUNBOOK.md, "Intraday alerts", says how to change them):
 

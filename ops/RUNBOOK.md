@@ -202,15 +202,18 @@ change applies from the next run after recover merges it. A key left out takes t
   no position or BTC alert until they are fresh. A STALE line means the live daemon is down or failing: the supervise
   job restarts it; if STALE repeats, post `sh scripts/py scripts/box_report.py --only daemons` and the tail of
   ops/logs/live.log.
-- NOTE lines name what the week cannot watch, once a week per name:
+- NOTE lines name what the week cannot watch, once a week per name and reason (again when the name was watched in
+  between and its last such line is more than six hours old):
   - "no live mark": the name is not in data/intraday/marks.json, so it is not a Binance USDT perpetual.
   - "not in the top-100 5-minute store": marks.json is not there yet, because the live daemon still runs code from
     before 2026-12-17, and the store it falls back on has the top 100 by open interest only. Not a listing problem:
     post `ls -l data/intraday/marks.json` and `sh scripts/py scripts/procmgr.py status live`; recover restarts the
     daemon onto the new code.
   - "no <day> close on the panel": no entry row on data/panel_xs 8 hours after the entry close (entry_grace_hours).
-  - "live mark far from the entry" or "far from the last one": a first mark 5 times off the entry, or a mark 5 times
-    off its last one (mark_sanity_ratio): another contract. A squeeze that builds run by run is followed.
+  - "live mark far from the entry" (or "the entry and the last one"), "another contract or a real jump": the mark is
+    more than 5 times off both (mark_sanity_ratio). A squeeze that builds run by run is followed, and the name is
+    watched again once a mark is back inside. After a gap in the marks (a STALE line before it) the jump can be real and
+    the loss is not alerted: post the mark in data/intraday/marks.json beside the entry.
 - At most 8 lines a run (max_lines); past that, 7 and "+N more: ...". The state is ops/alerts_state.json (box-local);
   `sh scripts/py scripts/intraday_alerts.py --dry-run` prints what a run would post and saves nothing. Never edit or
   delete the state file to re-post an alert: a deleted state re-posts every open position this week.

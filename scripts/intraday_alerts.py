@@ -48,9 +48,11 @@ Lines (thresholds in ops/alerts.json; DEFAULTS below for a missing key)
       morning build has yesterday's panel row.
   STALE / NOTE / ERROR
       Marks too old or missing; the open week's names that cannot be watched (no live mark, no entry close
-      entry_grace_hours after the entry close, or a first mark more than mark_sanity_ratio times off the entry, or a
-      mark that far from the name's last one: another contract); bad keys in ops/alerts.json; a section that raised.
-      Each at most once every notice_every_hours; the week's unwatched names once per week.
+      entry_grace_hours after the entry close, or a mark more than mark_sanity_ratio times off both the entry and the
+      name's last mark: another contract, or a real jump that size across a gap in the marks, which the script cannot
+      tell apart); bad keys in ops/alerts.json; a section that raised. Each at most once every notice_every_hours; an
+      unwatched name once a week per reason, and again when it was watched in between and that line is older than
+      notice_every_hours.
 
 At most max_lines lines a run: the first max_lines - 1 in order (risk, ERROR, STALE, the week's unwatched names,
 WATCH, basket, positions by size of move, other NOTEs), then '+N more: ...' naming the rest; those count as posted.
@@ -103,9 +105,8 @@ DEFAULTS = {
     "notice_every_hours": 6.0,  # STALE, NOTE and ERROR repeat at most this often
     "max_lines": 8,  # per run, the last one '+N more' when there are more
     "entry_grace_hours": 8.0,  # after the entry close, before a name with no entry row on the panel is named
-    # a first mark this many times off the entry, or a mark this far from the name's last one 15 minutes earlier, is
-    # another contract (1000PEPE against PEPE is 1000x), not a move. 5, not less: the book is the most extreme
-    # momentum names, and a 3x week is possible for them
+    # a mark this many times off both the entry and the name's last mark is another contract (1000PEPE against PEPE is
+    # 1000x), not a move. 5, not less: the book is the most extreme momentum names, and a 3x week is possible for them
     "mark_sanity_ratio": 5.0,
     "btc_watch": True,  # the WATCH lines
     "watch_max_per_day": 6,  # WATCH lines per input a day: a whipsaw at the level posts each side change up to this
@@ -377,7 +378,7 @@ def book(state, weeks, listed, now, prices, source, cfg, panel_dir, add):
     if not isinstance(rec, dict) or rec.get("week") != open_w:  # another week: its posts start from zero
         rec = {"week": open_w, "entry_date": t["entry_date"], "entry_at": iso(t["entry_at"]),
                "exit_date": t["exit_date"], "exit_at": iso(t["exit_at"]), "entries": {}, "posted": {},
-               "basket_posted": None, "last": {}, "unwatched_posted": []}
+               "basket_posted": None, "last": {}, "unwatched_posted": {}}
     state["week"] = rec
     rec["open"] = True
     rec["status"] = f"open: entered at the close of {t['entry_date']}, exits at the close of {t['exit_date']}"
@@ -413,12 +414,14 @@ def book(state, weeks, listed, now, prices, source, cfg, panel_dir, add):
             # outside the top 100 by open interest, not off Binance
             unwatched[key] = "no live mark" if source == MARKS_FILE else "not in the top-100 5-minute store"
             continue
-        # against the name's last mark once it has one, so a squeeze that builds over the week is never taken for
-        # another contract; a switch of contract is a jump of 10x or more between two runs
+        # near the last mark, so a squeeze that builds over the week is never taken for another contract, or near the
+        # entry, so one bad mark that was accepted does not lock the name out once the true mark is back; a switch of
+        # contract is a jump of 10x or more from both
         last = number((seen.get(key) or {}).get("mark"))
-        ref, against = (last, "last one") if last is not None and last > 0 else (entry, "entry")
-        if not 1 / ratio_max <= mark / ref <= ratio_max:
-            unwatched[key] = f"live mark far from the {against}, another contract"
+        refs = [entry] + ([last] if last is not None and last > 0 else [])
+        if not any(1 / ratio_max <= mark / ref <= ratio_max for ref in refs):
+            unwatched[key] = "live mark far from the entry" + (" and the last one" if len(refs) > 1 else "") + \
+                             ", another contract or a real jump"
             continue
         moves[key] = (mark / entry - 1) * 100
         pnl = moves[key] if side == "long" else 0.0 - moves[key]
@@ -450,14 +453,19 @@ def book(state, weeks, listed, now, prices, source, cfg, panel_dir, add):
                     ([f"listed {lates[-1]}, after the entry close"] if lates else [])
             add(BASKET, f"ALERT basket spread {pct(spread)} {since} ({'; '.join(notes)})", f"basket {spread:+.0f}%",
                 -abs(spread - (was or 0.0)))
-    new = [key for key in unwatched if key not in rec["unwatched_posted"]]
+    # {name: {reason: when it was last said}}. A name watched again forgets the lines older than notice_every_hours, so
+    # losing its mark later is said again, and a mark that comes and goes posts at most once in that time
+    said, recent = rec["unwatched_posted"], now - cfg["notice_every_hours"] * 3600
+    for key in moves:
+        said[key] = {why: when for why, when in said.get(key, {}).items() if when > recent}
+    new = [key for key, why in unwatched.items() if why not in said.get(key, {})]
     if new:
-        rec["unwatched_posted"] += new
         reasons = {}
         for key in new:
+            said.setdefault(key, {})[unwatched[key]] = now
             reasons.setdefault(unwatched[key], []).append(key)
-        # ahead of the position lines, and its names in the '+N more' text too: it posts once a week, and a cap that
-        # cut it would leave the names unsaid for the week
+        # ahead of the position lines, and its names in the '+N more' text too: it posts once a week for a reason, and
+        # a cap that cut it would leave the names unsaid for the week
         add(UNWATCHED, f"NOTE week {open_w} not watched: " + "; ".join(f"{', '.join(keys)} ({why})"
                                                                      for why, keys in reasons.items()),
             f"not watched: {', '.join(new)}")
@@ -548,7 +556,7 @@ def state_at(card, reading, day):
 
 def watch(state, card, btc, now, cfg, panel_path, add):
     """WATCH lines for the card's btc_vs_200d and weekly_band inputs at live BTC. The levels are computed once a day
-    and kept in state['watch']."""
+    and kept in state['watch']; while there are none (no panel file, or no row for yesterday) each run tries again."""
     as_of = card.get("as_of")
     today = utc_day(now)
     if not isinstance(as_of, str) or not DAY.match(as_of) or add_days(as_of, 1) != today:
@@ -558,7 +566,7 @@ def watch(state, card, btc, now, cfg, panel_path, add):
     if btc is None:  # stale or no marks: the STALE line says so; the levels wait for a price to compare
         return
     rec = state.get("watch")
-    if not isinstance(rec, dict) or rec.get("date") != today or rec.get("card_as_of") != as_of or "levels" not in rec:
+    if not isinstance(rec, dict) or rec.get("date") != today or rec.get("card_as_of") != as_of or not rec.get("levels"):
         from regime_tester.risk_card import load_panel
 
         try:
@@ -694,7 +702,10 @@ def run(now, paths=None, save=True):
     try:
         write_atomic(p["state"], lambda fh: json.dump(state, fh, indent=1, sort_keys=True))
     except OSError as exc:
-        return lines, state, f"{type(exc).__name__}: {exc}"
+        # without exc's file name: it is write_atomic's temp name, which holds the process id, and the wrapper posts a
+        # crash line again only when its text changed or six hours have passed
+        said = f"[Errno {exc.errno}] {exc.strerror}" if exc.strerror else str(exc)
+        return lines, state, f"{type(exc).__name__}: {said}"
     return lines, state, True
 
 
