@@ -500,7 +500,8 @@ class RefreshRunsContractC8(unittest.TestCase):
                 mock.patch.object(recover, "panel_end", return_value="2026-12-09"):
             recover.refresh()
         self.assertEqual([c[0] for c in calls], ["coinalyze", "laevitas", "panel", "heat", "ledger", "data_json",
-                                                 "derivatives_key", "heat_stats", "macro", "ls_board", "assemble"])
+                                                 "derivatives_key", "heat_stats", "macro", "ls_board", "internals",
+                                                 "risk", "assemble"])
         by = {c[0]: c for c in calls}
         self.assertTrue(by["ledger"][1][-1].endswith("append_ledger.py"))
         self.assertLessEqual(by["ledger"][2]["timeout"], 300)  # a small step: a long one holds recover.lock
@@ -514,6 +515,11 @@ class RefreshRunsContractC8(unittest.TestCase):
         self.assertEqual(tuple(by["macro"][2]["ok_codes"]), (0, 2))
         self.assertEqual(tuple(by["ls_board"][2].get("ok_codes", (0,))), (0,))
         self.assertEqual(by["ls_board"][1][-2:], ["--mode", "xs"])
+        # breadth and the risk card are rebuilt every morning; a refusal (exit 3) is a FAIL, never an OK
+        self.assertTrue(by["internals"][1][-1].endswith("internals.py"))
+        self.assertEqual((by["internals"][2]["timeout"], tuple(by["internals"][2].get("ok_codes", (0,)))), (300, (0,)))
+        self.assertTrue(by["risk"][1][-1].endswith("build_risk.py"))
+        self.assertEqual((by["risk"][2]["timeout"], tuple(by["risk"][2].get("ok_codes", (0,)))), (600, (0,)))
         self.assertEqual(by["assemble"][1][-1], "--no-push")
         for name, cmd, _ in calls:
             self.assertEqual(cmd[0], sys.executable, name)
@@ -522,6 +528,32 @@ class RefreshRunsContractC8(unittest.TestCase):
         self.assertFalse(laevitas_retry("", 0))
         self.assertFalse(laevitas_retry("basis: shape mismatch, nothing written", 3))  # backlog N10: never retried
         self.assertFalse(laevitas_retry("LAEVITAS_API_KEY missing", 1))
+
+    def test_a_refused_breadth_or_risk_card_is_a_fail_and_assemble_still_runs(self):
+        import recover
+        ran = []
+
+        def fake_run(cmd, **kw):
+            name = os.path.basename(str(cmd[-1]))
+            ran.append(name)
+            refusals = {"internals.py": "THIN-BREADTH as_of 2026-12-16: above_50d has 12 names of 873",
+                        "build_risk.py": "RISK-CARD-REFUSED as_of 2026-12-16: series is for 2026-12-15"}
+            if name in refusals:
+                return subprocess.CompletedProcess(cmd, 3, refusals[name] + "\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "done\n", "")
+        recover.STEPS.clear()
+        with mock.patch.object(recover.subprocess, "run", side_effect=fake_run), \
+                mock.patch.object(recover, "record_panel_end"), \
+                mock.patch.object(recover, "panel_end", return_value="2026-12-16"):
+            recover.refresh()
+        by = {row["step"]: row for row in recover.STEPS}
+        self.assertFalse(by["internals"]["ok"])
+        self.assertIn("exit 3", by["internals"]["detail"])
+        self.assertIn("THIN-BREADTH", by["internals"]["detail"])
+        self.assertFalse(by["risk"]["ok"])
+        self.assertIn("RISK-CARD-REFUSED", by["risk"]["detail"])
+        self.assertTrue(by["assemble"]["ok"])
+        self.assertEqual(ran[-3:], ["internals.py", "build_risk.py", "--no-push"])
 
     def test_every_daemon_on_changed_code_is_restarted(self):
         import recover
