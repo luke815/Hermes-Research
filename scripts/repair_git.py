@@ -87,7 +87,8 @@ def box_owned(name: str) -> tuple:
     """Patterns of the files the box writes itself in each checkout: the only differences a reset may carry over.
     The research patterns cover every file recover.research_files() names (the risk card's record and the
     l10_refresh record both joined them on 2026-12-17), every day's l10_refresh record (recover.l10_records), and the
-    inbox's answers (scripts/inbox_lib.py publish, which writes nothing that is not on this list)."""
+    inbox's answers (scripts/inbox_lib.py publish, which writes nothing that is not on this list). Of those, a reset
+    takes GitHub's copy: they are published there first."""
     if name == "dashboard":
         return ("data.json",)
     return ("results/*_recover.json", "results/*_ls_board.json", "results/*_risk_daily.json",
@@ -577,6 +578,8 @@ def _repair(name: str, repo: Path, stamp: str) -> bool:
     r = recover.git(repo, "reset", "-q", "--mixed", "origin/main")
     if r.returncode != 0:
         return line(False, f"reset:{name}", recover.tail(r.stderr) or f"git reset exit {r.returncode}")
+    if repo == recover.ROOT:
+        recover.restore_outbox()  # an answer's real copy is GitHub's: an older one here must not be committed over it
     took, took_detail = take_github_copies(repo, theirs)
     ok, detail = commit_box_files(repo, name, mine)  # the box's own changes, on top of GitHub's
     ok = ok and took

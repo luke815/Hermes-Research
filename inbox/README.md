@@ -13,7 +13,7 @@ most 80 characters (`2026-12-17-01-factors-diff.md`). An id is used once. It sta
     ---
     id: 2026-12-17-01-factors-diff      the file name without .md
     mode: run                           run or ask
-    created: 2026-12-17T16:00Z          UTC
+    created: 2026-12-17T16:00Z          UTC, not in the future
     expires: 2026-12-31T16:00Z          UTC, at most 30 days after created; not started after this
     title: What the box changed         one line, at most 120 characters
     ---
@@ -49,15 +49,18 @@ gets one at a time and has two hours. It is the way for anything that needs judg
 
 | Status | Meaning |
 |---|---|
-| `running` | taken; the answer replaces this file |
+| `running` | taken, and started as soon as this file is here; the answer replaces it |
 | `done`, `partly`, `failed` | mode run: every line worked, some did, none did. The `commands` line has the counts |
 | `answered` | mode ask: the model's answer |
 | `refused` | not started, with the reason |
 | `expired` | not started: `expires` had passed |
 | `interrupted` | it was cut off: the box restarted, the process was killed, or the model wrote nothing in two hours. The file says how far it got |
 
-Nothing is ever run twice, and nothing that was refused, expired or interrupted is tried again. To repeat an item, open a
-new one with a new id. Do not edit, move or put back a file that was merged: a changed item is refused.
+Nothing is ever run twice, and nothing that was refused, expired or interrupted is tried again. To repeat or correct an
+item, open a new one with a new id. Do not edit, move or put back a file that was merged. An item changed before the box
+took it is refused. Once it was taken (it has a file in `outbox/`, refused ones included), a change to its file or a second
+file under its id is ignored, and the outbox file stays as it is: it answers the first version. The box posts one
+Telegram line about such a change and nothing on GitHub.
 
 Of a long output the first 120,000 and the last 60,000 bytes are kept, and the gap is marked. Keys show as `***`.
 

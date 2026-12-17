@@ -37,9 +37,11 @@ job itself and its line posted by the next pass.
 | `inbox <id>: done, 2 ok, 0 failed, 0 refused; answer in outbox/<id>.md` | the end (`partly`, `failed`, `answered` likewise) |
 | `inbox <id>: refused: <why>; answer in outbox/<id>.md` | not started |
 | `inbox <id>: expired: ...`, `inbox <id>: interrupted ...` | not started in time; cut off and not repeated |
+| `inbox <id>: its file was changed after the item was taken; the change is ignored ...` | an id used again, once per change |
+| `inbox <id>: not started yet, its claim cannot be put on GitHub (<why>) ...` | after half an hour, once |
 | `inbox <id>: a question is waiting and the job regime-inbox-ask has not taken it` | after half an hour, once |
 | `inbox: GitHub does not answer since <n> minutes ...` | after half an hour, then every six hours |
-| `regime_inbox failed: <why>` | a pass that broke; the same line once in six hours |
+| `regime_inbox failed: <why>` | a pass that broke, or one item that could not be judged (it is named, and tried again); the same line once in six hours |
 
 ## How long a job may run
 
@@ -53,7 +55,8 @@ Read in the source of Hermes v1.0.6, the version on the box (cron/scheduler_scri
 - A model job's whole prompt is searched for injection phrases, and a hit stops the run. A question that quotes one
   ends as interrupted after two hours; so does one asked while the model's credit is out.
 
-So a pass does not depend on that limit: it ends within about a minute, and a job runs in a process that has been handed to
+So a pass does not depend on that limit: it ends within about a minute (a few when GitHub hangs: each network step has 40
+seconds), and one cut off is made good by the next. A job runs in a process that has been handed to
 PID 1 and is no descendant of the script any more. Its own limits are 60 minutes for a script and 2 minutes for any other
 command. Not confirmed, because it can only be seen on the box: which timeout the box's config.yaml sets, and that nothing
 else on the Machine ends processes whose parent is PID 1. The daemons procmgr starts live the same way.

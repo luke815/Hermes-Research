@@ -13,8 +13,10 @@ A pass, under ops/locks/inbox.lock so two never overlap:
 3. settle what is open: an item whose worker is gone (the box restarted, the process was killed) is ended as
    interrupted, with what it had done so far; an answer not on GitHub yet is pushed.
 4. judge the new files. Refused and expired ones are answered at once. The first mode run item that may run is claimed,
-   the claim is pushed, and a worker is started; the others wait for the next pass, so two never run at once. A mode
-   ask item is left for inbox_gate.py.
+   the claim is pushed, and a worker is started; the others wait for the next pass, so two never run at once. When the
+   claim cannot be pushed nothing starts and the next pass takes the item again. A mode ask item is left for
+   inbox_gate.py. An item that cannot be judged for an error is left for the next pass too, the others go on, and the
+   pass ends with exit 1 and that error.
 5. wait up to 40 seconds for the worker, then print the lines not posted yet. A job that needs longer gets a line for
    its start now and one for its end from a later pass.
 
@@ -164,17 +166,17 @@ def work(item_id: str, lock_fd: int) -> int:
     return 0
 
 
-def start(item_id: str, item: dict) -> Path | None:
-    """Claim a mode run item, push the claim and start its worker. The worker's lock is taken here, under the pass's
-    own lock, and handed over open, so no pass sees a claim that looks abandoned while its worker is being started."""
+def start(item_id: str, item: dict) -> tuple:
+    """Claim a mode run item, push the claim and start its worker: (its folder, '') or (None, why it did not start).
+    The worker's lock is taken here, under the pass's own lock, and handed over open, so no pass sees an item that
+    looks abandoned while its worker is being started."""
     d = lib.claim(item_id, item)
-    if d is None:
-        return None
-    lock = lib.try_lock(d / "worker.lock")
     with lib.git_lock(20) as had:
-        bad = lib.publish_claim(d) if had else "a recover was running"
+        bad = lib.publish_claim(d) if had else lib.BUSY
     if bad:
-        print(f"claim of {item_id} not on GitHub: {bad}", file=sys.stderr)  # the claim on this disk holds all the same
+        return None, bad
+    lock = lib.try_lock(d / "worker.lock")
+    lib.begin(d)
     log = recover.ROOT / "ops" / "logs" / "inbox.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "a") as out:
@@ -185,16 +187,16 @@ def start(item_id: str, item: dict) -> Path | None:
                                  start_new_session=True, pass_fds=(lock.fileno(),))
         first.wait(timeout=60)
     lock.close()  # the worker has it now; if it never started, the next pass finds it free and says interrupted
-    return d
+    return d, ""
 
 
 # ---------------------------------------------------------------- the pass
 def gone(d: Path, c: dict) -> str:
-    """Why a claim without an end will not get one, or '' while it still may."""
+    """Why an item that started and has no end will not get one, or '' while it still may."""
     if c["boot"] and c["boot"] != lib.boot_id():
         return "the box restarted"
     if c["mode"] == "ask":
-        waited = time.time() - c["claimed_at"]
+        waited = time.time() - c["started_at"]
         return f"no answer in {lib.ASK_LIMIT // 3600} hours (is the model out of credit?)" if waited > lib.ASK_LIMIT else ""
     lock = lib.try_lock(d / "worker.lock")
     if lock is None:
@@ -205,10 +207,9 @@ def gone(d: Path, c: dict) -> str:
 
 def interrupt(d: Path, c: dict, why: str) -> None:
     if c["mode"] != "run":
-        what = ("The question was handed to the model and no answer was written." if c["mode"] == "ask" else
-                "The item was being taken and nothing of it was done.")
-        lib.finish(d, "interrupted", {}, f"Interrupted: {why}. {what} It is not taken again by itself; open a new item "
-                   "with a new id.", f"interrupted: {why}; not taken again")
+        lib.finish(d, "interrupted", {}, f"Interrupted: {why}. The question was handed to the model and no answer was "
+                   "written. It is not taken again by itself; open a new item with a new id.",
+                   f"interrupted: {why}; not taken again")
         return
     progress = lib.read_json(d / "progress.json")
     results, current, total = progress.get("results") or [], progress.get("current"), len(c["commands"])
@@ -224,7 +225,9 @@ def interrupt(d: Path, c: dict, why: str) -> None:
 
 
 def settle() -> None:
-    """End what will not end by itself and push the answers that are not on GitHub yet."""
+    """End what will not end by itself and push the answers that are not on GitHub yet, each under a hold of the lock of
+    its own, so a recover that waits for it gets in between. When GitHub does not answer, the rest is left for the next
+    pass instead of waiting for it once per answer."""
     unpushed = []
     for d in lib.claims():
         c = lib.claim_info(d)
@@ -235,10 +238,11 @@ def settle() -> None:
             interrupt(d, c, why)
         if not (d / "published").exists():
             unpushed.append(d)
-    if unpushed:
+    for d in unpushed:
         with lib.git_lock(20) as had:
-            for d in unpushed if had else []:
-                lib.push_final(d)
+            bad = lib.push_final(d) if had else lib.BUSY
+        if bad.startswith((lib.AWAY, lib.BUSY)):
+            return
 
 
 def notices(seen: dict) -> None:
@@ -261,44 +265,69 @@ def notices(seen: dict) -> None:
         lib.write_text(d / "posted_end", lib.stamp() + "\n")
     for item_id, since in seen.get("waiting", {}).items():
         if time.time() - since > DOWN_AFTER and item_id not in seen.get("waiting_said", []):
-            post(f"inbox {item_id}: a question is waiting and the job regime-inbox-ask has not taken it")
+            why = seen.get("held", {}).get(item_id)
+            post(f"inbox {item_id}: " + (f"not started yet, its claim cannot be put on GitHub ({why}); each pass tries again"
+                                         if why else "a question is waiting and the job regime-inbox-ask has not taken it"))
             seen.setdefault("waiting_said", []).append(item_id)
 
 
-def take_new(tip: str, seen: dict) -> Path | None:
-    """Step 4. Returns the claim folder of the worker started, if one was."""
-    items, odd = lib.scan(tip)
+def take_new(tip: str, seen: dict) -> tuple:
+    """Step 4. (the folder of the item whose worker was started, or None; the first error of an item that could not be
+    judged, or '')."""
+    items, odd, changed = lib.scan(tip)
     for name in odd:
         if name not in seen.setdefault("odd", []):
             post(f"inbox: {name!r} is not an item (its name must be <date>-<nn>-<words>.md, see inbox/README.md); ignored")
             seen["odd"].append(name)
-    seen["later"], waiting, started = [], {}, None
+    for item_id, now_is in changed.items():
+        if seen.setdefault("changed", {}).get(item_id) != now_is:
+            post(f"inbox {item_id}: its file was changed after the item was taken; the change is ignored, "
+                 f"{lib.outbox_path(item_id)} answers the first version. Open a new item with a new id")
+            seen["changed"][item_id] = now_is
+    before, waiting, started, error = seen.get("waiting", {}), {}, None, ""
+    seen["later"], seen["held"] = [], {}
     line = lib.main_line(tip) if items else None
     busy = any(lib.claim_info(d)["mode"] == "run" and not lib.final(d) for d in lib.claims())
+    away = False  # GitHub or the lock failed one item: the others are left for the next pass, each would wait as long
     for item_id, raw in sorted(items.items()):
-        verdict, why, item = lib.judge(tip, item_id, raw, line)
-        if verdict in ("refused", "expired"):
-            lib.close_unstarted(item_id, verdict, why, item)
-        elif verdict == "lost":
-            lib.close_unstarted(item_id, "interrupted", lib.LOST, item)
-        elif verdict == "ready" and item["mode"] == "ask":
-            waiting[item_id] = seen.get("waiting", {}).get(item_id, time.time())
-        elif verdict == "wait" or verdict == "ready" and (busy or started):
+        try:
+            verdict, why, item = ("wait", "", {}) if away else lib.judge(tip, item_id, raw, line)
+            if verdict == "done":
+                continue
+            item = {**item, "file": lib.file_id(raw)}
+            if verdict in ("refused", "expired"):
+                lib.close_unstarted(item_id, verdict, why, item)
+            elif verdict == "lost":
+                lib.close_unstarted(item_id, "interrupted", lib.LOST, item)
+            elif verdict == "ready" and item["mode"] == "ask":
+                waiting[item_id] = before.get(item_id, time.time())
+            elif verdict == "ready" and not busy and not started:
+                started, bad = start(item_id, item)
+                if bad:
+                    waiting[item_id], seen["held"][item_id] = before.get(item_id, time.time()), bad
+                    away = bad.startswith((lib.AWAY, lib.BUSY))
+            else:  # 'wait', or 'ready' while another one runs
+                seen["later"].append(item_id)
+                if verdict == "wait":
+                    away = True
+                    if item_id in before:
+                        waiting[item_id] = before[item_id]
+        except Exception as exc:  # noqa: BLE001 - it must not keep the items after it, or the Telegram lines, from going
+            error = error or f"inbox {item_id}: {type(exc).__name__}: {lib.short(exc)}"
             seen["later"].append(item_id)
-        elif verdict == "ready":
-            started = start(item_id, item)
     seen["waiting"] = waiting
     settle()  # pushes the refusals made above
-    return started
+    return started, error
 
 
-def one_pass() -> None:
+def one_pass() -> str:
+    """Steps 1 to 5; the error of an item that could not be judged, or ''."""
     seen_file = lib.state_dir() / "seen.json"
     lib.state_dir().mkdir(parents=True, exist_ok=True)
     seen = lib.read_json(seen_file)
     before = json.dumps(seen, sort_keys=True)
     tip, down = lib.github_tip()
-    started = None
+    started, error = None, ""
     if down:
         seen.setdefault("down_since", time.time())
         if time.time() - seen["down_since"] > DOWN_AFTER and time.time() - seen.get("down_said", 0) > SAY_AGAIN:
@@ -310,14 +339,14 @@ def one_pass() -> None:
         seen.pop("down_since", None)
         seen.pop("down_said", None)
         if tip == seen.get("tip") and not seen.get("later") and not seen.get("waiting") and not lib.claims():
-            return
+            return ""
         if tip != lib.known_tip():
             with lib.git_lock(5) as had:
-                bad = lib.fetch() if had else "a recover is running"
+                bad = lib.fetch() if had else lib.BUSY
             tip = "" if bad else lib.known_tip()
         settle()
         if tip:
-            started = take_new(tip, seen)
+            started, error = take_new(tip, seen)
             seen["tip"] = tip
     until = time.monotonic() + WAIT
     while started and time.monotonic() < until and not ((started / "published").exists() or not worker_alive(started)):
@@ -327,6 +356,7 @@ def one_pass() -> None:
     notices(seen)
     if json.dumps(seen, sort_keys=True) != before:
         lib.write_text(seen_file, json.dumps(seen, indent=1))
+    return error
 
 
 def worker_alive(d: Path) -> bool:
@@ -337,12 +367,13 @@ def worker_alive(d: Path) -> bool:
 
 
 def status() -> None:
-    for d in lib.claims(open_only=False):
+    for d in lib.folders():
         c, end = lib.claim_info(d), lib.final(d)
-        how = end.get("note") or ("running" if not gone(d, c) else "cut off, not reported yet")
+        how = end.get("note") or ("not started yet" if not lib.taken(d) else "running" if not gone(d, c)
+                                  else "cut off, not reported yet")
         print(lib.short(f"{d.name}: {c['mode']}, claimed {c['claimed']}, {how}, "
                         f"{'on GitHub' if (d / 'published').exists() else 'not on GitHub'}", 300))
-    if not lib.claims(open_only=False):
+    if not lib.folders():
         print("no inbox item was taken on this box yet")
 
 
@@ -364,7 +395,10 @@ def main(argv=None) -> int:
     try:
         if blind:
             print(f"note: {blind}", file=sys.stderr)
-        one_pass()
+        error = one_pass()
+        if error:
+            print(error, flush=True)
+            return 1
     except Exception as exc:  # noqa: BLE001 - one masked line instead of a traceback, which the wrapper would post
         print(f"{type(exc).__name__}: {lib.short(exc)}", flush=True)
         return 1

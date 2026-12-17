@@ -185,10 +185,15 @@ Format and allowed commands: inbox/README.md. Jobs and their lines: ops/cron/reg
   was cut off; check what it left behind, then the owner side opens a new item.
 - "the answer is not on GitHub yet": the job ended and its answer is safe in ops/inbox_state/<id>/final.md. Each pass
   tries again. If it lasts, recover.py's push step says why GitHub refuses.
+- "not started yet, its claim cannot be put on GitHub": nothing starts before outbox/<id>.md with 'status: running' is on
+  main. A recover at work or a GitHub that refuses the push delays the item; each pass tries again until it expires.
+- "its file was changed after the item was taken": ids are used once. The answer on GitHub is the one to the first version.
+- An outbox/<id>.md edited or committed on the box would stop every merge of main. recover.py and the inbox put it back to
+  GitHub's copy first and keep what it said in ops/inbox_state/strays/; the sync:research line names it.
 - ops/inbox_state/ is the record of what was taken. Do not delete from it. An item whose record is gone is still not run
-  twice, because its outbox file was on main, but one that was cut off then cannot say how far it got.
-- ops/logs/inbox.log has the workers' errors. recover.lock is held for a few seconds around each fetch and push, with
-  ops/locks/inbox_git.lock beside it; recover.py and the scheduler wait that out.
+  twice, because its claim was on main before it started, but one that was cut off then cannot say how far it got.
+- ops/logs/inbox.log has the workers' errors. recover.lock is held for a few seconds around each fetch and push, 40 seconds
+  at most when GitHub hangs, with ops/locks/inbox_git.lock beside it; recover.py and the scheduler wait that out.
 What git proves about an item, and what it does not:
 - Proven: GitHub itself made the merge that brought the file. Every commit GitHub makes carries its signature, checked
   against the key in the repository; the name "GitHub <noreply@github.com>" alone proves nothing, since any git can write
@@ -200,9 +205,11 @@ What git proves about an item, and what it does not:
   under a forged name. They do not stop one that sets out to use the token against GitHub's API, or that edits these
   scripts in the box's checkout. The box can also push to a branch, so a merge approves what the pull request holds at
   that moment: look at its files before merging.
-- To close the first, the owner can give the box a fine-grained token for these two repositories with Contents read and
-  write and no Pull requests permission: it then cannot open a pull request, so no item of its own can pass. It could
-  still merge one that Claude opened and the owner has not looked at, through the API's branch merge.
+- The owner can narrow the first by giving the box a fine-grained token for these two repositories with Contents read and
+  write and no Pull requests permission: it then cannot open a pull request of its own. That does not close it. By GitHub's
+  documentation (not tried), Contents write is enough to push a file to the branch of a pull request that is open, and to
+  merge that branch through the API with the words of a pull-request merge, which GitHub signs like the owner's click.
+  So keep no pull request open longer than needed.
 - The list of commands limits what a merged file can do. It is no fence around the model, which has a shell of its own.
 
 ## The model's credit runs out

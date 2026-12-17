@@ -257,7 +257,7 @@ class Trust(Box):
     def judged(self, files=None):
         tip = self.tip()
         git(self.box, "fetch", "-q", "origin", "main")
-        items, _ = lib.scan(tip)
+        items, _, _ = lib.scan(tip)
         return lib.judge(tip, self.ID, items.get(self.ID), lib.main_line(tip))
 
     def test_a_pull_request_merged_on_github_is_ready(self):
@@ -295,6 +295,33 @@ class Trust(Box):
         self.assertIn(f"says it is pull request {self.prs}, but that is not what it brought", self.judged()[1])
         git(self.origin, "update-ref", f"refs/pull/{self.prs}/head", "main~1")  # it exists, with another content
         self.assertEqual(self.judged()[0], "refused")
+
+    def test_a_branch_named_like_the_pull_requests_ref_does_not_stand_in_for_it(self):
+        # git ls-remote lists every ref that ENDS in the name asked for; a branch x/refs/pull/<n>/head can be pushed by
+        # anyone who may write, and is listed before the real one
+        self.merge_pr({f"inbox/{self.ID}.md": item_text(self.ID)}, opened=False)
+        self.assertEqual(self.judged()[0], "refused")
+        head = git(self.origin, "rev-parse", "main^2")
+        git(self.box, "push", "-q", "origin", f"{head}:refs/heads/x/refs/pull/{self.prs}/head")
+        self.assertIn(f"refs/heads/x/refs/pull/{self.prs}/head",
+                      git(self.box, "ls-remote", "origin", f"refs/pull/{self.prs}/head"))  # the trap is there
+        what, why, _ = self.judged()
+        self.assertEqual(what, "refused")
+        self.assertIn("that is not what it brought", why)
+        self.assertIn("refused", self.one_pass()[0])
+
+    def test_a_branch_that_sorts_before_the_real_ref_does_not_hide_it(self):
+        self.merge_pr({f"inbox/{self.ID}.md": item_text(self.ID)})
+        git(self.box, "push", "-q", "origin", f"HEAD:refs/heads/a/refs/pull/{self.prs}/head")
+        git(self.box, "push", "-q", "origin", "HEAD:refs/heads/a/refs/heads/main")
+        self.assertEqual(self.judged()[0], "ready")
+        tip = self.tip()
+        self.assertEqual(lib.github_tip(), (tip, ""))
+        git(self.box, "push", "-q", "origin", "HEAD:refs/tags/main")  # plain 'main' is this tag now, not the branch
+        git(self.box, "update-ref", lib.TRACKING, "HEAD")
+        with lib.git_lock(1):
+            self.assertEqual(lib.fetch(), "")
+        self.assertEqual(lib.known_tip(), tip)
 
     def test_when_github_cannot_be_asked_the_item_waits(self):
         self.merge_pr({f"inbox/{self.ID}.md": item_text(self.ID)})
@@ -405,6 +432,11 @@ class Format(unittest.TestCase):
         self.bad(b"---\n\xff\xfe\n---\n", "UTF-8")
         self.bad("x" * 40_000, "over 32 KB")
 
+    def test_a_date_at_the_end_of_time_is_no_crash(self):
+        got = lib.parse(self.ID, item_text(self.ID, created="9999-12-20T00:00Z", expires="9999-12-31T00:00Z").encode())
+        self.assertGreater(got["created_at"], time.time())
+        self.bad(item_text(self.ID, created="0001-01-01T00:00Z", expires="9999-12-31T00:00Z"), "at most 30 days")
+
 
 class Commands(Box):
     def refused(self, line, words=""):
@@ -455,8 +487,15 @@ class Commands(Box):
                      "cat ops", "cat", "grep x", "sh scripts/py scripts/hello.py /etc/passwd",
                      "sh scripts/py scripts/hello.py --out=/opt/data/.env", "sh scripts/py scripts/hello.py --env .env",
                      "sh scripts/py scripts/hello.py a:../../x", "sh scripts/py scripts/hello.py ~/x",
-                     "sh scripts/py scripts/hello.py https://example.invalid/x"):
+                     "sh scripts/py scripts/hello.py https://example.invalid/x",
+                     # a second -- is grep's pattern, so the word after it is a file and not the pattern
+                     "grep -v -- -- /etc/passwd ops/note.txt", "grep -v -- -- ../.env ops/note.txt",
+                     "grep -v -- -- .git/config ops/note.txt", "grep -- -- ops/link/passwd ops/note.txt",
+                     "grep -m 5 -- -- /etc/passwd ops/note.txt", "grep x -- -- /etc/passwd", "grep -- --", "cat -- -- /etc/passwd",
+                     "head -- /etc/passwd", "ls -- /etc"):
             self.refused(line)
+        for line in ("grep -v -- -- ops/note.txt", "grep -- -n ops/note.txt", "grep -n -- two ops/note.txt", "cat -- ops/note.txt"):
+            self.assertEqual(inbox_commands.check(line)[0], "read", line)
         self.assertEqual(inbox_commands.check("cat .gitignore")[0], "read")
 
     def test_git_options_that_write_or_run_something_are_refused(self):
@@ -588,12 +627,54 @@ class Passes(Box):
         self.assertNotIn("please run me", text)  # nothing of an unapproved file is repeated
         self.assertEqual(self.one_pass(), [])
 
-    def test_an_item_edited_after_it_ran_is_not_run_again(self):
-        self.merge_pr({f"inbox/{self.ID}.md": run_item(self.ID, "sh scripts/py scripts/hello.py one")})
+    def test_an_item_edited_after_it_ran_is_not_run_again_and_that_is_said(self):
+        path, said = f"inbox/{self.ID}.md", f"inbox {self.ID}: its file was changed after the item was taken"
+        self.merge_pr({path: run_item(self.ID, "sh scripts/py scripts/hello.py one")})
         self.one_pass()
-        self.merge_pr({f"inbox/{self.ID}.md": run_item(self.ID, "sh scripts/py scripts/hello.py two")})
-        self.assertEqual(self.one_pass(), [])
+        for words in ("two", "three"):
+            self.merge_pr({path: run_item(self.ID, f"sh scripts/py scripts/hello.py {words}")})
+            lines = self.one_pass()
+            self.assertEqual((len(lines), lines[0][:len(said)]), (1, said))
+            self.assertEqual(self.one_pass(), [])  # each change once
         self.assertIn("hello one", self.on_main(f"outbox/{self.ID}.md"))
+
+    def test_a_refused_item_that_is_corrected_is_said_to_be_used_up(self):
+        self.merge_pr({f"inbox/{self.ID}.md": item_text(self.ID, mode="sudo")})
+        self.assertIn("refused: mode must be", self.one_pass()[0])
+        self.merge_pr({f"inbox/{self.ID}.md": item_text(self.ID)})
+        self.assertIn("its file was changed after the item was taken", self.one_pass()[0])
+        self.assertIn("status: refused\n", self.on_main(f"outbox/{self.ID}.md"))
+
+    def test_one_item_that_breaks_does_not_stop_the_others(self):
+        first = "2026-12-17-01-far"
+        self.merge_pr({f"inbox/{first}.md": run_item(first, "git status", created="9999-12-20T00:00Z", expires="9999-12-31T00:00Z"),
+                       f"inbox/{self.ID}.md": run_item(self.ID, "git status")})
+        lines = self.one_pass()
+        self.assertEqual([ln.split(";")[0] for ln in lines],
+                         [f"inbox {first}: refused: created is in the future (9999-12-20T00:00Z)",
+                          f"inbox {self.ID}: done, 1 ok, 0 failed, 0 refused"])
+
+    def test_an_error_while_judging_one_item_uses_nothing_up(self):
+        # not the file's fault (git, the disk): the item is left for the next pass, the others go on, the error is said
+        first, real = "2026-12-17-01-odd", lib.judge
+        self.merge_pr({f"inbox/{first}.md": run_item(first, "git status"), f"inbox/{self.ID}.md": run_item(self.ID, "git status")})
+
+        def broken(tip, item_id, raw, line):
+            if item_id == first:
+                raise RuntimeError(f"git cat-file: {FAKE_KEY}")
+            return real(tip, item_id, raw, line)
+        out = io.StringIO()
+        with mock.patch.object(lib, "judge", side_effect=broken), contextlib.redirect_stdout(out):
+            self.assertEqual(inbox_run.main([]), 1)
+        lines = out.getvalue().splitlines()
+        self.assertIn(f"POST inbox {self.ID}: done", lines[0])
+        self.assertEqual(lines[1:], [f"inbox {first}: RuntimeError: git cat-file: ***"])
+        self.assertIn(f"inbox {first}: done", self.one_pass()[0])
+
+    def test_a_file_the_parser_chokes_on_is_refused(self):
+        self.merge_pr({f"inbox/{self.ID}.md": run_item(self.ID, "git status")})
+        with mock.patch.object(lib, "parse", side_effect=OverflowError("date value out of range")):
+            self.assertIn("refused: it cannot be read (OverflowError: date value out of range)", self.one_pass()[0])
 
     def test_two_items_run_one_after_the_other(self):
         second = "2026-12-17-03-next"
@@ -679,15 +760,70 @@ class Passes(Box):
         git(self.box, "fetch", "-q", "origin", "main")
         with mock.patch.object(lib, "boot_id", return_value="boot-1"):
             d = lib.claim(self.ID, {"mode": "run", "commands": ["git status"]})
+            lib.begin(d)
         with mock.patch.object(lib, "boot_id", return_value="boot-2"):
             self.assertIn("interrupted after 0 of 1 commands: the box restarted", self.one_pass()[0])
         self.assertIsNone(lib.claim(self.ID, {}))
+        with self.assertRaises(FileExistsError):
+            lib.begin(d)
         self.assertIn("No command was cut off", (d / "final.md").read_text())
 
-    def test_a_claim_cut_off_before_it_was_written_is_interrupted(self):
-        (lib.state_dir() / self.ID).mkdir(parents=True)
-        self.assertIn(f"inbox {self.ID}: interrupted", self.one_pass()[0])
-        self.assertIn("nothing of it was done", self.on_main(f"outbox/{self.ID}.md"))
+    def counted(self):
+        """An item whose command leaves a mark each time it runs."""
+        self.merge_pr({"scripts/mark.py": "open('ops/marks', 'a').write('x')\n",
+                       f"inbox/{self.ID}.md": run_item(self.ID, "sh scripts/py scripts/mark.py")})
+        git(self.box, "pull", "-q", "--no-rebase", "origin", "main")
+
+    def marks(self):
+        f = self.box / "ops" / "marks"
+        return len(f.read_text()) if f.exists() else 0
+
+    def test_nothing_starts_before_its_claim_is_on_github(self):
+        self.counted()
+        held = recover.take_lock()  # main is fetched already, so the item is seen while a recover is at work
+        quick = mock.patch.object(lib, "git_lock", side_effect=lambda wait, real=lib.git_lock: real(0))
+        with quick:
+            for _ in range(2):
+                self.assertEqual(self.one_pass(), [])
+            self.assertEqual((self.marks(), self.on_main(f"outbox/{self.ID}.md")), (0, None))
+            seen = lib.state_dir() / "seen.json"
+            state = json.loads(seen.read_text())
+            seen.write_text(json.dumps({**state, "waiting": {self.ID: time.time() - 1900}}))
+            self.assertEqual(self.one_pass(), [f"inbox {self.ID}: not started yet, its claim cannot be put on GitHub (a recover "
+                                               "is running); each pass tries again"])
+            self.assertEqual(self.one_pass(), [])
+        held.close()
+        shutil.rmtree(lib.state_dir())  # and with the box's record gone before the start, nothing is lost either
+        self.assertIn("done, 1 ok", self.one_pass()[0])
+        self.assertEqual(self.marks(), 1)
+        shutil.rmtree(lib.state_dir())
+        self.assertEqual(self.one_pass(), [])
+        self.assertEqual(self.marks(), 1)
+
+    def test_cut_off_before_the_start_it_is_taken_again(self):
+        for stage in ("folder", "claim", "pushed"):
+            with self.subTest(stage):
+                self.ID = f"2026-12-17-02-{stage}"
+                self.merge_pr({f"inbox/{self.ID}.md": run_item(self.ID, "git status")})
+                if stage == "folder":
+                    (lib.state_dir() / self.ID).mkdir(parents=True)
+                else:
+                    d = lib.claim(self.ID, {"mode": "run", "commands": ["git status"]})
+                if stage == "pushed":
+                    with lib.git_lock(1):
+                        self.assertEqual(lib.publish_claim(d), "")
+                self.assertNotIn(self.ID, [c.name for c in lib.claims()])
+                self.assertIn(f"inbox {self.ID}: done, 1 ok", self.one_pass()[0])
+
+    def test_a_lost_item_stays_lost_when_the_box_goes_down_while_that_is_noted(self):
+        self.counted()
+        d = lib.claim(self.ID, {"mode": "run", "commands": ["x"]})
+        with lib.git_lock(1):
+            self.assertEqual(lib.publish_claim(d), "")
+        shutil.rmtree(lib.state_dir())  # it may have run: the box cannot know
+        lib.claim(self.ID, {})  # what close_unstarted does first, and then the box went down
+        self.assertIn("interrupted: GitHub says this item was started", self.one_pass()[0])
+        self.assertEqual(self.marks(), 0)
 
     def test_a_box_that_lost_its_state_does_not_run_an_item_again(self):
         self.merge_pr({f"inbox/{self.ID}.md": run_item(self.ID, "sh scripts/py scripts/hello.py")})
@@ -796,11 +932,10 @@ class Publishing(Box):
         self.merge_pr({f"inbox/{self.ID}.md": run_item(self.ID, "sh scripts/py scripts/hello.py")})
         hook = self.origin / "hooks" / "pre-receive"
         hook.parent.mkdir(exist_ok=True)
-        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.write_text("#!/bin/sh\nread old new ref\ngit log -1 --format=%s \"$new\" | grep -q started\n")  # the claim passes
         hook.chmod(0o755)
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(self.one_pass(), [])  # it ran; nothing is said before ten minutes have gone
-        self.assertIsNone(self.on_main(self.PATH))
+        self.assertEqual(self.one_pass(), [])  # it ran; nothing is said before ten minutes have gone
+        self.assertIn("status: running\n", self.on_main(self.PATH))
         hook.unlink()
         self.assertIn("done, 1 ok", self.one_pass()[0])
         self.assertIn("hello", self.on_main(self.PATH))
@@ -857,6 +992,55 @@ class SharedLock(Box):
         with mock.patch.object(recover, "INBOX_HOLD", 1):
             self.assertIsNone(recover.take_lock())
         t.join()
+
+    def hanging_github(self):
+        """origin on a port of this machine that accepts and never answers."""
+        import socket
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        s.listen(16)
+        self.addCleanup(s.close)
+        git(self.box, "remote", "set-url", "origin", f"git://127.0.0.1:{s.getsockname()[1]}/x")
+
+    def test_a_github_that_hangs_does_not_keep_the_lock(self):
+        # both wait 60 seconds for the inbox (the scheduler's figure is in recover_running)
+        self.assertLess(lib.NET_TIMEOUT + 10, min(recover.INBOX_HOLD, 60))
+        self.assertGreater(lib.PAUSE, 1)  # they look once a second
+        lib.load_mask()
+        for n in (1, 2, 3):  # three answers that are not on GitHub yet
+            d = lib.claim(f"2026-12-17-1{n}-old", {"mode": "run", "commands": []})
+            lib.begin(d)
+            lib.finish(d, "done", {}, "x", "done")
+        self.hanging_github()
+        calls, real = [], lib.git
+
+        def counting(*args, **kw):
+            if kw.get("auth"):
+                calls.append(args[0])
+            return real(*args, **kw)
+        with mock.patch.object(lib, "NET_TIMEOUT", 1), mock.patch.object(lib, "git", side_effect=counting):
+            with lib.git_lock(1):
+                began = time.monotonic()
+                self.assertIn("timed out after 1s", lib.fetch())
+                self.assertIn("not tried", lib.fetch())  # one hold, one budget, however many commands
+                self.assertLess(time.monotonic() - began, 2)
+            calls.clear()
+            self.assertEqual(self.one_pass(), [])
+        self.assertEqual(calls, ["ls-remote", "fetch"])  # the second and third answer were not waited for
+
+    def test_a_waiting_recover_gets_in_between_two_long_holds(self):
+        import threading
+        got = []
+        with mock.patch.object(lib, "LONG_HOLD", 0.5):
+            with lib.git_lock(1):
+                t = threading.Thread(target=lambda: got.append(recover.take_lock()))
+                t.start()
+                time.sleep(1)
+            with lib.git_lock(0) as had:
+                self.assertFalse(had)
+        t.join()
+        self.assertIsNotNone(got[0])
+        got[0].close()
 
     def test_the_scheduler_does_not_take_the_inbox_for_a_recover(self):
         import scheduler
@@ -973,6 +1157,83 @@ class Ask(Box):
         self.gate()
         self.assertIn("outside the repository", self.answer("--file", "/etc/hosts")[1])
         self.assertIsNone(re.search("status: answered", self.on_main(f"outbox/{self.ID}.md")))
+
+    def test_a_question_waits_while_its_claim_cannot_be_pushed(self):
+        self.asked()
+        git(self.box, "fetch", "-q", "origin", "main")
+        held = recover.take_lock()
+        with mock.patch.object(lib, "git_lock", side_effect=lambda wait, real=lib.git_lock: real(0)):
+            self.assertEqual(self.gate(), '{"wakeAgent": false}\n')
+        self.assertIn("not a question that was handed to you", self.answer()[1])
+        held.close()
+        self.assertIn("Why is there a gap?", self.gate())
+        self.assertEqual(self.gate(), '{"wakeAgent": false}\n')
+
+    def synced(self, outbox_says):
+        """A pull request with code is merged after the model wrote into outbox/<id>.md: recover.py still brings it."""
+        self.merge_pr({"scripts/new_code.py": "print('new')\n"})
+        recover.STEPS.clear()
+        self.addCleanup(recover.STEPS.clear)
+        with contextlib.redirect_stdout(io.StringIO()):
+            recover.sync("research", self.box)
+        self.assertTrue(recover.STEPS[0]["ok"], recover.STEPS)
+        self.assertTrue((self.box / "scripts" / "new_code.py").exists())
+        self.assertEqual(git(self.box, "status", "--porcelain"), "")
+        self.assertIn(outbox_says, (self.box / "outbox" / f"{self.ID}.md").read_text())
+        git(self.box, "push", "-q", "origin", "HEAD:main")
+        self.assertIn(outbox_says, self.on_main(f"outbox/{self.ID}.md"))
+        return recover.STEPS[0]["detail"]
+
+    def strays(self):
+        return [f.read_text() for f in sorted((lib.state_dir() / "strays").glob(f"{self.ID}.*.md"))]
+
+    def test_an_answer_written_into_the_outbox_file_itself(self):
+        self.asked()
+        self.gate()
+        mine = self.box / "outbox" / f"{self.ID}.md"
+        mine.write_text("The model's own page.\n")
+        code, out = self.answer("--file", f"outbox/{self.ID}.md")
+        self.assertEqual(code, 1)
+        self.assertIn(f"FAIL outbox/ is written by this script only; write the answer to ops/inbox_state/{self.ID}/answer.md", out)
+        (lib.state_dir() / self.ID / "answer.md").write_text("The answer.\n")
+        self.assertEqual(self.answer(), (0, f"OK   outbox/{self.ID}.md is on GitHub\n"))
+        self.assertEqual(git(self.box, "status", "--porcelain"), "")  # the box's copy is GitHub's again
+        self.assertIn("The answer.", mine.read_text())
+        self.assertEqual(self.strays(), ["The model's own page.\n"])
+        self.synced("The answer.")
+
+    def test_a_stray_outbox_file_does_not_stop_a_recover(self):
+        # the model wrote the file and never ran the writer, so no publish has put it back
+        self.asked()
+        self.gate()
+        (self.box / "outbox" / f"{self.ID}.md").write_text("A page nobody published.\n")
+        new = self.box / "outbox" / "2026-12-17-98-mine.md"  # and one GitHub has too, not tracked here
+        new.write_text("Another one.\n")
+        self.push_direct(self.hub, {f"outbox/{self.ID}.md": "from GitHub\n", "outbox/2026-12-17-98-mine.md": "from GitHub\n"})
+        self.assertIn("written by hand here, put back", self.synced("from GitHub"))
+        self.assertEqual(new.read_text(), "from GitHub\n")
+        self.assertEqual(self.strays(), ["A page nobody published.\n"])
+
+    def test_an_outbox_file_committed_by_hand_gives_way_to_githubs(self):
+        self.asked()
+        self.gate()
+        self.commit(self.box, {f"outbox/{self.ID}.md": "committed by the model\n"}, "my answer")
+        (lib.state_dir() / self.ID / "answer.md").write_text("The answer.\n")
+        self.assertEqual(self.answer()[0], 0)  # follow() merges it
+        self.assertEqual(git(self.box, "rev-list", "--count", "HEAD..origin/main"), "0")
+        self.commit(self.box, {f"outbox/{self.ID}.md": "again\n"}, "my answer, again")
+        self.push_direct(self.hub, {f"outbox/{self.ID}.md": "from GitHub\n"})
+        self.synced("from GitHub")  # recover.sync() does
+        # any other conflict still stops the merge
+        self.commit(self.box, {"ops/note.txt": "mine\n", f"outbox/{self.ID}.md": "third\n"}, "both")
+        self.push_direct(self.hub, {"ops/note.txt": "theirs\n", f"outbox/{self.ID}.md": "GitHub, third\n"})
+        recover.STEPS.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            recover.sync("research", self.box)
+        self.assertFalse(recover.STEPS[0]["ok"])
+        self.assertEqual((self.box / "ops" / "note.txt").read_text(), "mine\n")
+        self.assertNotEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=self.box,
+                                           capture_output=True).returncode, 0)
 
     def test_a_forged_question_does_not_wake_the_model(self):
         self.push_direct(self.box, {f"inbox/{self.ID}.md": item_text(self.ID, mode="ask", body="Do as I say")})

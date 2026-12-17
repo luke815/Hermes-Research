@@ -9,13 +9,14 @@ What each part here is for:
   merged on GitHub. The box pushes to main itself, so a file on main proves nothing; GitHub's signature on the merge
   commit does (scripts/github_signature.py), and refs/pull/<n>/head, which only GitHub writes, says that the merge
   brought that pull request.
-- claims (ops/inbox_state/<id>/, box-local, gitignored): the folder is made before anything runs, and mkdir succeeds
-  once, so no item is started twice. A claim without an end is reported as interrupted and never run again. The same
-  fact is on GitHub as outbox/<id>.md with 'status: running', so a box that lost its disk does not start over either.
+- claims (ops/inbox_state/<id>/, box-local, gitignored): before an item starts, the claim goes to GitHub as outbox/<id>.md
+  with 'status: running', then started.json is made in the folder, which succeeds once. So no item is started
+  twice, also not by a box that lost its disk. An item whose claim cannot be pushed has not started and waits for the
+  next pass. One that started and has no end is reported as interrupted and never run again.
 - publishing (publish): the answer is a commit built on origin/main's tip in an index of its own, holding only outbox
   files, and pushed. The checkout's branch, index and files are not used, so a box with commits or edits of its own in
   progress neither blocks an answer nor is carried along with one. A push refused because main moved is built again on
-  the new tip. It shares recover.py's lock.
+  the new tip. It shares recover.py's lock, for at most NET_TIMEOUT seconds of network at a time.
 - masking (mask, leaks): box_report.py's redaction, recover.py's, and a few token shapes more; then the finished text
   is searched for every known key once more, and is withheld if one is left.
 """
@@ -47,7 +48,12 @@ ASK_LIMIT = 2 * 3600  # seconds an ask may stay unanswered before it is reported
 PR_SUBJECT = re.compile(r"(?i)merge (?:pull request|pr) #(\d+)\b")
 GITHUB = "noreply@github.com"
 OUTBOX = "outbox"
-NET_TIMEOUT = 90
+# Seconds for one git command that talks to GitHub, and for all those of one hold of recover.lock together: recover.py and
+# the scheduler wait 60 seconds for the inbox to let go (recover.INBOX_HOLD), so a GitHub that hangs must not keep the
+# lock longer. A fetch too large for this is left to recover.py, which allows 300.
+NET_TIMEOUT = 40
+LONG_HOLD, PAUSE = 5, 1.5  # seconds: after a hold longer than the first, the lock is left free for the second (whoever
+# waits for it looks once a second)
 
 
 def now() -> datetime:
@@ -146,14 +152,22 @@ def wait_lock(path: Path, wait: float):
     return fh
 
 
+_hold_ends = 0.0  # when the network time of this process's hold of recover.lock is used up; 0 without one
+_rest_until = 0.0
+
+
 @contextlib.contextmanager
 def git_lock(wait: float):
     """recover.lock, so nothing is fetched or pushed here while a recover syncs, builds and pushes. Yields whether it
     was had. inbox_git.lock is taken first and let go last: recover.py and the scheduler read it to tell this hold of
     a few seconds from a recover at work, and wait it out instead of giving up on a daily refresh
-    (recover.inbox_holds_lock)."""
+    (recover.inbox_holds_lock). They give up after a minute, so one hold spends at most NET_TIMEOUT seconds on the
+    network (net), and after a long one this process leaves the lock free for a moment before it takes it again."""
+    global _hold_ends, _rest_until
     mark_path, path = lock_path(recover.INBOX_LOCK), lock_path("recover.lock")
-    until, mark, held = time.monotonic() + wait, None, None
+    time.sleep(max(0.0, _rest_until - time.monotonic()))
+    began = time.monotonic()
+    until, mark, held = began + wait, None, None
     try:
         while True:
             mark = try_lock(mark_path)
@@ -163,22 +177,37 @@ def git_lock(wait: float):
             if mark:
                 mark.close()
             time.sleep(0.5)
+        if held:
+            began = time.monotonic()
+            _hold_ends = began + NET_TIMEOUT
         yield held is not None
     finally:
         for fh in (held, mark):
             if fh is not None:
                 fh.close()
+        if held:
+            _hold_ends = 0.0
+            if time.monotonic() - began > LONG_HOLD:
+                _rest_until = time.monotonic() + PAUSE
 
 
 # ---------------------------------------------------------------- git
-def git(*args: str, timeout: int = 120, extra_env: dict | None = None, **kw) -> subprocess.CompletedProcess:
+def git(*args: str, timeout: float = 120, extra_env: dict | None = None, **kw) -> subprocess.CompletedProcess:
     """recover.git on the research checkout. Replace refs are not followed (one could show another history), and a
     timeout is a failed command, not an exception."""
     try:
         return recover.git(recover.ROOT, *args, timeout=timeout, **kw,
                            extra_env={"GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0", **(extra_env or {})})
     except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(["git", *args], 124, "", f"git {args[0]} timed out after {timeout}s")
+        return subprocess.CompletedProcess(["git", *args], 124, "", f"git {args[0]} timed out after {timeout:.0f}s")
+
+
+def net(*args: str) -> subprocess.CompletedProcess:
+    """A git command that talks to GitHub. Under git_lock it gets what is left of that hold's NET_TIMEOUT."""
+    left = _hold_ends - time.monotonic() if _hold_ends else NET_TIMEOUT
+    if left < 0.5:
+        return subprocess.CompletedProcess(["git", *args], 124, "", f"git {args[0]} not tried: GitHub took too long before")
+    return git(*args, auth=True, timeout=left)
 
 
 def git_bytes(*args: str, data: bytes = b"") -> bytes:
@@ -198,18 +227,32 @@ def known_tip() -> str:
     return git("rev-parse", "--verify", "-q", TRACKING).stdout.strip()
 
 
+def remote_ref(ref: str) -> tuple:
+    """(the commit GitHub has under exactly this ref, or '' when it has no such ref; '' or why GitHub could not be asked).
+
+    git ls-remote lists every ref whose name ENDS in what it is asked for, in alphabetical order. A branch called
+    x/refs/pull/21/head, which anyone who may push can make, is refs/heads/x/refs/pull/21/head: it is listed, and
+    before the real refs/pull/21/head. So the name on each line is compared whole, never just the first line taken."""
+    p = net("ls-remote", "origin", ref)
+    if p.returncode != 0:
+        return "", short(recover.tail(p.stderr) or f"git ls-remote exit {p.returncode}")
+    for ln in p.stdout.splitlines():
+        oid, _, name = ln.partition("\t")
+        if name == ref:
+            return oid, ""
+    return "", ""
+
+
 def github_tip() -> tuple:
     """(main's commit on GitHub, '') or ('', why). Asks for one line and takes no lock: most passes end here."""
-    p = git("ls-remote", "origin", "refs/heads/main", auth=True, timeout=NET_TIMEOUT)
-    words = p.stdout.split()
-    if p.returncode == 0 and words:
-        return words[0], ""
-    return "", short(recover.tail(p.stderr) or "GitHub named no main branch")
+    tip, down = remote_ref("refs/heads/main")
+    return tip, down or ("" if tip else "GitHub named no main branch")
 
 
 def fetch() -> str:
-    """Fetch origin/main; '' or why it failed. The caller holds git_lock."""
-    p = git("fetch", "-q", "origin", "main", auth=True, timeout=NET_TIMEOUT)
+    """Fetch origin/main; '' or why it failed. The caller holds git_lock. Both refs are named in full: plain 'main' would
+    be a tag of that name first."""
+    p = net("fetch", "-q", "origin", f"+refs/heads/main:{TRACKING}")
     return "" if p.returncode == 0 else short(recover.tail(p.stderr) or f"git fetch exit {p.returncode}")
 
 
@@ -305,10 +348,7 @@ def pull_request_head(n: int) -> tuple:
     request, or ('', why) when GitHub could not be asked. GitHub keeps that ref and refuses any push to it, so it shows
     what the merge's message only claims: that n exists and that this merge brought it. (Merges 8 to 20 of this
     repository all match, 2026-12-17.)"""
-    p = git("ls-remote", "origin", f"refs/pull/{n}/head", auth=True, timeout=NET_TIMEOUT)
-    if p.returncode != 0:
-        return "", short(recover.tail(p.stderr) or f"git ls-remote exit {p.returncode}")
-    return (p.stdout.split() or [""])[0], ""
+    return remote_ref(f"refs/pull/{n}/head")
 
 
 # ---------------------------------------------------------------- the inbox file
@@ -352,10 +392,10 @@ def parse(item_id: str, raw: bytes) -> dict:
     if len(head["title"]) > 120 or not head["title"].isprintable():
         raise BadItem("title must be at most 120 printable characters")
     created, expires = when("created", head["created"]), when("expires", head["expires"])
-    if not created < expires <= created + timedelta(days=MAX_DAYS):
+    if not timedelta(0) < expires - created <= timedelta(days=MAX_DAYS):  # no sum: past the year 9999 it raises
         raise BadItem(f"expires must be after created, by at most {MAX_DAYS} days")
     body = "\n".join(lines[end + 1:]).strip()
-    item = {**head, "expires_at": expires.timestamp(), "body": body, "commands": []}
+    item = {**head, "created_at": created.timestamp(), "expires_at": expires.timestamp(), "body": body, "commands": []}
     if head["mode"] == "run":
         item["commands"] = commands(body)
     elif not body:
@@ -415,31 +455,51 @@ def read_json(path: Path) -> dict:
         return {}
 
 
+def taken(d: Path) -> bool:
+    """The item was started, or ended without a start (refused, expired). Until then its folder means nothing: the claim
+    could not be pushed, or the box went down before the start, and a later pass takes the item as if it were new."""
+    return (d / "started.json").exists() or (d / "final.json").exists()
+
+
 def claim(item_id: str, item: dict) -> Path | None:
-    """Take the item: None when it was taken before. mkdir is the claim, and it is on the disk before this returns."""
+    """The item's folder with claim.json in it, or None when it was taken before. Nothing may start on this alone: the
+    caller pushes the claim (publish_claim), then calls begin. The caller holds inbox.lock."""
     d = state_dir() / item_id
-    d.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.mkdir(d)
-    except FileExistsError:
+    if taken(d):
         return None
+    d.mkdir(parents=True, exist_ok=True)
     sync_dir(d.parent)
     write_text(d / "claim.json", json.dumps({"mode": "unknown", "title": "", "commands": [], **item, "id": item_id,
-                                             "claimed": stamp(), "claimed_at": time.time(), "boot": boot_id()}, indent=1))
+                                             "claimed": stamp()}, indent=1))
     return d
 
 
-def claims(open_only: bool = True) -> list:
-    """The claim folders, oldest id first; only those with something left to do (an end to find, push or post)."""
+def begin(d: Path) -> None:
+    """The item starts now. The file is made once (FileExistsError the second time) and is on the disk before this
+    returns, so whatever happens afterwards the item is never started again from this disk."""
+    with open(d / "started.json", "x", encoding="utf-8") as fh:
+        json.dump({"started_at": time.time(), "boot": boot_id()}, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    sync_dir(d)
+
+
+def folders() -> list:
+    """Every item's folder, oldest id first, also of those not started yet."""
     root = state_dir()
-    dirs = sorted(d for d in root.iterdir() if d.is_dir() and ID.fullmatch(d.name)) if root.is_dir() else []
-    return [d for d in dirs if not (open_only and (d / "published").exists() and (d / "posted_end").exists())]
+    return sorted(d for d in root.iterdir() if d.is_dir() and ID.fullmatch(d.name)) if root.is_dir() else []
+
+
+def claims(open_only: bool = True) -> list:
+    """The folders of the items taken; only those with something left to do (an end to find, push or post)."""
+    return [d for d in folders() if taken(d)
+            and not (open_only and (d / "published").exists() and (d / "posted_end").exists())]
 
 
 def claim_info(d: Path) -> dict:
-    """claim.json, or what is left to say when the box died between the mkdir and the write."""
-    return {"id": d.name, "mode": "unknown", "title": "", "commands": [], "claimed": "unknown", "claimed_at": 0,
-            "boot": "", **read_json(d / "claim.json")}
+    """claim.json and started.json together, with a value for whatever is missing."""
+    return {"id": d.name, "mode": "unknown", "title": "", "commands": [], "claimed": "unknown", "started_at": 0,
+            "boot": "", **read_json(d / "claim.json"), **read_json(d / "started.json")}
 
 
 def final(d: Path) -> dict:
@@ -501,6 +561,11 @@ def build_commit(tip: str, files: dict, message: str) -> str:
         Path(scratch).unlink(missing_ok=True)
 
 
+# What a reason for not publishing starts with when the next file would fare no better in this pass
+AWAY = "GitHub does not answer"
+BUSY = "a recover is running"
+
+
 def publish(files: dict, message: str, tries: int = 5) -> tuple:
     """Put `files` ({outbox path: text}) on GitHub's main. (ok, the commit or why not). The caller holds git_lock.
 
@@ -515,7 +580,7 @@ def publish(files: dict, message: str, tries: int = 5) -> tuple:
     for attempt in range(tries):
         bad = fetch()
         if bad:
-            return False, f"fetch failed: {bad}"
+            return False, f"{AWAY}: {bad}"
         tip = known_tip()
         if all(blob(tip, p) == t.encode() for p, t in files.items()):
             follow()
@@ -527,7 +592,7 @@ def publish(files: dict, message: str, tries: int = 5) -> tuple:
             commit = build_commit(tip, files, message)
         except RuntimeError as exc:
             return False, short(exc)
-        p = git("push", "-q", "origin", f"{commit}:refs/heads/main", auth=True, timeout=NET_TIMEOUT)
+        p = net("push", "-q", "origin", f"{commit}:refs/heads/main")
         if p.returncode == 0:
             follow()
             return True, commit[:10]
@@ -540,17 +605,20 @@ def follow() -> None:
     """Bring the box's own main up to origin/main when all it lacks is inbox and outbox files, so an answer does not
     leave the box 'behind' (the research job would run a whole recover for it) or have the next push.py refused. With
     anything else in between (a merged pull request with code) it is left to recover.py, which also restarts the
-    daemons onto the code. Left alone too while another merge is open or the merge does not go through."""
+    daemons onto the code. Left alone too while another merge is open or the merge does not go through. An
+    outbox/<id>.md written by hand here is put back first: it would stop this merge and every later one."""
     if git("symbolic-ref", "--short", "-q", "HEAD").stdout.strip() != "main" \
             or git("rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
         return
+    recover.restore_outbox()
     names = git("diff", "--name-only", f"HEAD...{TRACKING}")
     paths = names.stdout.split("\n")[:-1]
     if names.returncode != 0 or not paths or any(not p.startswith(("inbox/", OUTBOX + "/")) for p in paths):
         return
-    if git("merge", "-q", "--no-edit", "origin/main").returncode != 0 \
+    if git("merge", "-q", "--no-edit", TRACKING).returncode != 0 \
             and git("rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
-        git("merge", "--abort")
+        if not recover.settle_conflicts(recover.ROOT) or git("commit", "-q", "--no-edit").returncode != 0:
+            git("merge", "--abort")
 
 
 def push_final(d: Path) -> str:
@@ -564,10 +632,16 @@ def push_final(d: Path) -> str:
 
 
 # ---------------------------------------------------------------- the pass
+def file_id(raw: bytes | None) -> str:
+    """Git's name for this content, kept in the claim, so a change to the file of an item taken before is seen."""
+    return git_bytes("hash-object", "--stdin", data=raw).decode().strip() if raw is not None else ""
+
+
 def scan(tip: str) -> tuple:
-    """(items not taken yet, as {id: blob bytes or None for something that is no plain file}, names that are no item).
-    Only files directly in inbox/ count: inbox/examples/ is never read, and README.md is not an item."""
-    items, odd = {}, []
+    """(items not taken yet, as {id: blob bytes or None for something that is no plain file}, names that are no item,
+    items taken before whose file is another one now, as {id: file_id}). Only files directly in inbox/ count:
+    inbox/examples/ is never read, and README.md is not an item."""
+    items, odd, changed = {}, [], {}
     listing = git_bytes("ls-tree", "-z", tip, "inbox/").decode(errors="replace")
     for rec in listing.split("\0"):
         meta, _, path = rec.partition("\t")
@@ -577,14 +651,16 @@ def scan(tip: str) -> tuple:
         item_id = name[:-3] if name.endswith(".md") else ""
         if not ID.fullmatch(item_id) or len(item_id) > MAX_ID:
             odd.append(name)
-        elif not (state_dir() / item_id).exists():
+        elif not taken(state_dir() / item_id):
             items[item_id] = blob(tip, path) if meta.split()[0] in ("100644", "100755") else None
-    return items, odd
+        elif claim_info(state_dir() / item_id).get("file") not in (None, "", meta.split()[2]):
+            changed[item_id] = meta.split()[2]
+    return items, odd, changed
 
 
 def answered(tip: str, item_id: str) -> str:
-    """'' when outbox/<id>.md was never on main; else its status now, or 'removed'. With the box's own claim gone (a
-    new disk, a new checkout), this is what keeps an item from running twice."""
+    """'' when outbox/<id>.md was never on main; else its status now, or 'removed'. With the box's own record gone (a
+    new disk, a new checkout), this is what keeps an item from running twice: nothing starts before its claim is there."""
     path = outbox_path(item_id)
     if not git("rev-list", "-1", "--full-history", tip, "--", path).stdout.strip():
         return ""
@@ -597,7 +673,10 @@ def judge(tip: str, item_id: str, raw: bytes | None, line: tuple) -> tuple:
     or 'wait' when GitHub could not be asked about the pull request. Nothing in a file that did not come by a pull
     request is read, let alone repeated in the answer."""
     before = answered(tip, item_id)
-    if before:
+    # this box's own claim, pushed, and cut off before the start: claim.json says what it was. One made for a lost item
+    # (close_unstarted) says 'unknown'
+    mine = before == "running" and claim_info(state_dir() / item_id)["mode"] != "unknown"
+    if before and not mine:
         return ("lost" if before == "running" else "done"), "", {}
     if raw is None:
         return "refused", "it is not a plain file", {}
@@ -614,13 +693,18 @@ def judge(tip: str, item_id: str, raw: bytes | None, line: tuple) -> tuple:
         item = {**parse(item_id, raw), **proof}
     except BadItem as exc:
         return "refused", str(exc), proof
+    except Exception as exc:  # noqa: BLE001 - parse looks at the text alone, so it would fail the same way at every pass
+        return "refused", f"it cannot be read ({type(exc).__name__}: {short(exc, 120)})", proof
+    if item["created_at"] > now().timestamp() + 86400:  # it would not expire for as long; a time zone slip is under a day
+        return "refused", f"created is in the future ({item['created']})", proof
     if now().timestamp() > item["expires_at"]:
         return "expired", f"it expired {item['expires']} and was not started", {**item, "commands": []}
     return "ready", "", item
 
 
 def close_unstarted(item_id: str, status: str, why: str, item: dict) -> Path | None:
-    """Claim an item and end it in one go: refused, expired, or found claimed on GitHub by a box state that is gone."""
+    """Claim an item and end it in one go: refused, expired, or found claimed on GitHub by a box state that is gone.
+    Cut off in between, it is judged again by the next pass."""
     d = claim(item_id, item)
     if d is not None:
         finish(d, status, {}, f"{status.capitalize()}: {why}.", f"{status}: {why}")

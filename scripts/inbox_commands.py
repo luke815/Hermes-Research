@@ -211,7 +211,9 @@ def check_reader(words: list) -> list:
     name, args = words[0], words[1:]
     if name == "grep" and "-e" in args:
         raise Refused("give grep its pattern without -e")
-    files = [w for w in check_options(name, args, READERS[name]) if w != "--"]
+    files = check_options(name, args, READERS[name])
+    if "--" in files:
+        files.remove("--")  # the first one ends the options; a second one is a word like any other: grep's pattern, a file
     if name == "grep":
         files = files[1:]
     if not files and name != "ls":

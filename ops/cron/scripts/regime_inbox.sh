@@ -3,7 +3,7 @@
 # Added 2026-12-17: the owner's merge of a pull request that adds inbox/<id>.md is the instruction, and this picks it up
 # (ops/cron/regime-inbox.md). scripts/inbox_run.py prints 'POST <line>' for each line Telegram should get; Hermes posts
 # this script's stdout as it is and nothing for an empty one, so an idle pass posts nothing. A pass ends within about a
-# minute: a longer job runs on in a process of its own, out of reach of Hermes's script timeout.
+# minute, a few when GitHub hangs: a longer job runs on in a process of its own, out of reach of Hermes's script timeout.
 # A pass that failed prints 'regime_inbox failed: <last line>', the same line once every six hours at most:
 # ops/inbox_last_post (box-local, gitignored) holds when that was and what it said. It always exits 0: a non-zero exit
 # would have Hermes post its own alert at every pass.
