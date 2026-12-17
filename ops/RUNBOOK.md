@@ -74,7 +74,9 @@ both pushes succeed.
   for the two weekly series, WALCL and DTWEXBGS), whether FRED stopped answering or stopped printing; post the line.
   Each series is tried up to four times inside 300 s, so a rerun by hand adds little. FRED answers only an agent name
   it knows: the one in macro_pull.py starts with Python's own, and a name of ours alone is left hanging until it times
-  out (2026-12-12 to 12-17, all seven series).
+  out (2026-12-12 to 12-17, all seven series). 'the reply has N values, the saved file M; kept the file' (or 'the
+  reply ends <date>') is a download that held less than the file it would replace. Once is a bad reply. Every day, FRED
+  has shortened the series: ask the owner before moving data/macro/<ID>.csv aside, which makes the next run take it.
 - GitHub behind or ahead: merged, never reset or forced. A conflict is aborted and reported, except on
   dashboard/data.json, where the box's freshly built copy wins.
 - Code merged at the start: a running process keeps the code it started with. When the first sync (or a git

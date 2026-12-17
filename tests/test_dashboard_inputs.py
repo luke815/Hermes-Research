@@ -428,7 +428,7 @@ class MacroPull(unittest.TestCase):
     def test_a_download_cut_short_keeps_yesterdays_file(self):
         os.makedirs(self.mp.OUT)
         path = os.path.join(self.mp.OUT, "DGS10.csv")
-        Path(path).write_text("observation_date,DGS10\n2026-12-01,4.1\n")
+        Path(path).write_text("observation_date,DGS10\n2026-11-28,4.1\n")
         body = ("observation_date,DGS10\n" + "".join(f"2026-11-{d:02d},4.{d}\n" for d in range(1, 30))).encode()
 
         class Response(io.BytesIO):
@@ -443,7 +443,7 @@ class MacroPull(unittest.TestCase):
             with mock.patch.object(self.mp.os, "fsync", side_effect=OSError(28, "No space left on device")):
                 self.mp.pull(["DGS10"])
                 self.assertEqual(self.mp.saved("DGS10").iloc[-1], 4.1)  # the old file is still usable
-            self.assertEqual(Path(path).read_text(), "observation_date,DGS10\n2026-12-01,4.1\n")
+            self.assertEqual(Path(path).read_text(), "observation_date,DGS10\n2026-11-28,4.1\n")
             self.assertEqual(os.listdir(self.mp.OUT), ["DGS10.csv"])  # no tmp left behind
             self.assertEqual(len(self.mp.FAILED), 1)
             self.mp.pull(["DGS10"])

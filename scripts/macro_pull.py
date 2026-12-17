@@ -26,8 +26,9 @@ name. So the agent is now both, 'Python-urllib/3.x hermes-macro-pull/1.0': what 
 FRED's robots.txt lets every robot read the endpoint, one request a second.
 
 The pull: every source is tried once, then the ones that failed again after BACKOFF, up to TRIES times, all inside
-DEADLINE seconds. A download replaces the saved file only when it is whole and parses as that series, so an error page
-served with status 200 or a body cut short leaves the last good file.
+DEADLINE seconds. A download replaces the saved file only when it is whole, parses as that series and is no step back
+from the file it replaces (check_step_back), so an error page served with status 200, a body cut short or a reply with
+only the newest few rows leaves the last good file.
 
 Ages are counted from the last print in the file, never from the carried value, in business days (US federal holidays
 left out). More than STALE_BD is stale; a missing file is too. The last line is for recover's record:
@@ -78,6 +79,8 @@ DEADLINE = 300  # seconds for the whole pull: from 2026-12-12 FRED stopped answe
 TIMEOUT = 30  # seconds one wait on the network may last; FRED takes about 10 to build a full series
 TRIES = 4  # per source
 BACKOFF = (10, 30, 60)  # seconds before the second, third and fourth try
+KEEP = 0.9  # a download with fewer values than this share of the saved file's is refused. SP500 is the last ten years
+# only, so a good reply can be a few values shorter than the one before
 PACE = 1  # seconds between two requests to one host: FRED's robots.txt asks for it (Crawl-delay: 1)
 MIN_TRY = 5  # no request is started with less than this left of DEADLINE
 AGENT = "hermes-macro-pull/1.0"
@@ -145,6 +148,20 @@ def ask(url):
     return b"".join(parts)
 
 
+def check_step_back(name, got):
+    """ValueError when a reply is whole and well formed but holds less than the saved file: its last print is older, or
+    it has far fewer values. Three good rows would otherwise replace twenty years with exit 0 and every age fresh, and
+    data_guard would not object, since this script declares its own writes. With no saved file, or one that cannot be
+    read, there is nothing to lose and any reply of the series is taken."""
+    old = saved(name) if os.path.exists(path_of(name)) else None
+    if old is None:
+        return
+    if got.index[-1] < old.index[-1]:
+        raise ValueError(f"the reply ends {got.index[-1].date()}, the saved file {old.index[-1].date()}; kept the file")
+    if len(got) < KEEP * len(old):
+        raise ValueError(f"the reply has {len(got)} values, the saved file {len(old)}; kept the file")
+
+
 def store(path, data):
     """tmp, synced, renamed: a write cut short (full disk, 2026-11-29) must leave yesterday's file whole, not a CSV
     missing its newest rows that the forward fill below would then paper over."""
@@ -187,7 +204,9 @@ def pull(names):
             t0 = time.monotonic()
             try:
                 data = ask(url)
-                newest = parse(name, data).index[-1].date()
+                got = parse(name, data)
+                check_step_back(name, got)
+                newest = got.index[-1].date()
             except Exception as exc:  # noqa: BLE001 - whatever it is, it is tried again, then reported
                 why[name] = f"{type(exc).__name__}: {str(exc)[:120]}"
                 print(f"macro_pull: {name} try {tries[name]} failed after {time.monotonic() - t0:.0f} s, {why[name]}",

@@ -152,10 +152,10 @@ class Run(unittest.TestCase):
         return code, lines, json.loads(next(ln for ln in lines if ln.startswith('{"written"')))
 
     def files(self, last):
-        """Earlier good files, every series ending on last."""
+        """Earlier good files, every series ending on last, or on its newest print when that is older."""
         for fid in macro_pull.FRED:
             with open(macro_pull.path_of(fid), "wb") as fh:
-                fh.write(fred_body(fid, last))
+                fh.write(fred_body(fid, min(last, LAST[fid])))
         for name in macro_pull.LLAMA:
             with open(macro_pull.path_of(name), "wb") as fh:
                 fh.write(llama_body(last))
@@ -265,6 +265,50 @@ class TheLastGoodFileIsKept(Run):
             self.assertEqual(report["prints"][name]["last_print"], "2026-12-14", name)
         self.assertEqual(report["prints"]["DFII10"]["last_print"], "2026-12-15")
         self.assertIsNotNone(self.series()["macro_us10y"][-1])  # the last good file still feeds the page
+
+    def test_a_reply_that_holds_less_than_the_file_does_not_replace_it(self):
+        # whole, well formed and the right series: a header with the newest rows only, or an older copy of the series
+        bodies = {"DGS10": fred_body("DGS10", "2026-12-15", days=3), "VIXCLS": fred_body("VIXCLS", "2026-12-10", days=60),
+                  "usdt": llama_body(TODAY, days=2)}
+        self.files("2026-12-14")
+        before = {}
+        for name in bodies:
+            with open(macro_pull.path_of(name), "rb") as fh:
+                before[name] = fh.read()
+        self.answer = lambda name, n: bodies.get(name) or self.good(name, n)
+        code, lines, report = self.run_main()
+        self.assertEqual(code, 2)
+        self.assertEqual({f.split(":")[0]: f for f in report["failed_sources"]}, {
+            "DGS10": "DGS10: ValueError: the reply has 3 values, the saved file 39; kept the file (4 tries)",
+            "VIXCLS": "VIXCLS: ValueError: the reply ends 2026-12-10, the saved file 2026-12-14; kept the file (4 tries)",
+            "usdt": "usdt: ValueError: the reply has 2 values, the saved file 40; kept the file (4 tries)"})
+        for name in bodies:
+            with open(macro_pull.path_of(name), "rb") as fh:
+                self.assertEqual(fh.read(), before[name], name)
+        self.assertEqual(report["prints"]["DGS10"]["last_print"], "2026-12-14")  # its age is the kept file's
+        shown = self.series()
+        self.assertEqual([x is None for x in shown["macro_us10y"]], [x is None for x in shown["macro_real10"]])
+
+    def test_a_short_reply_is_asked_again(self):
+        self.files("2026-12-14")
+        self.answer = lambda name, n: fred_body(name, LAST[name], days=3) if (name, n) == ("DGS10", 1) \
+            else self.good(name, n)
+        code, _, report = self.run_main()
+        self.assertEqual((code, self.asked.count("DGS10")), (0, 2))
+        self.assertEqual(report["prints"]["DGS10"]["last_print"], "2026-12-15")
+
+    def test_a_rolling_window_or_a_first_file_is_taken(self):
+        # SP500 is the last ten years only: a newer reply can be a few values shorter. With no file, or one that cannot
+        # be read, any reply of the series is better than none
+        self.files("2026-12-14")
+        os.remove(macro_pull.path_of("DGS10"))
+        with open(macro_pull.path_of("DFII10"), "w") as fh:
+            fh.write("<html>")
+        days = {"SP500": 38, "DGS10": 5, "DFII10": 5}
+        self.answer = lambda name, n: fred_body(name, LAST[name], days=days[name]) if name in days else self.good(name, n)
+        code, _, report = self.run_main()
+        self.assertEqual((code, report["failed_sources"]), (0, []))
+        self.assertEqual([report["prints"][name]["last_print"] for name in days], [LAST[name] for name in days])
 
     def test_an_unreadable_saved_file_costs_that_series_only(self):
         self.files("2026-12-14")
