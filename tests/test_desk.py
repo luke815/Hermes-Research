@@ -605,6 +605,25 @@ class Missing(unittest.TestCase):
         self.assertAlmostEqual(desk.results(1)[0]["pct"], clean.results(1)[0]["pct"], delta=1e-9)
         self.assertAlmostEqual(desk.last["index"], clean.last["index"], delta=1e-6)
 
+    def test_a_charge_made_at_an_earlier_day_s_median_takes_its_own_day_s_once_that_is_on_file(self):
+        # the 2026-12-18 review: with no funding of that day for any name, a missing day is charged at the last earlier day's
+        # median (ls_core.mark); a held name whose own funding never comes kept that charge after the others' came in
+        day, names = "2026-06-05", list(self.one.beta.index)
+        dark = changed(self.bars, funding=lambda f: f.loc.__setitem__(pd.Timestamp(day), np.nan))
+        lone = self.edit("funding", day, "C001USDT", np.nan)
+        desk = held(dark, [self.one], "2026-06-08")
+        size = self.one.w["C001USDT"] * self.bars.close.loc["2026-06-04", "C001USDT"] / self.bars.close.loc["2026-06-02", "C001USDT"]
+        before = self.row(desk, day, "C001USDT")["missing_pct"]
+        self.assertAlmostEqual(before, -abs(size) * self.bars.funding.loc["2026-06-04", names].abs().median(), delta=1e-12)
+        self.assertEqual(desk.refund(lone, at("2026-06-08")), [f"C00{i} 2026-06-05" for i in range(1, 7)])
+        row = self.row(desk, day, "C001USDT")
+        self.assertEqual(row["unfunded"], 1)  # its own funding is still missing, and charged
+        self.assertAlmostEqual(row["missing_pct"], -abs(size) * lone.funding.loc[day, names].abs().median(), delta=1e-12)
+        self.assertNotEqual(row["missing_pct"], before)
+        self.assertEqual(desk.refund(lone, at("2026-06-08", 9)), [])  # once
+        self.assertFalse(desk.problems())
+        self.assertEqual(desk.nav, held(lone, [self.one], "2026-06-08").nav)  # as if it had been on file at the time
+
     def test_three_days_without_trading(self):
         stop = changed(self.bars, volume_usd=lambda f: f.loc.__setitem__((slice(pd.Timestamp("2026-06-04"), None), "C005USDT"),
                                                                          0.0))

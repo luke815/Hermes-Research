@@ -718,7 +718,10 @@ class Desk:
 
     def refund(self, bars, now):
         """Replace the charge of a missing funding day by the real funding once it is on file, while the week is open and
-        for REFUND_DAYS after its exit. The index is added up again from there. Returns what was replaced, in words."""
+        for REFUND_DAYS after its exit. The index is added up again from there. Returns what was replaced, in words.
+
+        A name whose own funding is still missing keeps its charge, at that day's median (§9). That too can change once
+        the others' funding is in: with none of that day on file it was the last earlier day's (ls_core.mark)."""
         done, traded = [], None
         for week in dict.fromkeys(r["week"] for r in self.positions if r["unfunded"]):
             targets, rows = self.weeks[week], self.rows(week)
@@ -738,10 +741,10 @@ class Desk:
                 for row in short:
                     c = row["contract"]
                     still = int(sum(one["unfunded"][c] for one in got))
-                    if still < row["unfunded"]:
+                    charged = tidy(sum(one["charges"][c] for one in got) - row["settled_pct"])
+                    if still < row["unfunded"] or charged != row["missing_pct"]:
                         row.update(funding_pct=tidy(sum(one["funding"][c] for one in got)), unfunded=still,
-                                   missing_pct=tidy(sum(one["charges"][c] for one in got) - row["settled_pct"]),
-                                   funding_rate=view.rate(c, day))
+                                   missing_pct=charged, funding_rate=view.rate(c, day))
                         done.append(f"{row['symbol']} {day}")
         if done:
             self.nav, self.base = self.added_up()
