@@ -17,6 +17,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from unittest import mock
 
 import numpy as np
@@ -365,6 +366,73 @@ class BoardKey(unittest.TestCase):
         # recover's step detail as recover.run builds it for a script with no SUMMARY line: the last 3 lines, cut at 400
         detail = f"exit 3, 1 attempt(s): {recover.tail(out, 3)}"[:400]
         self.assertIn(f"UNSTAMPED ls_board: {reason} | FUND-STALE", detail)
+
+    def test_a_week_is_first_written_once_its_monday_is_whole_on_file(self):
+        # the 2026-12-18 review: the desk runs this script at :50 on a Tuesday as soon as Monday's bars are in, when
+        # Monday's funding is not (panel_xs_funding fills it after the append, the most liquid names first), and a
+        # recover can run it while Monday is half stored. The week's first write is its list for good, and the desk's
+        for name in os.listdir(self.panel):  # the panel early on Tuesday 2026-12-15: Monday is its last day
+            frame = pd.read_csv(os.path.join(self.panel, name))
+            frame[frame["date"] <= "2026-12-14"].to_csv(os.path.join(self.panel, name), index=False)
+        funded = [f"N{i:02d}" for i in range(1, 11)]  # N00 and N11 have had none since 2026-11-18: not waited for
+        kept = {s: self.funding(s, "2026-12-14", np.nan) for s in funded}
+        state = os.path.join(self.tmp.name, "ops", "panel_append_state.json")
+        later = "; from 16:00 UTC on Tue 15 Dec with what is on file"
+
+        def at(hhmm):
+            when = datetime.fromisoformat(f"2026-12-15T{hhmm}:00+00:00")
+            return mock.patch.object(board, "datetime", type("At", (datetime,), {"now": staticmethod(lambda tz=None: when)}))
+
+        def week():
+            with open(self.ledger) as fh:
+                return [r for r in csv.DictReader(fh) if r["week"] == "2026-12-14"]
+        with at("00:30"):
+            payload, printed = self.run_board()  # a recover while the append stores Monday
+        self.assertEqual(printed.strip().splitlines()[-1], "LEDGER-WAIT ls_ledger 2026-12-14 not written yet: the append is "
+                         "not done with 2026-12-14 (ops/panel_append_state.json: no day done)" + later)
+        self.assertEqual((payload["as_of"], week()), ("2026-12-14", []))  # the board itself is shown as it is
+        self.assertNotIn("held_back", payload["ledger"])
+        os.makedirs(os.path.dirname(state))
+        with open(state, "w") as fh:
+            json.dump({"day": "2026-12-14", "done": True}, fh)
+        for filled, hhmm in ((0, "00:50"), (5, "01:50")):
+            for s in funded[:filled]:
+                self.funding(s, "2026-12-14", kept[s])
+            with at(hhmm):
+                _, printed = self.run_board()
+            self.assertEqual(printed.strip().splitlines()[-1], f"LEDGER-WAIT ls_ledger 2026-12-14 not written yet: only "
+                             f"{filled} of 10 names have their funding of 2026-12-14" + later)
+            self.assertEqual(week(), [])
+        with at("15:59"):
+            self.run_board()
+        self.assertEqual(week(), [])
+        for s in funded[5:]:
+            self.funding(s, "2026-12-14", kept[s])
+        with at("02:50"), mock.patch.object(board, "FUND_MAX_AGE_DAYS", 0):  # so a fund_pct is Monday's own reading
+            payload, printed = self.run_board()
+        self.assertFalse(printed.strip().splitlines()[-1].startswith("LEDGER-WAIT"))
+        listed = week()
+        self.assertTrue(listed and {r["listed_at"] for r in listed} == {"2026-12-15"})
+        self.assertIn("N10", [r["symbol"] for r in listed])
+        self.assertTrue(all(r["fund_pct"] for r in listed if r["symbol"] in funded))
+        # without Monday's funding at all, from 16:00 on Tuesday the week is written with what there is
+        os.remove(self.ledger)
+        for s in funded:
+            self.funding(s, "2026-12-14", np.nan)
+        with at("16:00"):
+            _, printed = self.run_board()
+        self.assertFalse(printed.strip().splitlines()[-1].startswith("LEDGER-WAIT"))
+        self.assertTrue(week())
+
+    def funding(self, symbol, day, value):
+        """Set one day's funding_rate in the panel file of symbol; returns what was there."""
+        path = os.path.join(self.panel, f"binance_{symbol}USDT.csv")
+        frame = pd.read_csv(path)
+        at = frame["date"] == day
+        was = float(frame.loc[at, "funding_rate"].iloc[0])
+        frame.loc[at, "funding_rate"] = value
+        frame.to_csv(path, index=False)
+        return was
 
     def test_a_week_already_in_the_ledger_keeps_its_list(self):
         os.makedirs(os.path.dirname(self.ledger))

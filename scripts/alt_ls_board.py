@@ -1,7 +1,8 @@
 """Alt long/short board: the pre-registered ranking (research/outside/ALT_LS_PREREG.md), its weekly ledger and its
 measured history. Writes dashboard/keys/ls_board.json (the assembler copies it into data.json), appends each week's
-lists to results/ls_ledger.csv once (frozen at the first write, see update_ledger), and writes a stamped results file
-through write_result when regime_tester is importable.
+lists to results/ls_ledger.csv once (frozen at the first write, see update_ledger; in xs mode that write waits for
+Monday's bars and funding, see not_listed_yet, and the run then ends with a LEDGER-WAIT line), and writes a stamped
+results file through write_result when regime_tester is importable.
 
 Rule (fixed before any number was computed, see the pre-registration):
   universe   names in data/panel_xs with 365 closes, crypto only, liquid AT EACH DATE (point in time, so the history
@@ -468,16 +469,17 @@ def write_atomic(path, write):
         raise
 
 
-def update_ledger(asof, longs, shorts, closes, fund, btc, today=None):
+def update_ledger(asof, longs, shorts, closes, fund, btc, today=None, hold=None):
     """Append this week's lists once; fill realized outcomes for rows whose hold has ended.
 
     A week's lists are frozen at their first write: when the ledger already has any row for `asof`, nothing is
     appended for it, so a recompute later in the week (refilled panel rows can change who is eligible) cannot add a
-    name after the entry close. New rows carry listed_at, the UTC date of the run that wrote them; rows written
-    before the column existed keep it empty. Rows in LATE stay in the file but are never filled or scored, and the
-    returned dict names them. first_week is the ledger's first Monday, next_fill_close the earliest exit close
-    (Monday + 8 days) of an open week that is not on the panel yet: a row whose exit close is already in but which
-    cannot fill (no entry close, say) does not pin it to a past date.
+    name after the entry close. hold (not_listed_yet's words) keeps a week that is not there yet from being written by
+    this run; the returned held_back repeats it then, else None. New rows carry listed_at, the UTC date of the run that
+    wrote them; rows written before the column existed keep it empty. Rows in LATE stay in the file but are never
+    filled or scored, and the returned dict names them. first_week is the ledger's first Monday, next_fill_close the
+    earliest exit close (Monday + 8 days) of an open week that is not on the panel yet: a row whose exit close is
+    already in but which cannot fill (no entry close, say) does not pin it to a past date.
 
     New rows carry fund_rule = FUND_RULE (the 3-day funding cut of 2026-12-17); rows listed before it keep it empty,
     and no stored row is changed. The returned fund_rule block scores the two apart (any_age is the empty value),
@@ -490,7 +492,8 @@ def update_ledger(asof, longs, shorts, closes, fund, btc, today=None):
     if os.path.exists(LEDGER):
         with open(LEDGER) as fh:
             rows = list(csv.DictReader(fh))
-    if not any(r["week"] == asof for r in rows):
+    new = not any(r["week"] == asof for r in rows)
+    if new and not hold:
         for side, names in (("long", longs), ("short", shorts)):
             for sym, r in names.iterrows():
                 rows.append({"week": asof, "side": side, "symbol": sym, "rs30": f"{r['rs30']:.4f}", "fund_pct": "" if pd.isna(r.get("fund_pct", np.nan)) else f"{r['fund_pct']:.3f}",
@@ -545,7 +548,34 @@ def update_ledger(asof, longs, shorts, closes, fund, btc, today=None):
             "next_fill_close": ahead[0].isoformat() if ahead else None,
             "late": [{"week": r["week"], "side": r["side"], "symbol": r["symbol"], "listed_at": r.get("listed_at") or None}
                      for r in rows if late(r)],
-            "fund_rule": fund_rule}
+            "fund_rule": fund_rule, "held_back": hold if new else None}
+
+
+def not_listed_yet(t, sig, fund, now):
+    """Why the lists of Monday t are not written to the ledger yet, in words, or None.
+
+    The ledger keeps a week as first written, and the paper desk freezes what it finds there (scripts/desk_run.py runs
+    this script for a list it lacks, at :50 each hour). So the first write waits for the Monday it ranks, as
+    ls2_run.py's list does: for the append to be done with that day (ops/panel_append_state.json), since a run while
+    it is storing the day ranks the names that have their bar and leaves the rest off; and for Monday's funding, which
+    scripts/panel_xs_funding.py fills after the append, the most liquid names first, since a list made before reads
+    Sunday's reading for some names and Monday's for others. Counted are the names ranked that had funding in the six
+    days before, as ls2_run.unfunded counts them. From ls_core.MAKE_DO_HOUR UTC on the Tuesday nothing is waited for, so
+    that a list is there before its entry close. now: an aware datetime.
+    """
+    from regime_tester import ls_core as ls  # xs mode, on the box: not needed for the dashboard fallback
+    late = t + pd.Timedelta(hours=24 + ls.MAKE_DO_HOUR)
+    if pd.Timestamp(now).tz_convert(None) >= late:
+        return None
+    day, done = f"{t:%Y-%m-%d}", ls.appended(ROOT)
+    then = f"; from {late:%H:%M} UTC on {late:%a %d %b} with what is on file"
+    if done < day:
+        return f"the append is not done with {day} (ops/panel_append_state.json: {done or 'no day done'}){then}"
+    paid = fund.loc[t - pd.Timedelta(days=6):t, [s for s in sig.index if s in fund.columns]].notna()
+    there = paid.iloc[-1][paid.iloc[:-1].any()]
+    if not len(there) or there.mean() >= ls.READY_SHARE:
+        return None
+    return f"only {int(there.sum())} of {len(there)} names have their funding of {day}{then}"
 
 
 def fund_note(r):
@@ -632,7 +662,9 @@ def main():
     last_monday = max([t for t in closes.index if t.weekday() == 0 and t <= asof])
     sig_m = signals_at(closes, fund, oi, btc, last_monday, liquid)
     lm_longs, lm_shorts, _, _ = select(sig_m)
-    ledger = update_ledger(last_monday.date().isoformat(), lm_longs, lm_shorts, closes, fund, btc)
+    hold = not_listed_yet(last_monday, sig_m, fund, datetime.now(timezone.utc)) if a.mode == "xs" else None
+    ledger = update_ledger(last_monday.date().isoformat(), lm_longs, lm_shorts, closes, fund, btc, hold=hold)
+    held = ledger.pop("held_back")
     fresh = funding_fresh(sig, top, bottom, asof)
     rule_changes = [{**change, "first_week": ledger["fund_rule"]["first_week"],
                      "first_week_listed": ledger["fund_rule"]["first_week_listed"],
@@ -699,6 +731,8 @@ def main():
         print(f"FUND-STALE ls_board {fresh['as_of']}: {fresh['stale'] + fresh['none']} of {fresh['universe']} names "
               f"without funding within {FUND_MAX_AGE_DAYS} days ({stale}; {fresh['none']} none on file); unfiltered "
               f"longs {' '.join(fresh['unfiltered']['longs']) or '-'}, shorts {' '.join(fresh['unfiltered']['shorts']) or '-'}")
+    if held:  # last: the desk reports the last line of a run that left it without a list
+        print(f"LEDGER-WAIT ls_ledger {payload['ledger']['week']} not written yet: {held}")
     if unstamped:
         sys.exit(3)
 
