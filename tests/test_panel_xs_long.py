@@ -382,6 +382,16 @@ class Pace(Base):
             self.assertEqual([rate_budget._take(1000.0, "archive") for _ in range(241)][239:], [0.0, 60.1])
             self.assertEqual(rate_budget._take(1000.0, "shared"), 0.0)  # neither touches the shared bucket
 
+    def test_without_a_stub_every_request_goes_through_the_rate_budget(self):
+        with mock.patch.object(rate_budget, "get", return_value=b"x") as get:
+            net = px.Net()
+            net.archive("https://a")
+            net.api("https://b", timeout=30)
+        self.assertEqual([(c.args[0], c.kwargs) for c in get.call_args_list],
+                         [("https://a", {"timeout": 60, "allowance": "archive"}),
+                          ("https://b", {"timeout": 30, "allowance": "long_store"})])
+        self.assertEqual(net.spacing, 0.25)
+
     def test_archive_requests_are_spaced(self):
         net = px.Net(clock=lambda: 100.0, sleep=(slept := []).append)
         net.getter = lambda url, timeout, allowance: b""
