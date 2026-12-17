@@ -6,10 +6,15 @@ delisted flag, so a Binance name whose last bar is more than 14 days before
 today is marked delisted on the evidence of the span itself, and the row says
 so. OKX symbols are stored without the USDT suffix; they are normalised here.
 
-Usage: python3 scripts/build_universe_csv.py
+scripts/universe_refresh.py keeps the Binance rows and data/binance_span.csv current every day since 2026-12-17; this
+script only builds the table from nothing. A span file that itself ends before the 14 days would mark every Binance
+name delisted and stop the daily append, so such a run prints REFUSED, writes nothing and exits 3.
+
+Usage: sh scripts/py scripts/build_universe_csv.py
 """
 
 import os
+import sys
 from datetime import datetime, timezone, timedelta
 
 import pandas as pd
@@ -34,6 +39,13 @@ def main():
         load("bybit", "data/bybit_span.csv", ""),
         load("okx", "data/okx_span.csv", "-USDT-SWAP"),
     ]
+    for frame in frames:
+        newest = str(frame["last"].max())
+        if "stopped" not in frame.columns and newest < cutoff:
+            venue = frame["exchange"].iloc[0]
+            print(f"REFUSED build_universe_csv: data/{venue}_span.csv ends {newest}, before {cutoff}, so every {venue} "
+                  "name would be marked delisted; run scripts/universe_refresh.py, which moves the file to yesterday")
+            return 3
     rows = []
     for frame in frames:
         has_flag = "stopped" in frame.columns
@@ -62,7 +74,8 @@ def main():
           f"delisted {int(out['delisted'].sum())}")
     print(f"first {out['first_bar'].min()} last {out['last_bar'].max()}")
     print(out.groupby("exchange")["delisted"].agg(["count", "sum"]).to_string())
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
