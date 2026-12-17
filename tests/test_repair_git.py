@@ -143,6 +143,21 @@ class RepairGit(unittest.TestCase):
         self.assertEqual(sh(self.box, "status", "--porcelain"), "")
         self.assertEqual(self.push().returncode, 0)
 
+    def test_a_box_file_written_again_since_its_damaged_commit_is_reset_over_too(self):
+        # the 2026-12-18 review: the desk rewrites its files each night after they were committed, and git reset --mixed
+        # died on the index's copy, the damaged blob ("unable to read"): FAIL, and the pushes went on failing
+        obj = self.local_data_commit()
+        (self.box / "data.json").write_text('{"panel_end": "2026-12-14"}\n')  # the next run's, not committed yet
+        empty(obj)
+        ok, out = self.run_repair()
+        self.assertTrue(ok, out)
+        self.assertEqual((self.box / "data.json").read_text(), '{"panel_end": "2026-12-14"}\n')  # working tree kept
+        self.assertEqual(sh(self.box, "rev-parse", "HEAD^"), sh(self.box, "rev-parse", "origin/main"))
+        self.assertEqual(sh(self.box, "show", "HEAD:data.json"), '{"panel_end": "2026-12-14"}')
+        self.assertEqual(sh(self.box, "status", "--porcelain"), "")
+        self.assertTrue(repair_git.fsck(self.box)[0])
+        self.assertEqual(self.push().returncode, 0)
+
     def test_earlier_box_files_of_the_research_checkout_are_committed_again(self):
         # recover commits only today's dated records, so yesterday's, dropped by the reset, would never reach GitHub
         (self.box / "results").mkdir()

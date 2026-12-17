@@ -20,9 +20,10 @@ Repair, per checkout on main, each step printed as one OK or FAIL line:
    and any fetch there, --refetch included, fails outright while main points at a missing commit; so a damaged
    object GitHub has comes back whole only this way, on any git version;
 3. fsck runs again; when it is clean, the checkout is done;
-4. otherwise the branch and the index are pointed at origin/main with `git reset --mixed origin/main` (the working
-   tree is untouched) only when all of these hold: the fetch worked (else origin/main may be stale); fsck ran to the
-   end (a timeout is not damage); the damage is in the commits GitHub lacks (`rev-list --objects HEAD --not
+4. otherwise the branch and the index are pointed at origin/main with `git read-tree origin/main` and then `git reset
+   --mixed origin/main` (the working tree is untouched; the reset alone dies on the damaged copy of a file changed
+   since) only when all of these hold: the fetch worked (else origin/main may be stale); fsck ran to the end (a
+   timeout is not damage); the damage is in the commits GitHub lacks (`rev-list --objects HEAD --not
    origin/main` fails; damage elsewhere, in a stash say, a reset cannot mend); and every file the box changed (where
    the working tree, the index or HEAD differs from origin/main, files origin/main lacks included, and the box's copy
    is not the merge base's) is one the box writes itself (dashboard: data.json; research: the recover records and
@@ -578,7 +579,11 @@ def _repair(name: str, repo: Path, stamp: str) -> bool:
                     f"({', '.join(foreign[:8])}{' ...' if len(foreign) > 8 else ''}); not reset, the owner "
                     f"decides. fsck: {why}")
     old = recover.git(repo, "rev-parse", "-q", "--verify", "HEAD").stdout.strip()
-    r = recover.git(repo, "reset", "-q", "--mixed", "origin/main")
+    # the index is made origin/main's first: the reset reads the index's copy of a file whose working copy changed
+    # since, and when that copy is the damaged blob it dies ("unable to read", git 2.48), as it would for the desk's
+    # files, rewritten each night after their commit. read-tree takes origin/main's copies without reading the old ones
+    r = recover.git(repo, "read-tree", "origin/main")
+    r = recover.git(repo, "reset", "-q", "--mixed", "origin/main") if r.returncode == 0 else r
     if r.returncode != 0:
         return line(False, f"reset:{name}", recover.tail(r.stderr) or f"git reset exit {r.returncode}")
     if repo == recover.ROOT:
