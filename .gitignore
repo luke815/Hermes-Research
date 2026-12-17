@@ -16,3 +16,5 @@ ops/refill_panel_xs_nobar.json
 ops/boot.json
 ops/supervise_last.json
 ops/supervise_last_post
+# the long daily store and its parts; rebuilt by scripts/panel_xs_long.py
+data/panel_xs_long/
