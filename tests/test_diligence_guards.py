@@ -369,6 +369,25 @@ class DoneCheck(unittest.TestCase):
         self.assertNotIn("l2_closed_family", joined)
         self.assertIn("B2: cites results/2026-11-20_x1_status.json, which no provenance", joined)
 
+    def test_a_verdict_citing_only_skipped_or_missing_paths_is_still_flagged(self):
+        """Skipping state files and older files must not let a dated verdict close on them, or on a file that is
+        not there at all."""
+        write(os.path.join(self.root, "results", "sweeps", "counter.json"), json.dumps({"n": 1}))
+        write(os.path.join(self.root, "results", "2026-11-17_l2_closed_family.json"), json.dumps({"n": 1}))
+        write(self.backlog, read(self.backlog).replace(
+            "- B2. No clause here at all.",
+            "- C5. Rejected 2026-12-20. results/sweeps/counter.json.\n"
+            "- C6. Insufficient 2026-12-20. results/2026-11-17_l2_closed_family.json.\n"
+            "- C7. Rejected 2026-12-20. results/sweeps/made_up.json.\n"
+            "- C8. Admitted 2026-12-20. results/2026-11-01_never_written.json.\n"))
+        joined = " | ".join(self.aud())
+        for item, verdict in (("C5", "rejected"), ("C6", "insufficient"), ("C7", "rejected"), ("C8", "admitted")):
+            self.assertIn(f"{item}: the {verdict} verdict cites no dated results file", joined)
+        self.assertIn("C7: cites results/sweeps/made_up.json, which does not exist", joined)
+        self.assertIn("C8: cites results/2026-11-01_never_written.json, which does not exist", joined)
+        self.assertNotIn("counter.json", joined)  # it exists; a state file is never stamped
+        self.assertNotIn("l2_closed_family", joined)
+
     def test_an_undated_done_in_prose_is_not_a_done_mark(self):
         """'already says Done.' on N5 read as a Done with no record. A Done mark has a date."""
         self.assertIsNone(done_check.DONE_MARK.search("the mark would sit on a line that already says Done."))
@@ -515,6 +534,82 @@ class OwnerClose(unittest.TestCase):
         rec = self.close("A9")
         self.assertTrue(any("already a passing done_check record" in p for p in rec["problems"]), rec["problems"])
         self.assertEqual(json.loads(read(os.path.join(self.records, "A9.json")))["token"], a9["token"])
+
+    def stamped(self):
+        write(os.path.join(self.root, "scripts", "fix.py"), "x = 1\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "fix")
+        return os.path.relpath(results_io.write_result("a9_counts", {"count": 1}, inputs=["data/in.csv"],
+                                                       root=self.root, argv0=self.script), self.root)
+
+    def test_a_done_when_that_asks_for_a_results_file_needs_one_cited(self):
+        """N6: 'the results file passes verify_result'. The owner's mark does not stand in for that check."""
+        res = self.stamped()
+        self.edit_line("A9", self.mark, commit_as=())
+        self.assertEqual(" | ".join(self.aud()),
+                         "A9: closed by owner in the backlog with no owner_close record yet; run "
+                         "sh scripts/py scripts/done_check.py close A9 --cite results/<date>_<name>.json and append "
+                         "the token it prints")
+        rec = self.close("A9")
+        self.assertFalse(rec["ok"])
+        self.assertIn("the A9 Done-when clause asks for a results file that passes verify_result; cite it with "
+                      "--cite results/<date>_<name>.json", rec["problems"])
+        write(os.path.join(self.root, "results", "2026-12-17_a9_hand.json"), json.dumps({"n": 1}))
+        rec = self.close("A9", cites=["results/2026-12-17_a9_hand.json"])  # a cite that does not verify is no cite
+        self.assertTrue(any("asks for a results file" in p for p in rec["problems"]), rec["problems"])
+        rec = self.close("A9", cites=[res])
+        self.assertTrue(rec["ok"], rec["problems"])
+        self.edit_line("A9", f"done_check {rec['token']}.", commit_as=AGENT)
+        self.assertEqual(self.aud(), [])
+        # The cited file must keep verifying, as a Done record's results do.
+        write(os.path.join(self.root, res), read(os.path.join(self.root, res)).replace('"count": 1', '"count": 2'))
+        self.assertTrue(any(v.startswith(f"A9: cited {res} no longer verifies") for v in self.aud()), self.aud())
+        # A record that never cited one, written to look intact, is flagged too.
+        forged = {k: v for k, v in rec.items() if k != "token"}
+        forged["cites"] = []
+        forged["token"] = done_check._token(forged)
+        write(os.path.join(self.records, "A9.json"), json.dumps(forged))
+        write(self.backlog, read(self.backlog).replace(rec["token"], forged["token"]))
+        self.assertTrue(any("A9: the owner_close record lacks a cite: the A9 Done-when clause asks for a results file"
+                            in v for v in self.aud()), self.aud())
+
+    def test_a_reason_that_names_a_done_item_needs_its_record_cited(self):
+        """N5: 'A2, A3, A4 and A6 each carry Done 2026-11-18 with a done_check token'. Each record is checked."""
+        res = self.stamped()
+        a9 = done_check.check("A9", [res], ["tests.test_ok"],
+                              ["old file fails: tests.test_ok.T.test_true", f"lists the count: {res}:count"],
+                              since=git(self.root, "rev-list", "--max-parents=0", "HEAD"), root=self.root,
+                              backlog=self.backlog, records=self.records,
+                              claims=os.path.join(self.root, "ops", "claims"), log=self.log)
+        self.assertTrue(a9["ok"], a9["problems"])
+        self.edit_line("A9", done_check.done_line(a9), commit_as=AGENT)
+        mark = "Closed 2026-12-17 by owner: A9 carries Done 2026-11-18 with a done_check token, which B2 asks for."
+        self.edit_line("B2", mark, commit_as=())
+        self.assertIn("run sh scripts/py scripts/done_check.py close B2 --cite ops/done_checks/A9.json and append",
+                      " | ".join(self.aud()))
+        rec = self.close("B2")
+        self.assertIn("the Closed reason names A9, which is marked Done; cite its record with --cite "
+                      "ops/done_checks/A9.json", rec["problems"])
+        rec = self.close("B2", cites=["ops/done_checks/A9.json"])
+        self.assertTrue(rec["ok"], rec["problems"])
+        self.edit_line("B2", f"done_check {rec['token']}.", commit_as=AGENT)
+        self.assertEqual(self.aud(), [])
+
+    def test_a_second_close_after_the_token_landed_rewrites_nothing(self):
+        """A re-run used to write a new token, and the one on the line no longer matched."""
+        self.edit_line("B2", self.mark, commit_as=())
+        self.close()
+        second = self.close()  # before the token is appended a re-run may replace the record
+        self.assertTrue(second["ok"], second["problems"])
+        self.assertNotIn("unchanged", second)
+        self.edit_line("B2", f"done_check {second['token']}.", commit_as=AGENT)
+        path = os.path.join(self.records, "B2.json")
+        saved, logged = read(path), read(self.log)
+        again = self.close()
+        self.assertTrue(again["ok"] and again["unchanged"])
+        self.assertEqual(again["token"], second["token"])
+        self.assertEqual((read(path), read(self.log)), (saved, logged))
+        self.assertEqual(self.aud(), [])
 
 
 class DataGuard(unittest.TestCase):

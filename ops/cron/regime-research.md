@@ -16,9 +16,10 @@ file run that way.
    no note or status scripts (one line in research/log.md is the note).
 4. If the item is blocked on something only the owner can give (a key, a decision), write "Blocked <date>: <what is
    needed>" on its line, commit, and take the next open item in the same run. Never write a "Closed <date> by owner"
-   mark yourself: only the owner writes it. After the owner's mark lands on a line, run
-   `sh scripts/py scripts/done_check.py close <ID> [--cite <file> ...]` and append the "done_check <token>." it prints
-   after the mark.
+   mark yourself: only the owner writes it. After the owner's mark lands on a line, run the close command that
+   `sh scripts/py scripts/done_check.py audit` prints for that item (`close <ID> [--cite <file> ...]`; where it shows
+   results/<date>_<name>.json, give the results file the Done-when clause names) and append the "done_check <token>."
+   it prints after the mark. If it prints DONE-CHECK FAIL, post its problem lines and leave the line as it is.
 5. Commit, then push with `sh scripts/py scripts/push.py`.
 6. Report in this form, nothing else:
        <ID>: <done|blocked|not done>
