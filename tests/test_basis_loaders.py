@@ -133,5 +133,29 @@ class DerivativesCard(unittest.TestCase):
         self.assertEqual(funding, {"2026-11-04": 0.01, "2026-11-05": 0.02, "2026-11-06": 0.02})
 
 
+class ResearchLoaders(unittest.TestCase):
+    """The two research scripts with their own basis loaders take venue rows only, so a rerun does not pool the
+    tenor curve with the _v venue rows on 11-05..11-06."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        _store(self.tmp.name)
+
+    def test_c2_rerun_pools_venue_rows_only(self):
+        import c2_rerun
+        with mock.patch.object(c2_rerun, "RAW", Path(self.tmp.name)):
+            got = {ts.date().isoformat(): v for ts, v in c2_rerun.load_basis_series("BTC").items()}
+        self.assertEqual(got["2026-11-05"], 3.0)  # 2, 4, 3 from _v; the tenors 1, 2, 3 are not pooled in
+        self.assertEqual(got["2026-11-06"], 2.0)
+
+    def test_basis_gap_takes_venue_rows_and_the_v_file_last(self):
+        import btc_basis_gap_chg7_bottom as gap
+        with mock.patch.object(gap, "RAW", Path(self.tmp.name)):
+            got = {ts.date().isoformat(): v for ts, v in gap.venue_basis("btc").items()}
+        self.assertEqual(got, {"2026-11-02": 5.0, "2026-11-03": 6.0, "2026-11-04": 7.5,
+                               "2026-11-05": 3.0, "2026-11-06": 2.0})
+
+
 if __name__ == "__main__":
     unittest.main()

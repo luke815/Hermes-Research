@@ -32,6 +32,7 @@ from regime_tester.cycle_score import (  # noqa: E402
     year_caveat,
 )
 from regime_tester.events import rolling_percentile  # noqa: E402
+from regime_tester.panel import venue_mean  # noqa: E402
 
 SEED = 65
 CHANGE = 7
@@ -49,23 +50,24 @@ LABELS = (
 def venue_basis(token: str) -> pd.Series:
     """Mean of the venue readings on a day, the same reduction the panel uses.
 
-    The retained files are per venue, not per tenor, and a row with no venue
-    reading is a gap. A later file wins on a duplicated date.
+    Venue rows only (regime_tester.panel.venue_mean): the files also hold rows
+    keyed by tenor for 2026-11-05..11-28, the OI-weighted tenor curve, another
+    quantity. A row with no venue reading is a gap. A later file wins on a
+    duplicated date, and laevitas_refresh's basis_<token>_v.json is read last.
     """
     by_date: dict[pd.Timestamp, float] = {}
-    for path in sorted(RAW.glob(f"basis_{token}_*.json")):
+    for path in sorted(RAW.glob(f"basis_{token}_*.json"), key=lambda p: (p.stem.endswith("_v"), p.name)):
         loaded = json.loads(path.read_text())
         if not isinstance(loaded, list):
             continue
         for row in loaded:
             if not isinstance(row, dict) or "date" not in row:
                 continue
-            vals = [v for k, v in row.items()
-                    if k != "date" and isinstance(v, (int, float))]
-            if not vals:
+            value = venue_mean(row)
+            if value is None:
                 continue
             stamp = pd.to_datetime(int(row["date"]), unit="ms", utc=True).normalize()
-            by_date[stamp] = sum(vals) / len(vals)
+            by_date[stamp] = value
     return pd.Series(by_date, dtype=float).sort_index().rename(f"basis_{token}")
 
 
