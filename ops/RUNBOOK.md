@@ -85,22 +85,30 @@ boot compares against, and the BOOT line adds:
 - pid1=<word>: the first word of PID 1's command line (/.fly/init on Fly).
 - prev_mem_avail_mb, prev_swap_free_mb, prev_oom_kill, prev_psi_full_avg60 (the share of the last minute every task
   waited on memory), prev_top=<process>:<MB> (the largest by RSS), prev_procs, prev_last_seen: the memory snapshot
-  the last pass of the previous boot left, at prev_last_seen.
-- gap_s: seconds from that last pass to this boot's up_since. A few minutes is the restart itself; over 900 the line
-  adds stopped_for=<seconds>: the box was down that long.
+  the last pass of the previous boot left, at prev_last_seen. prev_oom_kill is the kernel's count over that whole boot,
+  which may be days: a MEM line says when each kill happened.
+- gap_s: seconds from that last pass to this boot's up_since: how long no pass ran, not how long the box was down. A
+  few minutes is the restart itself; over 900 the line adds no_pass_for=<seconds>. Either the box was stopped
+  (autostop, or by hand) or it hung first: memory thrashing, or a stall of both the supervisor daemon and the cron
+  job, stops the passes too. The prev_ snapshot is then that old.
 - cause_hint, from those comparisons only:
   - image_update: a new image was pushed to the Machine (the stable image was pushed 2026-12-16 13:29Z, v1.0.5, and
     23:04Z, v1.0.6; one restart followed each). Not a fault; the owner decides whether updates may restart the box.
   - config_update: same image, new machine version: the Machine's config was changed (fly machine update, a deploy, a
     memory or restart-policy change).
   - host_move: same image and version, but net6pn or the region changed: Fly moved the Machine to another host.
-  - same_config: nothing about the Machine changed. It went down on its own or was stopped and started. Read the prev_
-    fields: prev_mem_avail_mb under about 100, prev_oom_kill above 0, a MEM line before the BOOT, or prev_psi_full_avg60
-    well above 0 point at memory; otherwise the gateway exited (box_report prints Hermes's agent.log and errors.log lines
-    from the 10 minutes before up_since) or the host failed. stopped_for points at a stop and start (autostop and
-    autostart, or by hand).
+  - same_config: the machine version and net6pn were both compared and are the same: nothing about the Machine
+    changed. It went down on its own or was stopped and started. Read the prev_ fields: prev_mem_avail_mb under about
+    100, a MEM line shortly before prev_last_seen, or prev_psi_full_avg60 well above 0 point at memory; otherwise the
+    gateway exited (box_report prints the last 6 of Hermes's agent.log and errors.log lines from the 10 minutes before
+    up_since; a busy log is read back from up_since, 256 KB at most, and the line then says how much before it was not
+    read) or the host failed. no_pass_for means a stop and start, or a hang before the death: with low prev_ memory or
+    high PSI at that last pass, a hang is the likelier.
+  - same_image: the image is the same, but the machine version or net6pn could not be compared (no Fly variable
+    readable in one of the two boots). A config update or a host move looks the same as a crash here: the owner's
+    event list below tells them apart. Read the prev_ fields as for same_config.
   - unknown: nothing to compare: the first record (prev_ values "none"), or a previous record from before 2026-12-17
-    (prev_ values "unknown"), or no Fly variable readable.
+    (prev_ values "unknown"), or neither the image nor the machine version readable in both boots.
 - MEM oom_kill <a>-><b> top=<process>:<MB> mem_avail_mb=<n>: within one boot the kernel killed a process for memory
   between two passes; a DEAD line for a daemon usually follows. top is the largest process at that pass, which may not
   be the one killed.

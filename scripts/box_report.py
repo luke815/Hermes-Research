@@ -89,6 +89,12 @@ _SECRETS: list = []
 # ---------------------------------------------------------------- redaction and line shape
 SECRET_NAME = re.compile(r"key|token|secret|passw|auth|cred", re.I)
 PATTERNS = (
+    # Fly.io tokens, first: 'FlyV1 fm2_...' (macaroons, base64 with + / =, several joined by commas) and fo1_ access
+    # tokens. The scheme word and the body are split by a space, so name=value below masks only 'FlyV1', and the token
+    # sits in the gateway's environment, not this process's, so load_secrets cannot know its value.
+    (re.compile(r"(?<![A-Za-z0-9])(?:fm\d[a-z]?|fo\d)_[A-Za-z0-9+/=_-]{8,}"
+                r"(?:,(?:fm\d[a-z]?|fo\d)_[A-Za-z0-9+/=_-]+)*"), "***"),
+    (re.compile(r"(?i)\bFlyV1\s+[^\s\"';}]+"), "FlyV1 ***"),
     (re.compile(r"(?i)\b(basic|bearer)\s+[A-Za-z0-9+/=._-]{8,}"), r"\1 ***"),
     # 'Authorization: token X' and the like: the scheme word is not the secret, what follows it is
     (re.compile(r"(?i)(authorization[\"']?\s*[:=]\s*[\"']?(?:token|bearer|basic)?\s*)[^\s\"',;}]+"), r"\1***"),
@@ -1680,9 +1686,12 @@ def stamp_epoch(line: str):
 
 
 def stamped_between(path: Path, t0: float, t1: float, cap: int, window: int = 1 << 18) -> tuple:
-    """(count, the last cap lines) of a log's lines stamped from t0 to t1, with the unstamped lines that follow one of
-    them (a traceback). Logs are appended in time order, so the first line at or after t0 is found by bisecting byte
-    offsets, and at most window bytes are read from there: a log of any size costs a few small reads."""
+    """(count, the last cap lines, skipped) of a log's lines stamped from t0 to t1, with the unstamped lines that follow
+    one of them (a traceback). Logs are appended in time order, so both ends of the window are found by bisecting byte
+    offsets, and it is read back from its end: the lines just before t1 are the ones that say what happened, so a busy
+    log must not push them out. At most window bytes are read (and up to 16 KB past t1, to find the line that ends it).
+    skipped is 0 when the whole window was read, else about how many bytes of its start were not, and count covers only
+    the part read. A log of any size costs a few small reads."""
     with open(path, "rb") as fh:
         size = fh.seek(0, os.SEEK_END)
 
@@ -1698,18 +1707,38 @@ def stamped_between(path: Path, t0: float, t1: float, cap: int, window: int = 1 
                 if t is not None:
                     return t
             return None
-        lo, hi = 0, size
-        while hi - lo > 4096:
-            mid = (lo + hi) // 2
-            t = first_stamp(mid)
-            if t is None or t >= t0:
-                hi = mid
-            else:
-                lo = mid
-        fh.seek(lo)
-        if lo:
+
+        def bisect(past, lo):
+            """(lo, hi), at most 4 KB apart, with the first line stamped past the bound after lo and by the line that
+            holds hi."""
+            hi = size
+            while hi - lo > 4096:
+                mid = (lo + hi) // 2
+                t = first_stamp(mid)
+                if t is None or past(t):
+                    hi = mid
+                else:
+                    lo = mid
+            return lo, hi
+        start, _ = bisect(lambda t: t >= t0, 0)
+        _, end = bisect(lambda t: t > t1, start)
+        begin = max(start, end - window)
+        fh.seek(begin)
+        if begin:
             fh.readline()
-        chunk = fh.read(window).decode("utf-8", errors="replace")
+        read_from = fh.tell()
+        chunk = fh.read(max(0, min(size, end + (1 << 14)) - read_from)).decode("utf-8", errors="replace")
+        skipped = 0
+        if begin > start:  # start is up to 4 KB before the window's first line: find that line, to say what was missed
+            fh.seek(start)
+            if start:
+                fh.readline()
+            for _ in range(200):
+                off, line = fh.tell(), fh.readline()
+                t = stamp_epoch(line.decode("utf-8", errors="replace")) if line else None
+                if not line or (t is not None and t >= t0):
+                    skipped = max(0, read_from - off) if line and t <= t1 else 0
+                    break
     count, keep, inside = 0, deque(maxlen=cap), False
     for line in chunk.splitlines():
         t = stamp_epoch(line)
@@ -1720,7 +1749,7 @@ def stamped_between(path: Path, t0: float, t1: float, cap: int, window: int = 1 
         if inside and line.strip():
             count += 1
             keep.append(line)
-    return count, list(keep)
+    return count, list(keep), skipped
 
 
 def wrap(line: str, width: int = 280) -> list:
@@ -1885,12 +1914,14 @@ def sec_hermes_logs(say, boot) -> None:
             say(f"{name}: lines before up_since unavailable (up_since unknown)")
             continue
         try:
-            n, last = stamped_between(f, up - BEFORE_UP, up, 6)
+            n, last, skipped = stamped_between(f, up - BEFORE_UP, up, 6)
         except OSError:
             say(f"{name}: unavailable ({'missing' if not f.exists() else 'unreadable'})")
             continue
+        # a busy log is read back from up_since, 256 KB at most: the count then covers that part, and the line says so
+        part = f" in the last 256 KB of them (the {-(-skipped // 1024)} KB before not read)" if skipped else ""
         say(f"{name} lines stamped {iso(up - BEFORE_UP)} to {iso(up)} (the 10 minutes before up_since, read as UTC): "
-            f"{n}" + (f", last {len(last)}:" if last else ""))
+            f"{n}{part}" + (f", last {len(last)}:" if last else ""))
         for line in last:
             say(f"  {snip(line, 240, end=False)}")
 

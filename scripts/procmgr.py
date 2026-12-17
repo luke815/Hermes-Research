@@ -60,7 +60,9 @@ REG = os.path.join(OPS, "daemons.json")
 DLOG = os.path.join(OPS, "daemons.log")
 PROC = "/proc"  # Linux only; without it (macOS) the boot and identity checks are skipped. Tests point it elsewhere.
 ETC = "/etc"  # for /etc/hermes/image-provenance.json, the image's version; tests point it elsewhere too
-LONG_GAP = 900  # seconds from the previous boot's last pass to this boot's start beyond which the box was down, not restarting
+# seconds from the previous boot's last pass to this boot's start beyond which the BOOT line says no_pass_for: the box
+# was stopped, or hung, that long
+LONG_GAP = 900
 STARTING = 4  # start's exit code when another process holds NAME's start lock
 BLOCKED = 5  # start's exit code when NAME's lock is held by a process that is not NAME's daemon
 
@@ -961,16 +963,21 @@ def boot_cause(prev, cur, up=None):
                      update, a deploy, a memory or restart-policy change), which restarts it too.
       host_move      the same image and machine version, but net6pn (FLY_PRIVATE_IP's hash) or FLY_REGION differs: the
                      Machine came up on another host (a migration, or its host was drained).
-      same_config    the machine version (or, without one, the image) was compared and is the same, on the same host:
-                     nothing about the Machine changed. It went down on its own (the gateway, its main process, exited
-                     or was OOM-killed, the VM ran out of memory, the host rebooted) or was stopped and started again
-                     (autostop and autostart, or by hand). The prev_ memory fields speak to the first; a long gap
-                     (stopped_for) to the second.
+      same_config    the machine version and net6pn were both compared and are the same: nothing about the Machine
+                     changed. It went down on its own (the gateway, its main process, exited or was OOM-killed, the VM
+                     ran out of memory, the host rebooted) or was stopped and started again (autostop and autostart, or
+                     by hand). The prev_ memory fields speak to the first; a long time without a pass (no_pass_for)
+                     to a stop, or to a hang before the end.
+      same_image     the image is the same, but the machine version or net6pn could not be compared (no Fly variable
+                     readable in one boot): a config update or a host move cannot be told from a crash here, so this
+                     is not same_config.
       unknown        nothing to compare: the first record, a previous record written before these facts were kept, or
-                     no Fly variable readable in either boot.
-    gap_s is the seconds from the previous boot's last pass (last_seen) to this boot's up_since. Passes run every minute
-    (the supervisor daemon) or every five (regime-supervise), so a few minutes is the restart itself; over LONG_GAP the
-    box was down that long, and the line adds stopped_for=<gap_s>."""
+                     neither the image nor the machine version readable in both boots.
+    gap_s is the seconds from the previous boot's last pass (last_seen) to this boot's up_since: how long no pass ran,
+    not how long the box was down. Passes run every minute (the supervisor daemon) or every five (regime-supervise), so
+    a few minutes is the restart itself; over LONG_GAP the line adds no_pass_for=<gap_s>. A stopped box and one that
+    hung before it died (memory thrashing stalls the passes too) look the same, and the prev_ fields are that old.
+    prev_oom_kill is the kernel's count over the whole previous boot, not its last minutes: a MEM line says when."""
     first = not prev.get("boot_id")
     gone = "none" if first else "unknown"  # a value the previous record lacks
     pp, cp, last = _d(prev.get("platform")), _d(cur.get("platform")), _d(prev.get("last"))
@@ -999,8 +1006,10 @@ def boot_cause(prev, cur, up=None):
         hint = "config_update"
     elif moved:
         hint = "host_move"
-    elif same(mv_prev, mv_cur) or (mv_prev is None and mv_cur is None and image_same):
+    elif same(mv_prev, mv_cur) and net == "same":
         hint = "same_config"
+    elif same(mv_prev, mv_cur) or image_same:  # a machine version names its image: the same one, the same image
+        hint = "same_image"
     else:
         hint = "unknown"
     seen = _epoch(prev.get("last_seen"))
@@ -1015,14 +1024,17 @@ def boot_cause(prev, cur, up=None):
               f"prev_psi_full_avg60={val(last.get('psi_full_avg60'), gone)} prev_top={top} "
               f"prev_procs={val(last.get('procs'), gone)} prev_last_seen={val(last.get('ts'), gone)} "
               f"gap_s={val(gap, gone)} cause_hint={hint}")
-    stopped = gap is not None and gap > LONG_GAP
-    if stopped:
-        fields += f" stopped_for={gap}"
+    quiet = gap is not None and gap > LONG_GAP
+    if quiet:
+        fields += f" no_pass_for={gap}"
     mem = last.get("mem_available_mb")
     memory = f"prev mem avail {mem} MB" if mem is not None else "prev mem avail unknown"
-    if last.get("oom_kill"):
-        memory += f", prev oom_kill {last['oom_kill']}"
-    kept = "same image and machine version" if mv_cur is not None else "same image"
+    if last.get("oom_kill"):  # the kernel's count since that boot began, maybe days before: not a kill at the end
+        memory += f", prev oom_kill {last['oom_kill']} over that boot"
+    kept = ("same image and machine version" if same(mv_prev, mv_cur) else "same image" if image_same
+            else "image not compared")
+    unseen = " and ".join(w for w, ok in (("machine version", same(mv_prev, mv_cur)), ("host", net != "unknown"))
+                          if not ok)
     if hint == "image_update":
         why = f"image {val(pi[show], 'unknown')} -> {val(ci[show], 'unknown')}"
     elif hint == "config_update":
@@ -1032,10 +1044,12 @@ def boot_cause(prev, cur, up=None):
                f"{kept}, {memory}")
     elif hint == "same_config":
         why = f"{kept}, {memory}"
+    elif hint == "same_image":
+        why = f"same image, {unseen} not compared, {memory}"
     else:
         why = f"cause unknown, {memory}"
-    if stopped:
-        why += f", stopped for {gap}s"
+    if quiet:
+        why += f", no pass for {gap}s before it came up"
     # values come from files and the environment: no bracket may reach the supervise line, whose parsers read
     # 'dead [...]' and ', blocked [...]' off it
     return {"fields": re.sub(r"[\[\]\n\r\t]", "?", fields), "cause_hint": hint, "why": re.sub(r"[\[\]\n\r\t]", "?", why),

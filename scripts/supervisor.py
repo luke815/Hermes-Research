@@ -19,7 +19,8 @@ def cycle(ctx):
     boot = res["boot"]
     if boot and not boot.get("first"):
         out["box_restarted_at"] = boot["at"]
-        if boot.get("cause_hint"):  # image_update, config_update, host_move, same_config or unknown (procmgr.boot_cause)
+        # image_update, config_update, host_move, same_config, same_image or unknown (procmgr.boot_cause)
+        if boot.get("cause_hint"):
             out["cause_hint"] = boot["cause_hint"]
     out.update(started=res["started"], dead=res["dead"])
     if res["elsewhere"]:

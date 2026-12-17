@@ -133,7 +133,7 @@ class Wrappers(unittest.TestCase):
                 "skipped disabled ['sweep_xs']\n")
         stuck = more[:-1] + ", still not running ['scheduler']\n"
         boot = more[:-1] + ("; box restarted at 2026-12-17T07:52:10Z (previous boot last seen 2026-12-17T07:45:01Z; "
-                            "same image and machine version, prev mem avail 212 MB, prev oom_kill 2)\n")
+                            "same image and machine version, prev mem avail 212 MB, prev oom_kill 2 over that boot)\n")
         crash = "Traceback (most recent call last):\nOSError: [Errno 28] No space left on device\n"
         for shell in SHELLS:
             with self.subTest(shell=shell):

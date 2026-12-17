@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -261,17 +262,33 @@ class Cause(unittest.TestCase):
         prev["last"]["oom_kill"] = 2
         c = self.cause(prev, record("boot-B"))
         self.assertEqual(c["cause_hint"], "same_config")
-        self.assertEqual(c["why"], "same image and machine version, prev mem avail 212 MB, prev oom_kill 2")
-        self.assertNotIn("stopped_for", c["fields"])
-        # off Fly: no machine version, the same image
-        c = self.cause(record(mv=None, net=None, region=None), record("boot-B", mv=None, net=None, region=None))
-        self.assertEqual((c["cause_hint"], c["why"]), ("same_config", "same image, prev mem avail 212 MB"))
+        # the kernel's count over the whole previous boot, which may be days: not said to be a kill at its end
+        self.assertEqual(c["why"], "same image and machine version, prev mem avail 212 MB, prev oom_kill 2 over that boot")
+        self.assertNotIn("no_pass_for", c["fields"])
 
-    def test_a_long_gap_is_stopped_for(self):
+    def test_the_same_image_when_the_machine_or_host_was_not_compared(self):
+        # no Fly variable readable in either boot (the gateway's environment unreadable, say), the same image: a config
+        # update or a host move cannot be ruled out, so this must not read as same_config ('went down on its own')
+        c = self.cause(record(mv=None, net=None, region=None), record("boot-B", mv=None, net=None, region=None))
+        self.assertEqual((c["cause_hint"], c["why"]),
+                         ("same_image", "same image, machine version and host not compared, prev mem avail 212 MB"))
+        self.assertIn("machine_version=unknown->unknown image=1.0.5->1.0.5 ", c["fields"])
+        # the same machine version, but net6pn unreadable in one boot: the host was not compared
+        c = self.cause(record(), record("boot-B", net=None))
+        self.assertEqual((c["cause_hint"], c["why"]),
+                         ("same_image", "same image, host not compared, prev mem avail 212 MB"))
+        self.assertIn(" net6pn=unknown ", c["fields"])
+        # Fly variables in only one of the two boots, and no image file in either: nothing compared
+        c = self.cause(record(version=None, mv=None, net=None, region=None), record("boot-B", version=None))
+        self.assertEqual(c["cause_hint"], "unknown")
+
+    def test_a_long_gap_is_no_pass_for_not_a_stop(self):
+        # the time since the last pass: a stopped box and one that hung before it died look the same
         c = self.cause(record(last_seen="2026-12-17T07:00:00Z"), record("boot-B"))
         self.assertEqual(c["gap_s"], 5180)
-        self.assertTrue(c["fields"].endswith("gap_s=5180 cause_hint=same_config stopped_for=5180"), c["fields"])
-        self.assertTrue(c["why"].endswith(", stopped for 5180s"), c["why"])
+        self.assertTrue(c["fields"].endswith("gap_s=5180 cause_hint=same_config no_pass_for=5180"), c["fields"])
+        self.assertNotIn("stopped", c["fields"] + c["why"])
+        self.assertTrue(c["why"].endswith(", no pass for 5180s before it came up"), c["why"])
 
     def test_a_record_from_before_these_facts_is_unknown(self):
         old = {"boot_id": "boot-A", "btime": 1, "last_seen": "2026-12-17T08:25:31Z"}  # what PR 19 wrote
@@ -516,6 +533,10 @@ class ReportBox(unittest.TestCase):
         write(self.logs / "agent.log", "".join(f"2026-11-30 00:{m:02d}:00,000 INFO tick {m}\n" for m in range(40, 53))
               + f"2026-11-30 00:53:00,000 WARNING gateway: Main child exited, token={TOKEN}\n"
               + "".join(f"2026-11-30 00:{m:02d}:00,000 INFO tick {m}\n" for m in range(54, 60)))
+        # the token in two more shapes a log line can carry it: a header and a command line's flag
+        write(self.logs / "errors.log", f"2026-11-30 00:52:10,000 ERROR fly: headers {{'Authorization': '{TOKEN},"
+              f"fm2_SECONDmacaroon+/AbC=='}}\n2026-11-30 00:52:11,000 ERROR ran: fly deploy --access-token "
+              f"fo1_FAKEaccessTOKEN0123456789 -a hermes-luke\n")
         write(self.logs / "default-plugins.log", "".join(f"plugin {i} ok\n" for i in range(9)))
         self.patches = [mock.patch.object(self.mod, "PROC", self.proc), mock.patch.object(self.mod, "ROOT", self.root),
                         mock.patch.object(self.mod, "DATA_ROOT", base / "data"),
@@ -523,7 +544,8 @@ class ReportBox(unittest.TestCase):
                         mock.patch.object(self.mod, "IMAGE_PROVENANCE", base / "etc" / "image-provenance.json")]
         for p in self.patches:
             p.start()
-        self.mod._SECRETS = [TOKEN]  # what load_secrets finds in the box's own environment
+        # the agent's shell has no Fly variable, so load_secrets cannot know the token's value: it is found by its shape
+        self.mod._SECRETS = []
 
     def tearDown(self):
         for p in self.patches:
@@ -568,10 +590,15 @@ class ReportBox(unittest.TestCase):
         self.assertNotIn("tick 43", text)
         self.assertIn("tick 48", text)
         self.assertNotIn("tick 54", text)
-        self.assertIn("WARNING gateway: Main child exited, token=***", text)
-        self.assertIn("errors.log: unavailable (missing)", text)
+        self.assertIn("WARNING gateway: Main child exited, token=*** ***\n", text)
+        self.assertIn("errors.log lines stamped 2026-11-30T00:43Z to 2026-11-30T00:53Z (the 10 minutes before up_since, "
+                      "read as UTC): 2, last 2:", text)
+        self.assertIn("ERROR fly: headers {'Authorization': ***}\n", text)
+        self.assertIn("ERROR ran: fly deploy --access-token *** -a hermes-luke", text)
+        self.assertNotIn(" in the last 256 KB of them", text)
         self.assertIn("top 3 of 3 processes by RSS:", text)
-        for secret in ("FlyV1", TOKEN, PRIVATE_IP, "FLY_API_TOKEN", "SHOULDNOTSHOW"):
+        for secret in ("FlyV1", "fm2_", "fo1_", "macaroon", TOKEN, TOKEN.split()[1], PRIVATE_IP, "FLY_API_TOKEN",
+                       "SHOULDNOTSHOW"):
             self.assertNotIn(secret, text)
         self.assertTrue(all(len(ln) <= 300 for ln in shown))
         self.assertLessEqual(len(shown), dict((s[0], s[2]) for s in self.mod.SECTIONS)["box"])
@@ -587,9 +614,48 @@ class ReportBox(unittest.TestCase):
             f.write("2026-11-30 00:50:00,000 ERROR the one before the restart\n")
             for s in range(200000):
                 f.write(f"2026-11-30 01:{s % 60:02d}:00,000 INFO after\n")
-        n, last = self.mod.stamped_between(big, self.mod.stamp_epoch("2026-11-30 00:43:20") or 0,
-                                           self.mod.stamp_epoch("2026-11-30 00:53:20"), 6)
-        self.assertEqual((n, last), (1, ["2026-11-30 00:50:00,000 ERROR the one before the restart"]))
+        n, last, skipped = self.mod.stamped_between(big, self.mod.stamp_epoch("2026-11-30 00:43:20") or 0,
+                                                    self.mod.stamp_epoch("2026-11-30 00:53:20"), 6)
+        self.assertEqual((n, last, skipped), (1, ["2026-11-30 00:50:00,000 ERROR the one before the restart"], 0))
+
+    def test_a_busy_window_is_read_back_from_up_since(self):
+        # 3 lines a second of 200 bytes for 20 minutes: the 10 minutes before up_since hold about 360 KB, more than the
+        # 256 KB read. The last lines before the box came up are the ones that matter: they are read, and the line says
+        # how much of the window's start was not.
+        log, up = self.logs / "agent.log", self.mod.stamp_epoch("2026-11-30 00:53:20")
+        with open(log, "w") as f:
+            for t in range(int(up) - 1200, int(up)):
+                for k in range(3):
+                    head = datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M:%S") + f",{k:03d} INFO busy "
+                    f.write(head + "x" * (199 - len(head)) + "\n")
+            f.write("2026-11-30 00:53:19,999 CRITICAL gateway: Main child exited code=137\n")
+            f.write("".join("2026-11-30 00:54:00,000 INFO after\n" for _ in range(100)))
+        n, last, skipped = self.mod.stamped_between(log, up - 600, up, 6)
+        self.assertEqual(last[-1], "2026-11-30 00:53:19,999 CRITICAL gateway: Main child exited code=137")
+        self.assertTrue(last[0].startswith("2026-11-30 00:53:18,"), last)
+        # the window holds 1801 lines (1800 of 200 bytes, then the CRITICAL one); the count is of the 256 KB read back
+        # from its end, which the bisection finds to within 4 KB, and skipped is the bytes of the lines before them
+        self.assertLess(abs(n - (1 << 18) // 200), 4096 // 200 + 2, n)
+        self.assertEqual((skipped % 200, n + skipped // 200), (0, 1801))
+        lines = []
+        with mock.patch.dict(os.environ, {"HERMES_LOGS_DIR": str(self.logs)}):
+            self.mod.sec_hermes_logs(lines.append, {})
+        head = (f"agent.log lines stamped 2026-11-30T00:43Z to 2026-11-30T00:53Z (the 10 minutes before up_since, "
+                f"read as UTC): {n} in the last 256 KB of them (the {-(-skipped // 1024)} KB before not read), last 6:")
+        self.assertIn(head, lines)
+        self.assertEqual(lines[lines.index(head) + 6], "  2026-11-30 00:53:19,999 CRITICAL gateway: Main child exited code=137")
+        # a window that only just fits is read whole: no line says otherwise
+        with open(log, "w") as f:
+            f.write("".join(f"2026-11-30 00:4{m}:00,000 INFO before {'y' * 150}\n" for m in range(3)))
+            f.write("".join(f"2026-11-30 00:{m:02d}:00,000 INFO inside {'z' * 2000}\n" for m in range(44, 54)))
+            f.write("2026-11-30 00:53:19,999 CRITICAL gateway: Main child exited code=137\n")
+        n, last, skipped = self.mod.stamped_between(log, up - 600, up, 6, window=20500)
+        self.assertEqual((n, skipped), (11, 0))
+        n, last, skipped = self.mod.stamped_between(log, up - 600, up, 6, window=10000)
+        self.assertEqual(last[-1], "2026-11-30 00:53:19,999 CRITICAL gateway: Main child exited code=137")
+        # every line of the window is either counted or among the bytes skipped (whole lines of 2037 bytes each)
+        self.assertLess(n, 11)
+        self.assertEqual((skipped % 2037, n + skipped // 2037), (0, 11))
 
 
 if __name__ == "__main__":

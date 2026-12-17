@@ -607,8 +607,17 @@ class Runner(unittest.TestCase):
         for raw, secret in (("node mcp-remote --api-key k3yValue99 --port 1", "k3yValue99"),
                             ('python x.py --token "t0kenValue99"', "t0kenValue99"),
                             ("curl -H 'Authorization: token abcVALUE99'", "abcVALUE99"),
-                            ("key sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUV", "ABCDEFGHIJKLMNOPQRSTUV")):
+                            ("key sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUV", "ABCDEFGHIJKLMNOPQRSTUV"),
+                            # a Fly token: scheme and body split by a space, so name=value masks only 'FlyV1'; and the
+                            # token is in the gateway's environment, not this one, so _SECRETS cannot hold it
+                            ("token=FlyV1 fm2_FAKEflyBODY0123456789", "fm2_"),
+                            ("FLY_API_TOKEN=FlyV1 fm2_lJPE+FAKE/abc==,fm2_SECOND+FAKE== next", "FAKE"),
+                            ("curl -H 'Authorization: FlyV1 fm2_FAKEflyBODY0123456789'", "FAKEflyBODY"),
+                            ("fly deploy --access-token fo1_FAKEaccess0123456789", "fo1_"),
+                            ("FlyV1 tooshort", "tooshort")):
             self.assertNotIn(secret, self.mod.clean(raw), raw)
+        self.assertEqual(self.mod.clean("FLY_API_TOKEN=FlyV1 fm2_lJPE+FAKE/abc==,fm2_SECOND+FAKE== next"),
+                         "FLY_API_TOKEN=*** *** next")
         self.assertIn("--port 1", self.mod.clean("node mcp-remote --api-key k3yValue99 --port 1"))
         for keep in ("A1: backlog line does not carry the done_check token 967af67f0f",
                      "recover.py --background --by daily-refresh", "GITHUB_TOKEN in /opt/data/.env present"):
