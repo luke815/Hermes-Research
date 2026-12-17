@@ -604,8 +604,11 @@ def research_files(today: str) -> list:
     git repair refuses to reset over a recovery commit GitHub lacks (a test checks this)."""
     # reports/heat_data.json is tracked and only the box can build it (the heat step): committed here, so the box
     # copy never sits dirty and a later merge cannot be refused over it
+    # results/<date>_l10_refresh.json is the laevitas step's record (write_result, merged across the day's runs); the
+    # N10 notice cites it, so it goes to GitHub with the record of the run that wrote it
     return [f"results/{today}_recover.json", f"results/{today}_ls_board.json", "results/ls_ledger.csv",
-            f"results/{today}_risk_daily.json", "ops/daemons.default.json", "reports/heat_data.json"]
+            f"results/{today}_risk_daily.json", f"results/{today}_l10_refresh.json", "ops/daemons.default.json",
+            "reports/heat_data.json"]
 
 
 def commit_research(label: str, pe: str | None) -> None:
