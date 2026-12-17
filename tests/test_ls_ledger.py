@@ -104,6 +104,22 @@ class Ledger(unittest.TestCase):
         self.assertEqual(ledger["weeks_filled"], 2)
         self.assertIsNone(ledger["next_fill_close"])
 
+    def test_a_row_that_cannot_fill_does_not_pin_next_fill_close_to_the_past(self):
+        # GONE has no entry close (a panel_xs hole on Tuesday 12-08), so its 12-07 row never fills
+        closes = self.closes.copy()
+        closes["GONE"] = 1.0
+        closes.loc[pd.Timestamp("2026-12-08"), "GONE"] = np.nan
+        self.write_old_ledger(["2026-12-07,long,GONE,0.5000,0.300,,,\n", "2026-12-07,short,AAA,-0.5000,0.300,,,\n"])
+        ledger = self.update("2026-12-14", lists(CCC=0.9), lists(BBB=-0.4), today="2026-12-20",
+                             closes=closes.loc[:"2026-12-20"])
+        gone = next(r for r in self.rows() if r["symbol"] == "GONE")
+        self.assertEqual(gone["rel_ret_7d"], "")
+        self.assertEqual(ledger["weeks_filled"], 1)
+        self.assertEqual(ledger["next_fill_close"], "2026-12-22")  # the 12-14 week's, not GONE's 12-15
+        ledger = self.update("2026-12-14", lists(CCC=0.9), lists(BBB=-0.4), today="2026-12-24", closes=closes)
+        self.assertEqual(ledger["weeks_filled"], 2)
+        self.assertIsNone(ledger["next_fill_close"])  # only GONE is open, and its exit close is in the past
+
     def test_abs_ret_reads_the_carried_exit_close_like_rel_ret(self):
         closes = self.closes.copy()
         exit_day = pd.Timestamp("2026-12-22")  # Monday 12-14 + 1 + 7

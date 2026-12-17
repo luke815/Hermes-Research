@@ -340,8 +340,9 @@ def update_ledger(asof, longs, shorts, closes, fund, btc, today=None):
     appended for it, so a recompute later in the week (refilled panel rows can change who is eligible) cannot add a
     name after the entry close. New rows carry listed_at, the UTC date of the run that wrote them; rows written
     before the column existed keep it empty. Rows in LATE stay in the file but are never filled or scored, and the
-    returned dict names them. first_week is the ledger's first Monday, next_fill_close the exit close (Monday + 8
-    days) of the earliest week still open.
+    returned dict names them. first_week is the ledger's first Monday, next_fill_close the earliest exit close
+    (Monday + 8 days) of an open week that is not on the panel yet: a row whose exit close is already in but which
+    cannot fill (no entry close, say) does not pin it to a past date.
     """
     os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
     today = today or datetime.now(timezone.utc).date().isoformat()
@@ -380,10 +381,13 @@ def update_ledger(asof, longs, shorts, closes, fund, btc, today=None):
         v = [float(r["rel_ret_7d"]) * (1 if side == "long" else -1) for r in filled if r["side"] == side]
         return {"n": len(v), "mean_rel": float(np.mean(v)) if v else None, "hit": float(np.mean([x > 0 for x in v])) if v else None}
     weeks = sorted({r["week"] for r in filled})
-    open_weeks = sorted({r["week"] for r in rows if not r["rel_ret_7d"] and not late(r)})
+    last_close = closes.index[-1].date() if len(closes.index) else None  # dates: no naive/aware comparison
+    exits = sorted({(pd.Timestamp(r["week"]) + pd.Timedelta(days=1 + HOLD)).date() for r in rows
+                    if not r["rel_ret_7d"] and not late(r)})
+    ahead = [d for d in exits if last_close is None or d > last_close]
     return {"rows": len(rows), "filled": len(filled), "weeks_filled": len(weeks), "long": side_stats("long"), "short": side_stats("short"),
             "first_week": min((r["week"] for r in rows), default=None),
-            "next_fill_close": (pd.Timestamp(open_weeks[0]) + pd.Timedelta(days=1 + HOLD)).date().isoformat() if open_weeks else None,
+            "next_fill_close": ahead[0].isoformat() if ahead else None,
             "late": [{"week": r["week"], "side": r["side"], "symbol": r["symbol"], "listed_at": r.get("listed_at") or None}
                      for r in rows if late(r)]}
 
