@@ -198,6 +198,56 @@ class HourlyPostsOnlyOnChange(unittest.TestCase):
             stale = {"status": "FAIL", "panel_end": "2026-12-08", "age": 3}
             self.assertTrue(line(stale, caught="started recover --refresh in the background").startswith("POST STATUS FAIL"))
 
+    def test_the_dead_list_and_a_box_restart_are_posted(self):
+        """Since 2026-12-17 procmgr's line names the dead before what this pass started: at 2026-12-16 19:40 all 13
+        were dead and 'started' named 7, the supervisor daemon having started the rest at the same time."""
+        try:
+            hh = importlib.import_module("hourly_health")
+        except Exception as exc:  # noqa: BLE001
+            self.skipTest(f"hourly_health not importable here: {exc}")
+        import contextlib
+        import io
+        import pathlib
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "ops"))
+            ok = {"status": "PASS", "panel_end": "2026-12-07", "age": 1}
+
+            def line(sup):
+                out = io.StringIO()
+                with mock.patch.object(hh, "ROOT", pathlib.Path(tmp)), contextlib.redirect_stdout(out):
+                    hh.post_line(ok, sup, None)
+                return out.getvalue().strip()
+            routine = "supervise: checked 14, dead [], started [], skipped disabled ['sweep_xs']"
+            line(routine)
+            self.assertTrue(line(routine).startswith("QUIET "))
+            dead = ("supervise: checked 14, dead ['live', 'scheduler'], started ['live'], skipped disabled "
+                    "['sweep_xs'], started by another process ['scheduler']")
+            posted = line(dead)
+            self.assertTrue(posted.startswith("POST "), posted)
+            self.assertIn("dead ['live', 'scheduler']", posted)
+            self.assertTrue(line(dead.replace("started ['live']", "started []")).startswith("POST "))
+            boot = routine + "; box restarted at 2026-12-17T07:52:10Z (previous boot last seen 2026-12-17T07:45:01Z)"
+            posted = line(boot)
+            self.assertTrue(posted.startswith("POST "), posted)
+            self.assertIn("box restarted at 2026-12-17T07:52:10Z", posted)
+            self.assertTrue(line(routine).startswith("QUIET "))
+
+    def test_ensure_supervisor_names_itself_to_procmgr(self):
+        try:
+            hh = importlib.import_module("hourly_health")
+        except Exception as exc:  # noqa: BLE001
+            self.skipTest(f"hourly_health not importable here: {exc}")
+        import contextlib
+        import io
+        import pathlib
+        done = mock.Mock(stdout="supervise: checked 1, dead [], started [], skipped disabled []\n", stderr="",
+                         returncode=0)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(hh, "ROOT", pathlib.Path(tmp)), \
+                mock.patch.object(hh.subprocess, "run", return_value=done) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(hh.ensure_supervisor(), "supervise: checked 1, dead [], started [], skipped disabled []")
+        self.assertEqual(run.call_args.kwargs["env"]["PROCMGR_BY"], "hourly")  # its starts are logged by=hourly
+
 
 class OneBackgroundRecoverAtATime(unittest.TestCase):
     def test_not_started_while_the_lock_is_held(self):
