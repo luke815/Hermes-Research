@@ -17,3 +17,8 @@ ops/panel_xs_funding_refused.json
 ops/boot.json
 ops/supervise_last.json
 ops/supervise_last_post
+# intraday alerts (scripts/intraday_alerts.py, ops/cron/scripts/regime_alerts.sh): box state, never committed
+ops/alerts_state.json
+ops/alerts_last_crash
+# every USDT mark, rewritten by the live daemon every five minutes
+data/intraday/marks.json
