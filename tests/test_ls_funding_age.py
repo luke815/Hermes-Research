@@ -119,6 +119,36 @@ class FilterTreatsNanAsBefore(unittest.TestCase):
                          "funding history too short for the percentile")
 
 
+class FrozenHistory(unittest.TestCase):
+    def test_the_week_open_at_the_decision_keeps_its_reading_and_pays_its_funding(self):
+        # 2026-12-07's hold ended on 12-15, before the decision: its row was published with no carry after 11-18 and
+        # stays. 2026-12-14's ends on 12-22: its basket reads what was on file, its carry the funding it settled
+        idx = pd.date_range(end="2026-12-24", periods=500, freq="D")
+        closes = pd.DataFrame({f"N{i:02d}": np.exp(0.0005 * i * np.arange(500)) for i in range(12)}, index=idx)
+        btc = pd.Series(100.0, index=idx)
+        fund = pd.DataFrame(np.random.default_rng(1).normal(0.0002, 0.0001, closes.shape), idx, closes.columns)
+        frozen = fund.copy()
+        frozen[(idx > "2026-11-18") & (idx <= "2026-12-17")] = np.nan
+        seen = {}
+        real = board.carry
+
+        def carry(f, t, names, h=board.HOLD):
+            seen.setdefault(t.date().isoformat(), set()).add(f is frozen)
+            return real(f, t, names, h)
+
+        readings = {}
+        real_signals = board.signals_at
+
+        def signals(c, f, oi, b, t, liquid=None):
+            readings[t.date().isoformat()] = f is frozen
+            return real_signals(c, f, oi, b, t, liquid)
+
+        with mock.patch.object(board, "carry", carry), mock.patch.object(board, "signals_at", signals):
+            board.history(closes, fund, pd.DataFrame(), btc, frozen=frozen)
+        self.assertEqual((seen["2026-12-07"], seen["2026-12-14"]), ({True}, {False}))
+        self.assertEqual((readings["2026-12-14"], readings["2026-12-21"]), (True, False))
+
+
 class FrozenLedger(unittest.TestCase):
     OLD = ("week,side,symbol,rs30,fund_pct,rel_ret_7d,abs_ret_7d,filled_at,listed_at\n"
            "2026-12-07,long,PIEVERSE,2.2539,0.307,0.1123,0.0483,2026-12-15,\n"
@@ -212,6 +242,7 @@ class BoardKey(unittest.TestCase):
         for p in (mock.patch.object(board, "ROOT", root), mock.patch.object(board, "PANEL", self.panel),
                   mock.patch.object(board, "KEY", os.path.join(root, "keys", "ls_board.json")),
                   mock.patch.object(board, "LEDGER", self.ledger), mock.patch.object(board, "is_crypto", lambda s: True),
+                  mock.patch.object(board, "FUND_FILLED", os.path.join(root, "ops", "filled.json")),
                   mock.patch.object(sys, "argv", ["alt_ls_board.py", "--mode", "xs"])):
             p.start()
             self.addCleanup(p.stop)
@@ -283,6 +314,33 @@ class BoardKey(unittest.TestCase):
         with mock.patch.object(board, "FUND_CUT_DATE", "2026-11-24"):
             moved, _ = self.run_board()
         self.assertEqual(moved["history"]["cut_every_week"]["changed_weeks"], ["2026-11-23"])
+
+    def fill(self):
+        """The funding job's write into every alt's empty cells, noted as it notes them."""
+        import panel_xs_funding as pf
+        days = pd.date_range("2026-11-19", "2026-12-16").strftime("%Y-%m-%d")
+        sums = {d: {"funding_rate": 0.0002, "funding_count": 3, "funding_interval_hours": 8} for d in days}
+        with mock.patch.object(pf, "FUND_FILLED", board.FUND_FILLED):
+            return [pf.write_funding(os.path.join(self.panel, f"binance_{s}USDT.csv"), sums, "2026-12-16",
+                                     pf.load_filled()) for s in ("N00", "N11")]
+
+    def test_past_weeks_do_not_move_when_the_funding_job_fills_the_panel(self):
+        # the 2026-12-17 review: the reading of any age of a past Monday was read from today's panel, so the fill gave
+        # 11-23, 11-30 and 12-07 fresh readings, changed their baskets and carry, and emptied cut_every_week
+        before, _ = self.run_board()
+        self.assertEqual(before["history"].pop("past_funding"), {"filled_cells_hidden": 0, "error": None})
+        self.assertEqual([len(dates) for dates in self.fill()], [28, 28])
+        after, _ = self.run_board()
+        self.assertEqual(after["funding_fresh"]["fresh"], 12)  # today's board reads the fill
+        self.assertEqual(after["history"].pop("past_funding"), {"filled_cells_hidden": 56, "error": None})
+        self.assertEqual(after["history"], before["history"])
+        self.assertEqual(after["history"]["cut_every_week"]["changed_weeks"],
+                         ["2026-11-23", "2026-11-30", "2026-12-07"])
+        # a note that cannot be read is said on the board, not passed over
+        with open(board.FUND_FILLED, "w") as fh:
+            fh.write("{not json")
+        broken, _ = self.run_board()
+        self.assertIn("past weeks may have moved", broken["history"]["past_funding"]["error"])
 
     def test_an_unstamped_reason_comes_before_fund_stale_and_stays_whole_in_recovers_detail(self):
         import recover  # tail() only: no step is run

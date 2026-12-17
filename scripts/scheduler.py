@@ -19,7 +19,7 @@ Jobs, UTC:
   every hour at :25  refill of interior holes in data/panel_xs (time-boxed; idle once filled)
   every hour at :35  funding_rate on data/panel_xs rows without it (time-boxed; idle once current; exit 3, a guard
                      refusing a name's page, closes the slot as a failure, and every run exits 3 while the refusal
-                     stands, a run that waits for panel_append included)
+                     stands, a run that waits for panel_append included; the health check names each refused name)
   every hour at :05  health check
 
 A daily job may start from its minute until 120 minutes later, the same UTC
@@ -53,7 +53,8 @@ COUNTER = os.path.join(ROOT, "results", "sweeps", "counter.json")
 STATUS = os.path.join(ROOT, "ops", "sweep_status")
 
 # ok_codes: exits that count as a clean run (default [0]). done_codes: exits that close the slot for the day
-# although the run is not clean. args: appended to the script, run under the same PY and ENV.
+# although the run is not clean. args: appended to the script, run under the same PY and ENV. standing: a JSON file the
+# script keeps of what a done code is about, {name: {"why", "since"}}; the health check posts each name on its own.
 JOBS = [
     {"name": "daily_refresh", "at": "05:30", "script": "scripts/refresh_coinalyze.py",
      "args": ["--deadline", "780"], "timeout": 900, "done_codes": [75]},
@@ -76,7 +77,7 @@ JOBS = [
     # while a refusal stands, the 00:35 wait for panel_append included: failed_jobs reads only the previous hour, and
     # a clean wait would post the refusal as cleared at 01:05 and as new again at 02:05
     {"name": "panel_xs_funding", "at": ":35", "script": "scripts/panel_xs_funding.py", "args": ["--max-seconds", "420"],
-     "timeout": 900, "ok_codes": [0, 75], "done_codes": [3]},
+     "timeout": 900, "ok_codes": [0, 75], "done_codes": [3], "standing": "ops/panel_xs_funding_refused.json"},
     {"name": "health", "at": ":05", "script": None},
 ]
 WINDOW_MIN = 120  # a daily job may start from its minute until this many minutes later, same UTC day
@@ -300,8 +301,26 @@ def run_script(script, timeout=600, args=(), ok_codes=(0,)):
     return {"exit": proc.returncode, "ok": proc.returncode in ok_codes, "tail": (proc.stdout + proc.stderr)[-300:]}
 
 
+STANDING_SHOWN = 10  # refused names with a line of their own; past it one more line counts the rest
+
+
+def standing_lines(job):
+    """One line per name in the job's standing file, the oldest first, so a name refused later is a new line after them.
+
+    One key for the whole job hid a second refusal while the first stood, and the post never said which name."""
+    names = load(os.path.join(ROOT, job["standing"])) if job.get("standing") else None
+    if not isinstance(names, dict):
+        return []
+    rows = sorted((str(v.get("since")), name, str(v.get("why"))) for name, v in names.items() if isinstance(v, dict))
+    out = [f"{job['name']}: {name} refused since {since}: {why[:120]}" for since, name, why in rows[:STANDING_SHOWN]]
+    if len(rows) > STANDING_SHOWN:
+        out.append(f"{job['name']}: more names refused: {len(rows) - STANDING_SHOWN}, see {job['standing']}")
+    return out
+
+
 def failed_jobs(now):
-    """Jobs whose latest settled slot did not finish cleanly, one line each.
+    """Jobs whose latest settled slot did not finish cleanly, one line each, or one per name of standing_lines when
+    the run closed on a done code; any other failure of that job has its own line beside them.
 
     A daily job is read from its latest record (today's, else yesterday's
     before today's first attempt) and stays reported until a clean run
@@ -324,8 +343,11 @@ def failed_jobs(now):
         result = rec.get("result", {})
         if clean(job, result):
             continue
-        how = rec.get("final") or f"{rec.get('attempts', 1)} attempt(s)"
-        out.append(f"{job['name']}: exit {result.get('exit')}, {how}: {str(result.get('tail', ''))[-120:]}")
+        standing = standing_lines(job)
+        if not standing or result.get("exit") not in job.get("done_codes", ()):
+            how = rec.get("final") or f"{rec.get('attempts', 1)} attempt(s)"
+            out.append(f"{job['name']}: exit {result.get('exit')}, {how}: {str(result.get('tail', ''))[-120:]}")
+        out.extend(standing)
     return out
 
 
@@ -489,7 +511,8 @@ def problem_key(line):
     """The stable part of a problem line: what decides whether it is new, standing or cleared."""
     for job in JOBS:
         if job["script"] is not None and line.startswith(job["name"] + ": "):
-            return job["name"] + ": failed"
+            standing = re.match(r"(\S+|more names) refused(?= since |: )", line[len(job["name"]) + 2:])
+            return f"{job['name']}: {standing[0] if standing and job.get('standing') else 'failed'}"
     for pattern, repl in VOLATILE:
         line = pattern.sub(repl, line)
     return line

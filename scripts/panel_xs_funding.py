@@ -14,8 +14,14 @@ sum_funding over Binance /fapi/v1/fundingRate, as scripts/funding_sum.py reads i
 the date, so no row is ever added (a row with a date but no close would stop panel_append from writing that day's
 bar; a day without a row is written by the run after panel_append adds it), and only into an empty funding_rate cell:
 a saved day is never rewritten. Only whole days: the ask runs one day past the window, and a day counts only when a
-settlement after it came back, so a page the vendor cut short never leaves a part-day sum in a cell that is then
-never rewritten. Days up to yesterday; today's settlements are not all in.
+settlement after it came back and every settlement of it has a rate, so a page the vendor cut short or a blank rate
+never leaves a part-day sum in a cell that is then never rewritten. Days up to yesterday; today's settlements are not
+all in. An empty row up to HOLE_DAYS before the last saved funding day (refill_panel_xs adds rows behind it) is asked
+for with the name's next new day.
+
+Before a cell dated up to 2026-12-17 (alt_ls_board.FUND_CUT_DATE) is filled, its date goes into
+ops/panel_xs_funding_filled.json. The long/short board hides those cells from the weeks before the owner's decision of
+that day, so past weeks keep the funding they had.
 
 Guard, per name, as the N10 producer (scripts/laevitas_refresh.py) guards a series. The window starts OVERLAP days
 before the last saved funding day (earlier when fewer than MIN_OVERLAP saved days lie in those days), and on the
@@ -29,10 +35,13 @@ Every run exits 3 while one stands, also a run that waits for panel_append or st
 scheduler's health check reads only the previous hour's record, so a clean exit from such a run would post the
 refusal as cleared and, an hour later, as new again.
 
-Most liquid names first (30-day median volume_usd), so the board's universe fills in the first run. Resumable: no new
-name is started after --max-seconds, and the budget saying stop or BREAK_AFTER errors in a row end the run (exit 75);
-the next run starts from each file's new last funding day. A window spans at most SPAN days, so a name far behind
-closes over a few runs. The files written are declared to data_guard by name, in batches.
+Most liquid names first (30-day median volume_usd), so the board's universe fills in the first run; a name whose call
+failed goes behind every name that failed on fewer runs in a row (ops/panel_xs_funding_failing.json), so names that
+always fail are asked last and never keep the others from being asked. One that failed on STUCK_AFTER runs in a row is
+reported as refused, by name, until a call for it works. Resumable: no new name is started after --max-seconds, and the
+budget saying stop or BREAK_AFTER errors in a row end the run (exit 75); the next run starts from each file's new last
+funding day. A window spans at most SPAN days, so a name far behind closes over a few runs. The files written are
+declared to data_guard by name, in batches.
 
 It waits (exit 75, nothing read or asked) until ops/panel_append_state.json says yesterday is done, as
 refill_panel_xs does: panel_append rewrites the same files with no lock between them.
@@ -45,8 +54,9 @@ Usage: sh scripts/py scripts/panel_xs_funding.py [--max-seconds N] [--dry-run]
   --max-seconds   start no new name after N seconds
 Prints a line per refused or failed name, then one SUMMARY line, last.
 Exit 0: every name asked was written or is current. 75: waiting for panel_append, stopped early, or a call failed
-(run it again). 3: a guard refused a name's page, in this run or an earlier one that no run has passed since (post
-the REFUSED lines; do not pull by hand). 1: data_guard refused the declaration or the record could not be written.
+(run it again). 3: a guard refused a name's page, or its call failed on STUCK_AFTER runs in a row, in this run or an
+earlier one that no run has passed since (post the REFUSED lines; do not pull by hand). 1: data_guard refused the
+declaration, the record could not be written, or ops/panel_xs_funding_filled.json could not be read.
 """
 
 import argparse
@@ -64,6 +74,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import append_panel_xs as ap  # noqa: E402  (also puts the box's user site on the path, for pandas)
 import data_guard  # noqa: E402
 import rate_budget  # noqa: E402
+from alt_ls_board import FUND_CUT_DATE, FUND_FILLED  # noqa: E402  (the board reads what this job filled)
 from funding_sum import _hours  # noqa: E402  (the settlement interval from the prints, as A1 stored it)
 from rate_budget import BudgetStop  # noqa: E402
 from refill_panel_xs import append_done  # noqa: E402
@@ -77,6 +88,9 @@ OVERLAP = 14  # days before the last saved funding day that are asked for again 
 MIN_OVERLAP = 5  # saved days the guard needs inside the window before it trusts a page
 AGREE = 0.8  # share of the overlap days that must agree
 ABS_TOL, REL_TOL = 1e-7, 1e-3  # 1e-7 is 0.001 bp a day; the same settlements summed again agree to float noise
+# An empty row this many days before the last saved one is asked for with the name's next new day. 45 and not more: a
+# day that never settles stays empty, and 45 days of hourly settlements before the new days still fit in MAX_PAGES
+HOLE_DAYS = 45
 SPAN = 120  # days one window covers at most; a name far behind on hourly settlements closes over a few runs
 LIMIT = 1000  # settlements asked for per page, the endpoint's documented most
 # A page shorter than this is the last one. scripts/funding_sum.py found the endpoint answering 500 rows when 1000
@@ -84,7 +98,9 @@ LIMIT = 1000  # settlements asked for per page, the endpoint's documented most
 PAGE_MIN = 500
 MAX_PAGES = 4  # pages per name per run; the days after the last whole one are asked for by the next run
 REFUSED_STATE = os.path.join(ROOT, "ops", "panel_xs_funding_refused.json")  # box state, gitignored
+FAILING_STATE = os.path.join(ROOT, "ops", "panel_xs_funding_failing.json")  # {symbol: runs in a row it failed on}
 BREAK_AFTER = 3  # fetch errors in a row that end the run: the vendor is refusing, not one name
+STUCK_AFTER = 24  # failed runs in a row, about a day, after which a name is reported like a refusal
 GUARD_EXIT = 3
 DAY_MS = 86_400_000
 COLUMNS = ("funding_rate", "funding_count", "funding_interval_hours")
@@ -107,6 +123,10 @@ def _day(day, delta):
     return (date.fromisoformat(day) + timedelta(days=delta)).isoformat()
 
 
+def _utc_day(stamp):
+    return datetime.fromtimestamp(stamp / 1000, timezone.utc).strftime("%Y-%m-%d")
+
+
 def read_frame(path):
     """The file as stored, every value read back as written (round trip), dates as YYYY-MM-DD strings."""
     frame = pd.read_csv(path, **ROUND_TRIP)
@@ -120,9 +140,10 @@ def plan(symbol, yesterday):
     """What one name needs: None when it is current, else a dict with the window, the saved days and why.
 
     saved is {date: funding_rate} for every non-empty cell. need is the rows after the last saved funding day, up to
-    the window's end, whose funding_rate is empty; an empty row inside the window but before that day is filled too
-    when the name is asked, but does not cause an ask on its own (a day the contract did not settle would otherwise
-    be asked for every hour). A name with fewer than MIN_OVERLAP saved days gets no window (no_base).
+    the window's end, whose funding_rate is empty; an empty row before that day is filled too when the name is asked
+    (the window reaches back to it, at most HOLE_DAYS), but does not cause an ask on its own (a day the contract did
+    not settle would otherwise be asked for every hour). A name with fewer than MIN_OVERLAP saved days gets no window
+    (no_base).
     """
     path = ap.path_for(symbol)
     if not os.path.exists(path):
@@ -144,9 +165,11 @@ def plan(symbol, yesterday):
     last = max(saved)
     days = sorted(saved)
     reach = days[-MIN_OVERLAP]
-    # OVERLAP days back, or back to the MIN_OVERLAP-th latest saved day when the saved days are sparse, but never so far
-    # that the window cannot reach 30 days past the last saved one
-    start = max(min(_day(last, -OVERLAP), reach), _day(last, -(SPAN - 30)))
+    # rows refill_panel_xs added behind the last funding day: without them in the window they would stay empty for good
+    hole = frame.loc[~has & (frame["date"] < last) & (frame["date"] >= _day(last, -HOLE_DAYS)), "date"].min()
+    # OVERLAP days back, or back to the MIN_OVERLAP-th latest saved day when the saved days are sparse, or to the
+    # oldest such row, but never so far that the window cannot reach 30 days past the last saved one
+    start = max(min(_day(last, -OVERLAP), reach, last if pd.isna(hole) else hole), _day(last, -(SPAN - 30)))
     end = min(yesterday, _day(start, SPAN - 1))
     need = frame.loc[~has & (frame["date"] > last) & (frame["date"] <= end), "date"].tolist()
     if not need:
@@ -155,17 +178,18 @@ def plan(symbol, yesterday):
 
 
 def fetch_prints(symbol, start, end, getter):
-    """(settlements, newest stamp seen) from start 00:00 UTC through the last millisecond of the day after end.
+    """(settlements, newest stamp seen, days with a blank rate) from start 00:00 UTC through the last millisecond of
+    the day after end.
 
     Paged forward by startTime: the endpoint answers the oldest rows from startTime first. The day after end is
     asked for so that end itself can be shown whole (whole_through). Paging stops on an empty page, a page shorter
     than PAGE_MIN, a page that reaches the end, or after MAX_PAGES; whatever stopped it, only the days before the
-    newest settlement's day are used. A blank rate is left out of the sums (a blank is not a zero), as funding_sum
-    leaves it out, but its stamp still counts as seen. A body that is not a list of settlements is refused: it is not
-    something to sum.
+    newest settlement's day are used. A blank rate is left out of the settlements (a blank is not a zero), as
+    funding_sum leaves it out, but its stamp still counts as seen and its day is returned: that day's sum would miss
+    one. A body that is not a list of settlements is refused: it is not something to sum.
     """
     lo, hi = _ms(start), _ms(_day(end, 1)) + DAY_MS - 1
-    prints, newest = [], None
+    prints, newest, blank = [], None, set()
     for _page in range(MAX_PAGES):
         url = f"{URL}?symbol={quote(symbol, safe='')}&startTime={lo}&endTime={hi}&limit={LIMIT}"
         rows = json.loads(getter(url, timeout=30))
@@ -182,14 +206,29 @@ def fetch_prints(symbol, start, end, getter):
             if not lo <= stamp <= hi:
                 continue
             stamps.append(stamp)
-            if value is not None:
+            if value is None:
+                blank.add(_utc_day(stamp))
+            else:
                 prints.append((stamp, value))
         if stamps:
             newest = max(stamps) if newest is None else max(newest, max(stamps))
         if len(rows) < PAGE_MIN or not stamps or max(stamps) >= hi:
             break
         lo = max(stamps) + 1
-    return prints, newest
+    return prints, newest, blank
+
+
+def day_sums(prints, blank):
+    """{day: funding_rate, funding_count, funding_interval_hours} for the days without a blank rate.
+
+    The interval is the smallest gap between the day's own settlements, so the days before a contract moved from 8 to
+    4 hours keep 8; a day with one settlement takes the window's."""
+    window = _hours(prints, 8)
+    by_day = {}
+    for stamp, rate in prints:
+        by_day.setdefault(_utc_day(stamp), []).append((stamp, rate))
+    return {day: {**got, "funding_interval_hours": _hours(by_day[day], window)}
+            for day, got in sum_funding(prints, window).items() if day not in blank}
 
 
 def whole_through(newest):
@@ -199,7 +238,7 @@ def whole_through(newest):
     day before the newest settlement's day came back whole."""
     if newest is None:
         return None
-    return _day(datetime.fromtimestamp(newest / 1000, timezone.utc).strftime("%Y-%m-%d"), -1)
+    return _day(_utc_day(newest), -1)
 
 
 def _agrees(a, b):
@@ -222,12 +261,13 @@ def check_page(sums, saved, start, end):
     return both, differ
 
 
-def write_funding(path, sums, yesterday):
+def write_funding(path, sums, yesterday, filled):
     """Put each day's sum into the row of that date whose funding_rate is empty. Returns the dates written.
 
     The file is read again here, after the call, so a row added since the plan is seen and nothing else in the
     file changes: no row is added or dropped, no filled cell is replaced, and funding_count and
-    funding_interval_hours are set only where they are empty too.
+    funding_interval_hours are set only where they are empty too. The dates go into filled first (note_filled): a run
+    that ends in between leaves a noted cell empty, never a filled cell unnoted.
     """
     frame = read_frame(path)
     for col in COLUMNS:
@@ -236,6 +276,7 @@ def write_funding(path, sums, yesterday):
     rows = frame.index[frame["funding_rate"].isna() & frame["date"].isin(sums) & (frame["date"] <= yesterday)]
     if not len(rows):
         return []
+    note_filled(filled, os.path.basename(path), frame.loc[rows, "date"])
     for i in rows:
         got = sums[frame.at[i, "date"]]
         for col in COLUMNS:
@@ -245,18 +286,45 @@ def write_funding(path, sums, yesterday):
     return sorted(frame.loc[rows, "date"])
 
 
-def load_refused(path=None):
-    """Names a guard refused that no run has passed since, as {symbol: {"why", "since"}}; {} when none or unreadable."""
+def load_filled():
+    """{panel file name: the dates up to FUND_CUT_DATE this job filled}; {} before the first fill. A file that cannot be
+    read ends the run: writing on would lose which cells the board's past weeks must not read."""
     try:
-        with open(path or REFUSED_STATE) as fh:
+        with open(FUND_FILLED) as fh:
+            return dict(json.load(fh))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, TypeError) as exc:
+        raise SystemExit(f"panel_xs_funding: ops/panel_xs_funding_filled.json unreadable ({type(exc).__name__}), "
+                         "nothing asked or written")
+
+
+def note_filled(filled, name, dates):
+    """Add the dates up to FUND_CUT_DATE to the panel file's entry in FUND_FILLED. Raises OSError when it cannot be
+    written, so the cells are not filled either."""
+    had = filled.get(name, [])
+    got = sorted({*had, *(d for d in dates if d <= FUND_CUT_DATE)})
+    if got != had:
+        save_state(FUND_FILLED, {**filled, name: got})
+        filled[name] = got
+
+
+def load_state(path, kind):
+    """The {symbol: value} state file's entries whose value is a kind; {} when there is none or it is unreadable."""
+    try:
+        with open(path) as fh:
             got = json.load(fh)
     except (OSError, ValueError):
         return {}
-    return {s: v for s, v in got.items() if isinstance(v, dict)} if isinstance(got, dict) else {}
+    return {s: v for s, v in got.items() if isinstance(v, kind)} if isinstance(got, dict) else {}
 
 
-def save_refused(standing, path=None):
-    path = path or REFUSED_STATE
+def load_refused():
+    """Names refused that no run has passed since, as {symbol: {"why", "since"}}."""
+    return load_state(REFUSED_STATE, dict)
+
+
+def save_state(path, standing):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w") as fh:
@@ -298,7 +366,10 @@ def run(getter=None, today=None, max_seconds=None, dry_run=False, clock=None):
             plans.append(p)
     no_file = [p["symbol"] for p in plans if p.get("skip") == "no file"]
     no_base = {p["symbol"]: p["detail"] for p in plans if p.get("skip") == "no_base"}
-    todo = sorted((p for p in plans if not p.get("skip")), key=lambda p: -p["vol30"])
+    fails_before = load_state(FAILING_STATE, int)
+    # names whose call keeps failing go last: in volume order alone, three of them ended every run before the rest
+    todo = sorted((p for p in plans if not p.get("skip")),
+                  key=lambda p: (fails_before.get(p["symbol"], 0), -p["vol30"]))
     out = {"date": today.isoformat(), "yesterday": yesterday, "live_names": len(names), "current": current,
            "to_ask": len(todo), "no_file": len(no_file), "no_base": no_base, "unreadable": unreadable,
            "written": {}, "refused": {}, "failed": {}, "kept": {}, "no_settlement": {}, "asked": 0, "stopped": None,
@@ -307,7 +378,8 @@ def run(getter=None, today=None, max_seconds=None, dry_run=False, clock=None):
         out["would_ask"] = [f"{p['symbol']} {p['start']}..{p['end']} ({len(p['need'])} rows)" for p in todo[:40]]
         out["left"] = len(todo)
         return out
-    earlier, passed = load_refused(), set()
+    earlier, passed, filled = load_refused(), set(), load_filled()
+    fails = {p["symbol"]: fails_before[p["symbol"]] for p in todo if p["symbol"] in fails_before}
     pending, in_row, started, done = [], 0, clock(), 0
     try:
         for p in todo:
@@ -317,9 +389,9 @@ def run(getter=None, today=None, max_seconds=None, dry_run=False, clock=None):
             symbol = p["symbol"]
             out["asked"] += 1  # names asked; a name far behind on hourly settlements may take a second page
             try:
-                prints, newest = fetch_prints(symbol, p["start"], p["end"], getter)
+                prints, newest, blank = fetch_prints(symbol, p["start"], p["end"], getter)
                 through = whole_through(newest)  # a day after it may be a part day: it is never summed
-                sums = {d: v for d, v in sum_funding(prints, _hours(prints, 8)).items()
+                sums = {d: v for d, v in day_sums(prints, blank).items()
                         if through and p["start"] <= d <= min(p["end"], through)}
                 _both, differ = check_page(sums, p["saved"], p["start"], p["end"])
             except BudgetStop as exc:
@@ -328,9 +400,15 @@ def run(getter=None, today=None, max_seconds=None, dry_run=False, clock=None):
             except Refused as exc:
                 out["refused"][symbol] = str(exc)[:200]
                 in_row, done = 0, done + 1
+                fails.pop(symbol, None)
                 continue
             except Exception as exc:  # noqa: BLE001 - one failed call is that name's, until BREAK_AFTER in a row
-                out["failed"][symbol] = f"{type(exc).__name__}: {exc}"[:160]
+                fails[symbol] = fails.get(symbol, 0) + 1
+                if fails[symbol] >= STUCK_AFTER:  # one name's fault, not an outage: those spread over the names
+                    out["refused"][symbol] = (f"the call failed on {fails[symbol]} runs in a row, last "
+                                              f"{type(exc).__name__}: {exc}")[:200]
+                else:
+                    out["failed"][symbol] = f"{type(exc).__name__}: {exc}"[:160]
                 in_row, done = in_row + 1, done + 1
                 if in_row >= BREAK_AFTER:
                     # a timeout, a 5xx or an IP ban fails every name alike; asking the rest would extend a ban
@@ -338,11 +416,12 @@ def run(getter=None, today=None, max_seconds=None, dry_run=False, clock=None):
                     break
                 continue
             in_row, done = 0, done + 1
+            fails.pop(symbol, None)
             passed.add(symbol)  # the page passed the guard: a refusal of this name from an earlier run is over
             if differ:  # inside the share the guard allows: the saved value stays, and the day is named
                 out["kept"][symbol] = differ[:5]
             try:
-                wrote = write_funding(p["path"], sums, yesterday)
+                wrote = write_funding(p["path"], sums, yesterday, filled)
             except (ValueError, OSError) as exc:
                 out["failed"][symbol] = f"not written: {type(exc).__name__}: {exc}"[:160]
                 continue
@@ -367,9 +446,11 @@ def run(getter=None, today=None, max_seconds=None, dry_run=False, clock=None):
         except RuntimeError as exc:  # the files are written; only their manifest entries are missing
             out["declare_error"] = out["declare_error"] or str(exc)[:200]
         out["standing"] = still_refused(earlier, todo, passed, out["refused"], out["date"])
-        if out["standing"] != earlier:
+        for path, was, now in ((REFUSED_STATE, earlier, out["standing"]), (FAILING_STATE, fails_before, fails)):
+            if now == was:
+                continue
             try:
-                save_refused(out["standing"])
+                save_state(path, now)
             except OSError as exc:  # this run's exit still says what stands; the next run reads the old file
                 out["state_error"] = f"{type(exc).__name__}: {exc}"[:160]
     return out

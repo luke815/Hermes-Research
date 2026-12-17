@@ -229,9 +229,10 @@ rewrites the same files with no lock between them.
 ## data/panel_xs funding
 The scheduler runs scripts/panel_xs_funding.py every hour at :35 for at most 7 minutes (since 2026-12-17; before, no
 committed writer extended funding_rate on the panel after the A1 swap of 2026-11-20). It writes the day's funding sum
-into rows that have the date and no funding yet, never into a filled cell and never a new row, whole days only, most
-liquid names first, and is idle once each live file's funding reaches yesterday. It waits (exit 75, a WAITING line)
-for panel_append's day, as the refill does. Lines to read:
+into rows that have the date and no funding yet, never into a filled cell and never a new row, whole days only (a day
+with a blank rate is not whole), most liquid names first, names whose call failed on the last runs after them, and is
+idle once each live file's funding reaches yesterday. It waits (exit 75, a WAITING line) for panel_append's day, as the
+refill does. Lines to read:
 - `SUMMARY panel_xs_funding <day>: ... written (... days, newest <day>), ... current, ... refused, ...`: the run.
   `left for the next run` above 0 with exit 75 is the 7-minute budget; the next hour goes on.
 - `REFUSED panel_xs_funding <SYMBOL>: <reason>, nothing written` (exit 3): the vendor's sums did not match the saved
@@ -239,7 +240,12 @@ for panel_append's day, as the refill does. Lines to read:
   file: the owner decides.
 - `REFUSED panel_xs_funding: N name(s) still refused since <date>, ...` (exit 3): a refusal from an earlier run that
   this run did not pass (it waited, or stopped before the name). It stands in ops/panel_xs_funding_refused.json until a
-  run asks the name again and its page passes, so the health line stays one standing line. Do not edit that file.
+  run asks the name again and its page passes. Do not edit that file.
+- `REFUSED panel_xs_funding <SYMBOL>: the call failed on N runs in a row, last <error>` (exit 3): every call for that
+  one name has failed for about a day (24 runs), as for a symbol delisted since data/universe.csv was built. The other
+  names are not held up. Post the line.
+- The health check posts `panel_xs_funding: <SYMBOL> refused since <date>: <reason>` once for each of these names, so a
+  second one is a new line while the first stands.
 - `without saved funding` counts live files with fewer than 5 funding days to check a page against (a new listing, or
   a file whose funding column A1 removed). On the board their rows have fund_pct null, and fund_note says why: `no
   funding on file`, `funding stale since <date>`, or `funding history too short for the percentile`.
@@ -249,5 +255,8 @@ write oi_usd. Feeding OI is still open (the owner's call: it switches on the $20
 `oi_usd` figures as they are, whatever they show.
 
 The long/short board reads funding only when the reading is at most 3 days old (owner decision 2026-12-17), from the
-next week's basket on; past weeks in the ledger and in the history keep the reading they had. Its
+next week's basket on; past weeks in the ledger and in the history keep the reading they had. For that the job notes
+every cell it fills up to 2026-12-17 in ops/panel_xs_funding_filled.json (box-local) and the board leaves those cells
+out of the past weeks (`history.past_funding` in its key says how many, and an `error` there means past weeks may have
+moved: post it). Never delete or edit that file. The board's
 `FUND-STALE ls_board` line says how many names had none on the day and which decile names were left unfiltered.

@@ -23,8 +23,9 @@ Rule (fixed before any number was computed, see the pre-registration):
   history    every Monday with 365 days behind it: top minus bottom decile forward 7-day relative return, filtered and
              unfiltered, train <= 2024-06-30 / validation 2024-07-01..2025-12-31 / test 2026, weekly rows so the t is
              on non-overlapping observations. Each Monday uses the funding filter in force that week: the reading of
-             any age up to 2026-12-17, the 3-day cut after it (past weeks unchanged); history.cut_every_week has the
-             same weeks with the cut on every Monday
+             any age up to 2026-12-17, the 3-day cut after it (past weeks unchanged), and those past weeks read the
+             funding that was on file then, without the cells panel_xs_funding.py filled later (FUND_FILLED);
+             history.cut_every_week has the same weeks with the cut on every Monday
 
 Usage: python scripts/alt_ls_board.py [--mode xs|dashboard] [--asof YYYY-MM-DD]
   xs         Hermes's point-in-time panel (data/panel_xs/<venue>_<SYMBOL>USDT.csv with date, close, funding_rate, ...)
@@ -69,6 +70,10 @@ HOLD = 7
 # lists they were written with, and history keeps the old reading on Mondays up to FUND_CUT_DATE.
 FUND_MAX_AGE_DAYS = 3
 FUND_CUT_DATE = "2026-12-17"  # the decision: lists of Mondays after it use the cut; earlier weeks stay as they were
+# {panel file name: dates up to FUND_CUT_DATE that scripts/panel_xs_funding.py filled after the decision}, written by it
+# before it fills a cell; box state, gitignored, beside the panel it describes. frozen_funding empties those cells again
+# for the past weeks, or the fill would give them fresh readings and move their baskets, carry and the published record
+FUND_FILLED = os.path.join(ROOT, "ops", "panel_xs_funding_filled.json")
 FUND_RULE = f"max_age_{FUND_MAX_AGE_DAYS}d"  # the ledger's fund_rule on rows listed under the cut; empty before it
 RULE_CHANGES = [{
     "date": FUND_CUT_DATE, "rule": FUND_RULE,
@@ -166,6 +171,32 @@ def funding_per_day(fund, mode):
     if med > 0.002:
         return fund / 100, f"xs daily sum read as percent (median {med:.4f}), divided by 100"
     return fund, f"xs daily sum of settlements as a fraction (median {med:.6f})"
+
+
+def frozen_funding(fund, files):
+    """(funding as it was on file at the 2026-12-17 decision, how many filled cells that hides, why not or None).
+
+    files are the panel files load_xs read. Without FUND_FILLED nothing has been filled and fund is returned as it is;
+    one that cannot be read returns fund too, and the reason goes on the board: past weeks may then have moved."""
+    try:
+        with open(FUND_FILLED) as fh:
+            filled = json.load(fh)
+        hidden = {}
+        for rel in files:
+            name = os.path.basename(rel)
+            sym = re.sub(r"(-USDT-SWAP|-USDT|USDT)$", "", name[:-4].split("_", 1)[-1])  # load_xs's name for it
+            if filled.get(name) and sym in fund.columns:
+                hidden[sym] = fund.index.isin(pd.to_datetime(filled[name]))
+    except FileNotFoundError:
+        return fund, 0, None
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        why = f"ops/{os.path.basename(FUND_FILLED)} unreadable ({type(exc).__name__}): past weeks may have moved"
+        return fund, 0, why
+    frozen, cells = fund.copy(), 0
+    for sym, rows in hidden.items():
+        cells += int(frozen.loc[rows, sym].notna().sum())
+        frozen.loc[rows, sym] = np.nan
+    return frozen, cells, None
 
 
 def pct_rank_last(s, window=365, min_periods=180):
@@ -303,7 +334,7 @@ def nw_t(x):
     return float(m / np.sqrt(var / n)) if var > 0 else None
 
 
-def history(closes, fund, oi, btc, liquid=None):
+def history(closes, fund, oi, btc, liquid=None, frozen=None):
     """Weekly top-minus-bottom decile spreads, filtered and unfiltered, net of costs and carry.
 
     Each Monday uses the funding filter in force that week. Owner decision 2026-12-17: the cut applies from the next
@@ -311,21 +342,29 @@ def history(closes, fund, oi, btc, liquid=None):
     age, as the code did then, and a later one reads a reading at most FUND_MAX_AGE_DAYS old. cut_every_week sums the
     same weeks with the cut on every Monday and names the weeks whose baskets it changes, so what the cut would have
     done to the record is on the board too.
+
+    frozen is fund without the cells filled after the decision (frozen_funding). A Monday up to FUND_CUT_DATE reads it
+    for both filters, and for its carry when its exit close was in by then too; the week of 2026-12-14, still open at
+    the decision, keeps its basket's reading and is charged the funding it settled.
     """
+    frozen = fund if frozen is None else frozen
+    cut_date = pd.Timestamp(FUND_CUT_DATE)
     mondays = [t for t in closes.index if t.weekday() == 0]
     rows = []
     for t in mondays:
         if (t - closes.index[0]).days < 365:
             continue
-        sig = signals_at(closes, fund, oi, btc, t, liquid)
+        past = t <= cut_date
+        sig = signals_at(closes, frozen if past else fund, oi, btc, t, liquid)
         if sig is None or len(sig) < 6:
             continue
+        paid = frozen if t + pd.Timedelta(days=1 + HOLD) <= cut_date else fund
         rel = forward_rel(closes, btc, t)
         if rel is None:
             continue
         cut_longs, cut_shorts, top, bottom = select(sig)
         longs, shorts = cut_longs, cut_shorts
-        if "fund_pct_any" in sig and t.date().isoformat() <= FUND_CUT_DATE:  # a past week keeps the reading it had
+        if "fund_pct_any" in sig and past:  # a past week keeps the reading it had
             longs, shorts, _, _ = select(sig.assign(fund_pct=sig["fund_pct_any"]))
         def basket(names, side):
             if not len(names):
@@ -333,11 +372,11 @@ def history(closes, fund, oi, btc, liquid=None):
             r = rel.reindex(names.index).dropna()
             if not len(r):
                 return np.nan
-            c = carry(fund, t, list(r.index))
+            c = carry(paid, t, list(r.index))
             gross = r.mean() * side
             return float(gross - COST_RT - (c.mean() * side))
         uni = rel.reindex(sig.index).dropna()
-        uc = float(carry(fund, t, list(uni.index)).mean()) if len(uni) else np.nan
+        uc = float(carry(paid, t, list(uni.index)).mean()) if len(uni) else np.nan
         long, short = basket(longs, 1), basket(shorts, -1)
         changed = set(longs.index) != set(cut_longs.index) or set(shorts.index) != set(cut_shorts.index)
         rows.append({"week": t.date().isoformat(), "n": len(sig), "long_raw": basket(top, 1), "short_raw": basket(bottom, -1),
@@ -354,8 +393,9 @@ def history(closes, fund, oi, btc, liquid=None):
     out = {"weeks": int(len(h)), "first_week": h["week"].iloc[0], "last_week": h["week"].iloc[-1], "periods": {},
            "fund_rule": (f"each Monday uses the funding filter in force that week: the reading of any age up to "
                          f"{FUND_CUT_DATE}, a reading at most {FUND_MAX_AGE_DAYS} days old after it (owner decision "
-                         "2026-12-17: past weeks unchanged); a name without a reading the week's rule accepts is not "
-                         "filtered that week")}
+                         "2026-12-17: past weeks unchanged, so they read the funding on file at the decision, and a "
+                         "day that had none counts as no carry); a name without a reading the week's rule accepts is "
+                         "not filtered that week")}
     changed = h[h["changed"]]
     cut = {"text": (f"the same weeks with the {FUND_MAX_AGE_DAYS}-day funding cut on every Monday; the baskets differ "
                     "only in the weeks named"),
@@ -570,7 +610,9 @@ def main():
     asof = pd.Timestamp(a.asof) if a.asof else closes.index[-1]
     sig = signals_at(closes, fund, oi, btc, asof, liquid)
     longs, shorts, top, bottom = select(sig)
-    hist = history(closes, fund, oi, btc, liquid)
+    frozen, hidden, frozen_error = frozen_funding(fund, inputs) if a.mode == "xs" else (fund, 0, None)
+    hist = history(closes, fund, oi, btc, liquid, frozen)
+    hist["past_funding"] = {"filled_cells_hidden": hidden, "error": frozen_error}
     last_monday = max([t for t in closes.index if t.weekday() == 0 and t <= asof])
     sig_m = signals_at(closes, fund, oi, btc, last_monday, liquid)
     lm_longs, lm_shorts, _, _ = select(sig_m)
