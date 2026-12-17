@@ -1,4 +1,12 @@
 
+## 2026-12-17, three notices posted
+
+Risk card: computed once a day by scripts/build_risk.py, its only writer. vol_scalar shows the scalar the dial used; the dial is unchanged. The inputs are for the card's own date. OI-weighted funding, funding percentile and basis percentile are dated and marked stale when their source lags. The paper track keeps its 2026-11-20 start. A 365-day dial and state series is added. Not computed, so no rule can use them: breadth, OI flush, the liquidation cascade, the alt-basket drop cut, the vol-expanding check. State: risk_off_trend_down since 2026-11-12. The card stays provisional.
+
+Basis history: basis_btc and basis_eth for 2026-11-05..11-28 are restated from the OI-weighted tenor curve to the 90-day annualized basis averaged across venues, the same quantity as every day up to 2026-11-04. Per-day changes are in results/2026-12-17_l10_refresh.json. HUOBI stops after 2026-11-10. OI-weighted funding and realized vol are not restated.
+
+Digest and backlog: the digest's FAIL lines from 2026-12-08 to 2026-12-17 were a check bug; it now reads the recover record. Its book paper return of -37.01 is withdrawn. N0b, N4, N5, N6 and N9 are closed by the owner; N7 is Insufficient 2026-12-16 by PREREG_RA's episode rules, no cell scored. The long/short ledger freezes each week's list at its first write.
+
 ## 2026-12-17, N0e still filling, N0b posted again
 
 N0e dry-run: 892 live names, 57 files with holes, 113 holes, 455 days missing, known_no_bar 0. The :25 slot is filling them (results/2026-12-17_refill_panel_xs.json, stopped on its time budget, failed 0). N0b: box_report exit 0 at commit 1d848c2, 347 lines, posted in this delivery; done_check refuses a post-only item.
