@@ -30,7 +30,7 @@ import numpy as np
 import pandas as pd
 
 from regime_tester import ls_core as ls
-from regime_tester.panel_long import life_id, shift
+from regime_tester.panel_long import SPLIT_DAYS, life_id, shift
 
 ALT_LS, THREE, FUNDING = "ALT_LS", "LS2_THREE", "LS2_FUNDING"
 BOOKS = {THREE: "three", FUNDING: "funding"}  # the LS2 books' ids in its score record and its ledger, in §15's order
@@ -146,9 +146,11 @@ def freeze(bars, t, rule, rows, config, epoch, frozen_at, verdict=None, late=fro
 
     rows     the list: symbol, side, listed_at, and rs30 (ALT_LS) or rank (LS2) for the reason shown
     late     alt_ls_board.LATE: (week, side, symbol) known to have been added after the entry close
-    Reads nothing dated after t. One side without a name leaves the book empty, as §8 keeps the sides equal.
+    Reads nothing dated after t. One side without a name leaves the book empty, as §8 keeps the sides equal. lost names the
+    coins that only missing bars kept out (lost_to_holes): a list that is thin for that reason says so, for good.
     """
     entry, table = shift(t, 1), ls.risk(bars, t)
+    lost, _ = lost_to_holes(bars, t)
     sides, dropped, seen, places = {"long": [], "short": []}, [], set(), _places(bars, t, table.index)
     for row in rows:
         name, column = plain(row["symbol"]), ls.contract(bars, row["symbol"], t)
@@ -158,7 +160,7 @@ def freeze(bars, t, rule, rows, config, epoch, frozen_at, verdict=None, late=fro
         elif (row.get("listed_at") or "")[:10] > entry:
             why = f"listed on {say_day(row['listed_at'][:10])}, after the entry day"
         elif column is None or column not in table.index:
-            why = _not_tradeable(bars, column, t)
+            why = next((one["reason"] for one in lost if one["symbol"] == name), None) or _not_tradeable(bars, column, t)
         elif column in seen:
             why = "on the list twice"
         if why:
@@ -178,8 +180,78 @@ def freeze(bars, t, rule, rows, config, epoch, frozen_at, verdict=None, late=fro
              **{k: float(table.at[p["contract"], k]) for k in ("beta", "gamma", "s")}} for side in sides.values() for p in side]
     return {"schema": 1, "week": t, "entry_date": entry, "exit_date": shift(t, ls.WEEK + 1),
             "frozen_at": f"{frozen_at:%Y-%m-%dT%H:%M:%SZ}", "epoch": epoch, "rule": rule, "verdict": verdict,
-            "config": dict(config), "listed": len(rows), "positions": held, "hedge_pct": h, "dropped": dropped,
+            "config": dict(config), "listed": len(rows), "positions": held, "hedge_pct": h, "dropped": dropped, "lost": lost,
             "tradeable": {c: {"beta": float(row.beta), "adv": float(row.adv)} for c, row in table.iterrows()}}
+
+
+def lost_to_holes(bars, t):
+    """([{"symbol", "reason"}] of the coins that missing daily bars alone keep off the list of Monday t, how many would be
+    tradeable with them).
+
+    §4 is asked a second time as if every day without a bar had had one, at the last close and the coin's median volume. A day
+    that the panel lacks makes a coin look untraded, and SPLIT_DAYS of them in a row start its life anew, so that it lacks the
+    120 days of age for the next 120: the box was down from 2026-11-29 to 2026-12-08 and every file came back without a week.
+    Looked at are the coins with a bar of t. One without had none to be found by then (ls_core.day_on_file), so it did not
+    trade. A pause between a settlement and a relisting looks the same as a hole, and is counted as one.
+    """
+    end = bars.close.index.get_loc(pd.Timestamp(t))
+    start = max(0, end - ls.MIN_AGE - ls.WINDOW)
+    index, lives = bars.close.index[start:end + 1], {}
+    parts = {k: getattr(bars, k).to_numpy(dtype=float)[start:end + 1]
+             for k in ("close", "high", "low", "volume_usd", "funding")}
+    has = ~np.isnan(parts["close"])
+    for at, column in enumerate(bars.close.columns):
+        if has[:, at].any():
+            symbol, _, life = column.partition("__life")
+            lives.setdefault(symbol, []).append((int(life or 1), at))
+    names = [symbol for symbol, found in sorted(lives.items()) if has[-1, max(found)[1]]]
+    made = {k: np.full((len(index), len(names)), np.nan) for k in parts}
+    missing = np.zeros((len(index), len(names)), dtype=bool)
+    for n, symbol in enumerate(names):
+        first = len(index) + SPLIT_DAYS
+        for _, at in sorted(lives[symbol], reverse=True):
+            on = np.flatnonzero(has[:, at])
+            if first - on[-1] - 1 < SPLIT_DAYS:
+                break  # the price ended that life, and no hole
+            for k in made:
+                made[k][on, n] = parts[k][on, at]
+            first = on[0]
+        missing[first:, n] = np.isnan(made["close"][first:, n])
+        if missing[:, n].any():
+            volume = made["volume_usd"][-ls.ADV_DAYS:, n]
+            made["volume_usd"][missing[:, n], n] = np.nanmedian(volume) if (volume >= 0).any() else np.nan
+    frames = {k: pd.DataFrame(v, index=index, columns=names) for k, v in made.items()}
+    whole = ls.Bars(frames["close"].ffill(), frames["high"], frames["low"], frames["volume_usd"], frames["funding"],
+                    bars.btc_close[index], bars.btc_funding[index])
+    would, now = ls.tradeable(whole, t), {c.split("__life")[0] for c in ls.tradeable(bars, t)}
+    lost = []
+    for symbol in would:
+        if symbol not in now:
+            gone = [str(d.date()) for d in index[missing[:, names.index(symbol)]]]
+            lost.append({"symbol": plain(symbol), "reason": (
+                f"its daily bar of {gone[0]} is not on file" if len(gone) == 1 else
+                f"{len(gone)} of its daily bars are not on file, the first of {gone[0]} and the last of {gone[-1]}")})
+    return lost, len(would)
+
+
+def list_waits_for(bars, t, now, done=""):
+    """What Monday's list waits for, in words, or None: what ls_core.list_waits_for says of all contracts, and then, with its
+    bounds and its hour, of the coins a list can have. Those are a fifth of the contracts, and a hole in half of them alone
+    would pass as a tenth."""
+    short = ls.list_waits_for(bars, t, now, done)
+    if short:
+        return short
+    lost, of = lost_to_holes(bars, t)
+    late = now >= midnight(shift(t, 1)) + timedelta(hours=ls.MAKE_DO_HOUR)
+    if of - len(lost) < (ls.MAKE_DO_SHARE if late else ls.READY_SHARE) * of:
+        return f"{len(lost)} of {of} coins are kept off the list of {t} by missing daily bars alone: {some(lost)}"
+    return None
+
+
+def some(rows, most=10):
+    """The symbols of some rows, the first few by name."""
+    names = [row["symbol"] for row in rows]
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
 
 
 def plain(symbol):
@@ -418,6 +490,11 @@ class Desk:
     def open(self):
         """The Targets held after the last booked close, or None."""
         return self.weeks[self.last["week"]] if self.nav and self.last["week"] else None
+
+    def owner(self):
+        """The newest Targets of the epoch booked last: the held ones, or those the record is of while nothing is held."""
+        return next((t for _, t in sorted(self.weeks.items(), reverse=True)
+                     if t.epoch == self.last["epoch"] and t.entry <= self.last["date"]), None) if self.nav else None
 
     def rows(self, week, date=None):
         return [r for r in self.positions if r["week"] == week and date in (None, r["date"])]
@@ -756,8 +833,15 @@ WAITING = "No book yet. The first list is sized on Tuesday morning and entered a
 BETWEEN = "No book. The next list is sized on Tuesday morning and entered at Tuesday's close."
 HEADLINES = {"failed_history": "This rule failed its history test.", "not_proven": "This rule is not proven.",
              "on_trial": "This rule passed its history test and is on trial.",
-             "confirmed": "This rule passed its history test and its live test."}
+             "confirmed": "This rule passed its live test."}  # of its history test, headline() says what there is to say
 PERIODS = {"train": "to Jun 2024", "validation": "Jul 2024 to Dec 2025", "test": "2026"}  # the board's names and the page's
+
+
+def headline(tag, verdict=None):
+    """The sentence of a label. A live record does not turn a NOT PROVEN of the history test into a pass, so it stands there."""
+    if tag == "confirmed" and verdict == "NOT PROVEN":
+        return f"{HEADLINES[tag]} Its history test left it NOT PROVEN."
+    return HEADLINES.get(tag)
 
 
 def history(rule, board=None, record=None):
@@ -836,20 +920,26 @@ def page(desk, bars, now, rule, verdict=None, config=None, past=None, notes=()):
     rule, verdict   choose_rule()'s answer for now, and verdicts() or None
     config          ops/desk.json, or None when it cannot be used
     past            history() of the rule shown, as a function of the rule
+
+    rule, label, headline, history, epoch, live, nav and weeks speak of one record: the held book's, or that of the epoch
+    booked last while none is held. planned is the list that comes next, and names its own rule, label and epoch, because
+    after a missed week that can be another one's. Flat for good, with both books failed, the key names no rule at the top,
+    and live still says whose record it counts.
     """
     last, held = desk.last, desk.open()
     newest = max((t.config["epoch"] for t in desk.weeks.values()), default=1)
     stop = desk.stop() if desk.held_back(config["epoch"] if config else newest) else None
     coming = None if stop else _coming(desk)
-    shown = held or coming
-    show = shown.rule if shown else last["rule"] if stop else rule
+    shown, owner = held or coming, desk.owner() or coming
+    none = last is not None and not shown and not stop and config is not None and rule is None  # §15: both books failed
+    show = None if none else owner.rule if owner else rule
     epoch = last["epoch"] if last else coming.epoch if coming else config["epoch"] if config else newest
     nav, weeks = [row for row in desk.nav if row["epoch"] == epoch], desk.results(epoch)
     idle = [row for row in nav if weekday(row["date"]) == 1 and not row["week"] and row["status"] in ("missed", "flat", "off")]
     live = live_record([w["pct"] for w in weeks if w["done"]])
     crossed = next((e for row in nav for e in row["event"].split() if e.endswith("_confirmed")), None)
-    judged = shown.verdict if shown else (verdict or {}).get(BOOKS.get(show))
-    tag = label(show, judged, crossed is not None and (shown is None or shown.epoch == epoch))
+    judged = owner.verdict if owner else (verdict or {}).get(BOOKS.get(show))
+    tag = label(show, judged, crossed is not None)
     status, text = _status(stop, held, coming, config, rule, verdict, last)
     week = shown.week if shown else shift(idle[-1]["date"], -1) if idle and status != "waiting" else None
 
@@ -871,7 +961,7 @@ def page(desk, bars, now, rule, verdict=None, config=None, past=None, notes=()):
         "schema": 1, "as_of": last["date"] if last else None, "written_at": f"{now:%Y-%m-%dT%H:%M:%SZ}",
         "status": status, "status_text": text, "epoch": epoch, "rule": show, "week": week,
         "entry_date": shown.entry if shown else None, "exit_date": leaving or (shown.exit if shown else None),
-        "label": tag, "headline": HEADLINES.get(tag),
+        "label": tag, "headline": headline(tag, judged),
         "history": past(show) if past else {"periods": [], "notes": []},
         "book": {"index": figure(last["index"]) if last else None,
                  **{f"{name}_pct": part["total"] for name, part in split.items()},
@@ -882,10 +972,11 @@ def page(desk, bars, now, rule, verdict=None, config=None, past=None, notes=()):
                      "btc_hedge_pct": figure(hedge_size) if last else None},
         "normal_week_pct": normal_week(bars, sizes, hedge_size, held.week, last["date"]) if sizes else None,
         "positions": [_position(desk, held, bars, r, ends) for r in coins],
-        "planned": _planned(held, coming, leaving, sizes, hedge_size),
+        "planned": {**_planned(held, coming, leaving, sizes, hedge_size), **_whose(coming, crossed is not None, epoch)},
         "attribution": split,
         "stress": stress([{"symbol": held.symbol(c), "size": v, "gamma": held.held[c]["gamma"]} for c, v in sizes.items()]),
-        "live": {"weeks": live["weeks"], "missed": sum(row["status"] == "missed" for row in idle),
+        "live": {"rule": last["rule"] if last else None, "epoch": last["epoch"] if last else None,
+                 "weeks": live["weeks"], "missed": sum(row["status"] == "missed" for row in idle),
                  **{k: figure(live[k]) for k in ("mean_pct", "mean_ex_best_pct", "t", "hit")},
                  "next_look": next(({"week": n, "bar": bar} for n, bar in LOOKS.items() if n > live["weeks"]), None),
                  "stopped": stop["date"] if stop else None},
@@ -895,7 +986,7 @@ def page(desk, bars, now, rule, verdict=None, config=None, past=None, notes=()):
                              "entry": price(r["entry"])} for r in coins]},
         "nav": {"date": [row["date"] for row in nav], "index": [figure(row["index"]) for row in nav]},
         "weeks": _week_list(weeks, idle),
-        "notes": [*notes, *_remarks(desk, held, coming, live, crossed, tag, stop, config)]}
+        "notes": [*notes, *_remarks(desk, held, coming, live, crossed, tag, stop, config, rule)]}
 
 
 def _coming(desk):
@@ -928,9 +1019,13 @@ def _status(stop, held, coming, config, rule, verdict, last):
     return "waiting", BETWEEN if last else WAITING
 
 
-def _remarks(desk, held, coming, live, crossed, tag, stop, config):
+def _remarks(desk, held, coming, live, crossed, tag, stop, config, rule):
     """What a reader of the page has to be told besides the numbers."""
-    out = []
+    out, booked = [], desk.last
+    for targets in (t for t in (held, coming) if t and t.got.get("lost")):
+        lost = targets.got["lost"]
+        out.append(f"{len(lost)} coin{'s' if len(lost) > 1 else ''} could not be on the list of {say_day(targets.week)}, because "
+                   f"daily bars are missing on file: {some(lost)}.")
     for r in desk.rows(held.week) if held else ():
         if r["settled_pct"]:
             out.append(f"{r['symbol']} stopped trading and left on {say_day(r['date'])} at its last traded close, charged "
@@ -941,6 +1036,11 @@ def _remarks(desk, held, coming, live, crossed, tag, stop, config):
     if coming and held and coming.epoch != held.epoch:
         out.append(f"A new epoch opens at the {say_day(coming.entry)} close: the book held now leaves in full, and the index "
                    "starts again at 100.")
+    elif coming and booked and not held and coming.epoch != booked["epoch"]:
+        out.append(f"A new epoch opens at the {say_day(coming.entry)} close, and the index starts again at 100. Until then the "
+                   f"record here is that of the epoch before{', under another rule' if coming.rule != booked['rule'] else ''}.")
+    elif booked and not coming and not stop and rule and rule != booked["rule"] and config["enabled"]:
+        out.append("The next list is made by another rule than the one on record here, and opens a new epoch at 100.")
     if crossed and tag == "failed_history":
         out.append(f"The live record crossed its bar at week {crossed[4:].split('_')[0]}. The label stays: this rule has "
                    "already failed its history test.")
@@ -987,11 +1087,20 @@ def _position(desk, held, bars, row, ends):
             "reason": held.held[c]["reason"], "exit_text": ends, "flags": flags}
 
 
+def _whose(coming, confirmed, epoch):
+    """Whose list planned shows, next to whose record the rest of the key is: None while no list is frozen."""
+    if not coming:
+        return {"week": None, "rule": None, "label": None, "epoch": None}
+    return {"week": coming.week, "rule": coming.rule, "epoch": coming.epoch,
+            "label": label(coming.rule, coming.verdict, confirmed and coming.epoch == epoch)}
+
+
 def _planned(held, coming, leaving, sizes, hedge_size):
     """The paper trades already fixed: from the freeze until the entry is booked, or the way out after a stop."""
-    dropped = [{"symbol": p["symbol"], "reason": p["reason"]} for p in (coming or held).got["dropped"]] if coming or held else []
+    dropped, lost = ([{"symbol": p["symbol"], "reason": p["reason"]} for p in (coming or held).got.get(k, [])]
+                     if coming or held else [] for k in ("dropped", "lost"))
     if not coming and not leaving:
-        return {"for_close": None, "trades": [], "dropped": dropped}
+        return {"for_close": None, "trades": [], "dropped": dropped, "lost": lost}
     was = {**{held.symbol(c): v for c, v in sizes.items()}, ls.BTC: hedge_size} if held else {}
     to = {**{coming.symbol(c): v for c, v in coming.w.items()}, ls.BTC: coming.h} if coming else {}
     # at a new epoch the old book leaves in full and the new one is entered from nothing, on an account of its own
@@ -999,4 +1108,4 @@ def _planned(held, coming, leaving, sizes, hedge_size):
     trades = [{"action": "buy" if b.get(s, 0.0) > a.get(s, 0.0) else "sell", "symbol": s, "from_pct": figure(a.get(s, 0.0)),
                "to_pct": figure(b.get(s, 0.0))}
               for a, b in steps for s in dict.fromkeys([*a, *b]) if b.get(s, 0.0) != a.get(s, 0.0)]
-    return {"for_close": coming.entry if coming else leaving, "trades": trades, "dropped": dropped}
+    return {"for_close": coming.entry if coming else leaving, "trades": trades, "dropped": dropped, "lost": lost}

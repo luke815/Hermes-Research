@@ -10,6 +10,7 @@ import contextlib
 import copy
 import csv
 import dataclasses
+import fcntl
 import functools
 import io
 import json
@@ -225,10 +226,71 @@ class Freeze(unittest.TestCase):
         day = (pd.Timestamp("2026-05-30"), "C001USDT")
         hole = changed(self.bars, close=lambda f: f.loc.__setitem__(day, np.nan))
         quiet = changed(self.bars, volume_usd=lambda f: f.loc.__setitem__(day, 0.0))
-        for got, want in ((hole, "daily bars it has to have are not on file"),
+        for got, want in ((hole, "its daily bar of 2026-05-30 is not on file"),
                           (quiet, "it did not trade on every day it has to have")):
             self.assertEqual(target(got, MONDAY, ["C001", "C002"], ["C003"]).got["dropped"],
                              [{"symbol": "C001", "side": "long", "reason": want}])
+
+    def test_coins_that_only_missing_bars_keep_out(self):
+        """The hole of 2026-11-29..12-05: seven days without a bar start a name's life anew, and §4 then calls it too young."""
+        frames = ("close", "high", "low", "volume_usd", "funding")
+
+        def without(got, names, first, last):
+            days = slice(pd.Timestamp(first), pd.Timestamp(last))
+            return changed(got, **dict.fromkeys(frames, lambda f: f.loc.__setitem__((days, names), np.nan)))
+
+        def through_files(got):  # load() numbers the lives, as on the box
+            box = Box(got)
+            self.addCleanup(shutil.rmtree, box.root)
+            return ls.load(box.root, {"exclude": {"BTC": "the hedge", "ETH": "a benchmark"}}, history=False, today="2026-06-02")
+        everyone = len(ls.tradeable(self.bars, MONDAY))
+        week = through_files(without(self.bars, ["C001USDT", "C004USDT"], "2026-05-14", "2026-05-20"))
+        self.assertIn("C001USDT__life2", week.close.columns)
+        self.assertEqual(len(ls.tradeable(week, MONDAY)), everyone - 2)
+        want = [{"symbol": c, "reason": "7 of its daily bars are not on file, the first of 2026-05-14 and the last of 2026-05-20"}
+                for c in ("C001", "C004")]
+        self.assertEqual(dk.lost_to_holes(week, MONDAY), (want, everyone))
+        made = target(week, MONDAY, ["C001", "C002"], ["C003"]).got
+        self.assertEqual((made["lost"], made["dropped"]), (want, [{"side": "long", **want[0]}]))
+        for names, first, last, lost in ((["C001USDT"], "2026-05-25", "2026-05-25", 0),  # it can lack two days of the month
+                                         (["C001USDT"], "2026-05-28", "2026-05-28", 1),  # and none of the last week
+                                         (["C001USDT"], "2026-05-14", "2026-05-19", 1),  # six days do not split a life: 24 of 30
+                                         (["C001USDT"], "2026-04-01", "2026-04-07", 1),  # seven do, long after
+                                         (["C001USDT"], MONDAY, MONDAY, 0),  # no bar of Monday by then: it did not trade
+                                         ([], MONDAY, MONDAY, 0)):
+            got = through_files(without(self.bars, names, first, last))
+            self.assertEqual([len(dk.lost_to_holes(got, MONDAY)[0]), dk.lost_to_holes(got, MONDAY)[1]],
+                             [lost, everyone - (first == MONDAY and len(names))], (names, first))
+        # what is really so is not called a hole: too young, untraded, a new unit, a volume below the floor
+        young = changed(self.bars, **dict.fromkeys(frames, lambda f: f.loc.__setitem__(
+            (slice(None, pd.Timestamp("2026-03-01")), "C001USDT"), np.nan)))
+        quiet = changed(self.bars, volume_usd=lambda f: f.loc.__setitem__((slice("2026-05-14", "2026-05-22"), "C001USDT"), 0.0))
+        unit = changed(self.bars, **dict.fromkeys(("close", "high", "low"), lambda f: f.loc.__setitem__(
+            (slice("2026-05-14", None), "C001USDT"), f.loc["2026-05-14":, "C001USDT"] * 1000)))
+        thin = without(changed(self.bars, volume_usd=lambda f: f.__setitem__("C001USDT", 1e6)), ["C001USDT"], "2026-05-28",
+                       "2026-05-28")
+        for got in (young, unit, thin):
+            got = through_files(got)
+            self.assertNotIn("C001USDT", [c.split("__life")[0] for c in ls.tradeable(got, MONDAY)])
+            self.assertEqual(dk.lost_to_holes(got, MONDAY), ([], everyone - 1))
+        self.assertEqual(dk.lost_to_holes(quiet, MONDAY), ([], everyone - 1))
+
+    def test_a_list_waits_for_the_coins_it_can_have(self):
+        """Most contracts are below the volume floor. The share that the core asks of all of them would let a hole in the few
+        that count pass: here 3 of 60 contracts, and 3 of the 12 that are tradeable."""
+        got = walk(72, 180, pd.Timestamp(MONDAY), seed=8, after=3)
+        small = list(got.close.columns[12:])
+        got = changed(got, volume_usd=lambda f: f.__setitem__(small, 1e6))
+        of, few = len(ls.tradeable(got, MONDAY)), ls.tradeable(got, MONDAY)[:3]
+        hole = changed(got, close=lambda f: f.loc.__setitem__((pd.Timestamp("2026-05-29"), few[:1]), np.nan))
+        self.assertIsNone(ls.list_waits_for(hole, MONDAY, at("2026-06-02", 8), MONDAY))
+        self.assertEqual(dk.list_waits_for(hole, MONDAY, at("2026-06-02", 8), MONDAY),
+                         f"1 of {of} coins are kept off the list of 2026-06-01 by missing daily bars alone: {few[0][:-4]}")
+        self.assertIsNone(dk.list_waits_for(hole, MONDAY, at("2026-06-02", 16), MONDAY))  # made on what there is, and it says so
+        self.assertIsNone(dk.list_waits_for(got, MONDAY, at("2026-06-02", 1), MONDAY))
+        hole = changed(got, close=lambda f: f.loc.__setitem__((pd.Timestamp("2026-05-29"), few), np.nan))
+        self.assertIn("missing daily bars alone", dk.list_waits_for(hole, MONDAY, at("2026-06-02", 23), MONDAY))
+        self.assertEqual(dk.some([{"symbol": f"A{n}"} for n in range(12)]), "A0, A1, A2, A3, A4, A5, A6, A7, A8, A9 and 2 more")
 
 
 class Fixture(unittest.TestCase):
@@ -934,10 +996,10 @@ class Box:
         return json.loads(self.read("dashboard/keys/desk.json"))
 
     def files(self):
-        """Every file of the root but the locks and the append's state, with its bytes."""
+        """Every file of the root but the locks, the append's state and the faults that stand (Standing), with its bytes."""
         names = [os.path.relpath(os.path.join(at_, f), self.root) for at_, _, files in os.walk(self.root) for f in files]
         return {name: self.read(name) for name in names
-                if not name.endswith(".lock") and "__pycache__" not in name and name != STATE}
+                if not name.endswith(".lock") and "__pycache__" not in name and name not in (STATE, dr.STANDING)}
 
 
 class Runner(unittest.TestCase):
@@ -1168,9 +1230,9 @@ class Runner(unittest.TestCase):
             days = slice(pd.Timestamp(first), pd.Timestamp(last))
             hole = lambda f: f.loc.__setitem__((days, names), np.nan)  # noqa: E731, B023
             self.box.panel(changed(self.bars, **dict.fromkeys(frames, hole)))
-            for hours in (2, 7, 23):
+            for hours, want in ((2, 75), (7, 75), (23, 2)):  # from 17:00 on it is told as a fault
                 code, said = self.box.run(at("2026-06-02", hours), done=last != MONDAY)
-                self.assertEqual((code, "WAIT " in said), (75, True), (first, last, said))
+                self.assertEqual((code, "WAIT " in said), (want, True), (first, last, said))
                 self.assertFalse(os.path.exists(os.path.join(self.box.root, "results", "desk_targets")))
             self.assertRegex(self.box.key()["notes"][0], "(is not complete on file|Days are missing from the bars of)")
         self.box.panel(self.bars)
@@ -1395,7 +1457,7 @@ class Runner(unittest.TestCase):
         for at_file in (1, 2, 3, 4, 5):  # trades have no new row, so: positions, nav, the page's key, and the list of the three
             calls.clear()
             with mock.patch.object(dr.os, "fsync", full):
-                code, said = self.box.run(at("2026-06-07"))
+                code, said = self.box.run(at("2026-06-07"), stand=mock.Mock())  # which has a test of its own
             if at_file <= 4:
                 self.assertEqual((code, said.startswith("DESK-REFUSED OSError"), len(calls)), (3, True, at_file), said)
                 self.assertEqual(self.box.files(), before)
@@ -1465,6 +1527,202 @@ class Runner(unittest.TestCase):
             self.box.write(name, text)
             self.assertEqual(self.box.run(at("2026-06-05"))[0], 0)
             self.assertEqual(self.box.files(), before, name)
+
+
+class Standing(unittest.TestCase):
+    """ops/desk_refused.json: what the health check posts once for an exit 2 or 3, however many hours it stands."""
+
+    def setUp(self):
+        self.box = Box(walk(12, 180, pd.Timestamp(MONDAY), seed=8, after=40))
+        self.addCleanup(shutil.rmtree, self.box.root)
+        self.box.list(MONDAY, ["C001", "C002", "C003"], ["C004", "C005", "C006"])
+
+    def stands(self):
+        path = os.path.join(self.box.root, "ops", "desk_refused.json")
+        if not os.path.exists(path):
+            return {}
+        with open(path, encoding="utf-8") as handle:
+            return {name: (row["since"], row["why"]) for name, row in json.load(handle).items()}
+
+    def test_each_fault_stands_under_its_name_from_its_first_day(self):
+        self.assertEqual((self.box.run(at("2026-06-02"))[0], self.stands()), (0, {}))
+        good = self.box.read("ops/desk.json").decode()
+        self.box.write("ops/desk.json", json.dumps({**CONFIG, "side_pct": 50}))
+        for now in (at("2026-06-03"), at("2026-06-03", 9), at("2026-06-04")):
+            self.assertEqual(self.box.run(now)[0], 2)
+            self.assertEqual(self.stands(), {"config": ("2026-06-03", "ops/desk.json cannot be used: side_pct has to be above 0 "
+                                                        "and at most 10, the pre-registered size")})
+        book = "results/desk_nav.csv"
+        kept = self.box.read(book).decode()
+        self.box.write(book, kept.replace("running", "runing", 1).replace(",100.0,", ",101.0,", 1))
+        self.assertEqual(self.box.run(at("2026-06-05"))[0], 3)
+        both = self.stands()
+        self.assertEqual(({name: row[0] for name, row in both.items()}), {"config": "2026-06-03", "book": "2026-06-05"})
+        self.assertIn("the files on disk do not add up", both["book"][1])
+        self.box.write(book, kept)
+        self.box.write("ops/desk.json", good)
+        with open(os.path.join(self.box.root, "ops", "locks", "desk.lock"), "a") as lock:  # another run: nothing is cleared by it
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual((self.box.run(at("2026-06-05")), len(self.stands())),
+                             ((2, "WAIT another desk_run.py is at work; still refused: book, config\n"), 2))
+        self.assertEqual((self.box.run(at("2026-06-05"))[0], self.stands()), (0, {}))
+
+    def test_a_list_that_still_waits_late_on_tuesday(self):
+        self.box.list("2026-06-08", ["C001"], ["C002"])
+        self.assertEqual(self.box.run(at("2026-06-02"))[0], 0)
+        self.assertEqual(self.box.run(at("2026-06-08"))[0], 0)
+        os.remove(os.path.join(self.box.root, "results", "ls_ledger.csv"))
+        for hours, want in ((8, 75), (16.9, 75), (17.9, 2), (23.9, 2)):
+            code, said = self.box.run(at("2026-06-09", hours))
+            self.assertEqual((code, "DESK-LATE" in said, "WAIT there is no list for 2026-06-08" in said), (want, want == 2, True))
+        self.assertEqual(self.stands(), {"list": ("2026-06-09", "none yet for 2026-06-08, to be entered at 24:00 UTC: there is no "
+                                                  "list for 2026-06-08; alt_ls_board.py exit 0: made nothing new")})
+        self.assertEqual((self.box.run(at("2026-06-10"))[0], self.stands()), (0, {}))  # the week is missed, as the page says
+        self.assertEqual(self.box.key()["status"], "missed")
+
+    def test_a_list_that_cannot_be_sized_and_a_score_record_that_is_gone(self):
+        with mock.patch.object(dr.dk, "freeze", side_effect=KeyError("beta")):
+            self.assertEqual(self.box.run(at("2026-06-02"))[0], 2)
+        self.assertEqual(self.stands(), {"list": ("2026-06-02", "it could not be sized: KeyError: 'beta'")})
+        self.box.write("ops/results_ledger.jsonl", '{"path": "results/2026-06-01_ls2_score.json"}\n')
+        self.assertEqual(self.box.run(at("2026-06-03"))[0], 2)
+        self.assertEqual(self.stands(), {"score_record": ("2026-06-03", "results/2026-06-01_ls2_score.json was written and is "
+                                                          "gone.")})
+
+    def test_a_damaged_or_unwritable_file_stops_nothing(self):
+        self.box.write("ops/desk.json", "{")
+        for text in ("{", "[]", '{"config": 3, "x": {"why": "old"}}'):
+            self.box.write("ops/desk_refused.json", text)
+            self.assertEqual(self.box.run(at("2026-06-03"))[0], 2)
+            self.assertEqual({name: row[0] for name, row in self.stands().items()}, {"config": "2026-06-03"})
+        real = dr._write
+
+        def full(path, data):
+            if "desk_refused" in path:
+                raise OSError(28, "No space left on device")
+            return real(path, data)
+        os.remove(os.path.join(self.box.root, "ops", "desk_refused.json"))
+        with mock.patch.object(dr, "_write", full):
+            self.assertEqual(self.box.run(at("2026-06-04"))[0], 2)  # the exit code and the printed line are still there
+        with mock.patch.object(dr.os, "replace", side_effect=OSError(28, "No space left on device")):
+            dr.stand(self.box.root, {"config": "why"}, "2026-06-04")
+        self.assertEqual([name for name in self.box.files() if name.endswith(".next")], [])
+
+
+class Look(unittest.TestCase):
+    """--check, the look on the day before a list."""
+
+    def setUp(self):
+        self.bars = walk(12, 180, pd.Timestamp(MONDAY), seed=8, after=40)
+        self.box = Box(self.bars)
+        self.addCleanup(shutil.rmtree, self.box.root)
+        self.box.list("2026-05-25", ["C001", "C002", "C003"], ["C004", "C005", "C006"])
+
+    def state(self, day, done=True):
+        self.box.write(STATE, json.dumps({"day": day, "done": done, "tries": {}, "gaps": [], "at": ""}))
+
+    def look(self, now, **patches):
+        """(exit code, {the first word of a line: the line}); the root has to be the same afterwards, to the byte and the second."""
+        def everything():
+            return {os.path.join(at_, f): (os.stat(os.path.join(at_, f)).st_mtime_ns, os.path.getsize(os.path.join(at_, f)))
+                    for at_, folders, files in os.walk(self.box.root) for f in [*folders, *files]}
+        before, out = everything(), io.StringIO()
+        with mock.patch.multiple(dr, **patches) if patches else contextlib.nullcontext(), contextlib.redirect_stdout(out):
+            code = dr.main(["--check"], clock=lambda: now, root=self.box.root)
+        self.assertEqual(everything(), before)
+        return code, {line.split()[0]: line for line in out.getvalue().splitlines()}
+
+    def test_the_day_before(self):
+        self.state("2026-05-31")
+        code, said = self.look(at(MONDAY, 10))
+        self.assertEqual(code, 0, said)
+        self.assertEqual(list(said), ["CHECK", "config", "rule", "book", "panel", "coins", "holes", "list", "trial", "run"])
+        n = len(ls.tradeable(self.bars, "2026-05-31"))
+        self.assertEqual(said["config"], "config   switched on, epoch 1, 10% of the book a side, brake at 10%")
+        self.assertEqual(said["rule"], "rule     ALT_LS, label failed_history; LS2 is not scored yet")
+        self.assertEqual(said["book"], "book     not started")
+        self.assertEqual(said["panel"], "panel    last whole day 2026-05-31: 12 contracts have its bar; none with one in the week "
+                                        "before lack it; the append is done through 2026-05-31")
+        self.assertEqual(said["coins"], f"coins    {n} tradeable on it, {n} of them eligible (funding too); none lack funding")
+        self.assertEqual(said["holes"], f"holes    none of {n} are lost to missing daily bars alone")
+        self.assertEqual(said["list"], "list     one of 2026-05-31 could be frozen; the next is of Monday 2026-06-01, frozen on "
+                                       "Tuesday 2026-06-02, entered at its close")
+        self.assertRegex(said["trial"], r"^trial    the list of 2026-05-25 sized on 2026-05-31: 3 long, 3 short, BTC hedge "
+                                        r"[+-]\d\.\d\d% of the book; none left out$")
+        self.assertRegex(said["run"], r"^run      \d+\.\d s, \d+ MB at the peak$")
+        self.assertFalse(os.path.exists(os.path.join(self.box.root, "ops", "locks")))
+
+    def test_on_the_tuesday_and_beside_a_run(self):
+        self.state(MONDAY)
+        self.box.list(MONDAY, ["C001"], ["C004"])
+        os.makedirs(os.path.join(self.box.root, "ops", "locks"))
+        with open(os.path.join(self.box.root, "ops", "locks", "desk.lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # the run that the scheduler started
+            code, said = self.look(at("2026-06-02"))
+        self.assertEqual((code, said["list"]), (0, "list     one of 2026-06-01 could be frozen; the next is of Monday 2026-06-01, "
+                                                   "frozen on Tuesday 2026-06-02, entered at its close, and its rows are on file"))
+        self.assertFalse(os.path.exists(os.path.join(self.box.root, "ops", "made")))  # and no list maker was started
+        self.box.run(at("2026-06-02"))
+        self.assertIn("entered at its close, and it is frozen", self.look(at("2026-06-02"))[1]["list"])
+        self.box.run(at("2026-06-04"))
+        self.assertEqual(self.look(at("2026-06-04"))[1]["book"], "book     booked through 2026-06-03, running")
+
+    def test_what_is_missing_is_counted_and_named(self):
+        days = slice(pd.Timestamp("2026-05-14"), pd.Timestamp("2026-05-20"))
+        frames = ("close", "high", "low", "volume_usd", "funding")
+        got = changed(self.bars, **dict.fromkeys(frames, lambda f: f.loc.__setitem__((days, ["C001USDT", "C004USDT"]), np.nan)))
+        got = changed(got, funding=lambda f: f.loc.__setitem__((slice("2026-05-28", None), "C002USDT"), np.nan),
+                      close=lambda f: f.loc.__setitem__((pd.Timestamp("2026-05-31"), "C009USDT"), np.nan))
+        self.box.panel(got)
+        self.state("2026-05-31")
+        code, said = self.look(at(MONDAY, 10))
+        self.assertEqual(code, 75)
+        self.assertIn("1 with one in the week before lack it (C009)", said["panel"])
+        self.assertIn("1 lack funding (C002)", said["coins"])
+        self.assertRegex(said["holes"], r"^holes    2 of \d+ are lost to missing daily bars alone \(C001, C004\)$")
+        self.assertIn("one of 2026-05-31 would have to wait: days are missing from the bars of 2 of 11 contracts", said["list"])
+        self.assertIn("2 left out: C001 (7 of its daily bars are not on file, the first of 2026-05-14 and the last of 2026-05-20); "
+                      "C004 (", said["trial"])
+        self.state("2026-05-30")  # the append has not got to Sunday: half of it is written
+        half = changed(self.bars, close=lambda f: f.loc.__setitem__((pd.Timestamp("2026-05-31"), slice("C006USDT", None)), np.nan))
+        self.box.panel(half)
+        self.assertIn("last whole day 2026-05-30, which is not yesterday (2026-05-31): 12 contracts", self.look(at(MONDAY, 1))[1][
+            "panel"])
+
+    def test_what_stands_in_the_way(self):
+        self.state("2026-05-31")
+        for change, code, word, want in (
+                ({"enabled": False}, 75, "list", "none will be taken: the desk is switched off; the next is of Monday 2026-06-01"),
+                ({"first_rule": None}, 75, "list", "none will be taken: there is no rule to hold;"),
+                ({"side_pct": 50}, 2, "DESK-CONFIG", "side_pct has to be above 0"),
+                ({"side_pct": 50}, 2, "list", "none will be taken: ops/desk.json or the score record cannot be used;")):
+            self.box.write("ops/desk.json", json.dumps({**CONFIG, **change}))
+            got, said = self.look(at(MONDAY, 10))
+            self.assertEqual((got, want in said[word]), (code, True), said)
+        self.box.write("ops/desk.json", json.dumps(CONFIG))
+        with mock.patch.object(dr.dk, "freeze", side_effect=KeyError("beta")):
+            code, said = self.look(at(MONDAY, 10))
+        self.assertEqual((code, said["trial"]), (2, "trial    DESK-FREEZE KeyError: 'beta'"))
+        os.remove(os.path.join(self.box.root, "results", "ls_ledger.csv"))
+        self.assertEqual(self.look(at(MONDAY, 10))[1]["trial"], "trial    no earlier list of ALT_LS to size")
+        os.remove(os.path.join(self.box.root, "research", "outside", "ls2_classes.json"))
+        code, said = self.look(at(MONDAY, 10))
+        self.assertEqual((code, "ls2_classes.json is not there" in said["DESK-REFUSED"]), (3, True))
+
+    def test_a_run_that_is_renaming_its_files(self):
+        self.state("2026-05-31")
+        real, calls = dr.open_book, []
+
+        def halfway(root):
+            calls.append(1)
+            if len(calls) < 3:
+                raise dr.Refused("the files on disk do not add up")
+            return real(root)
+        with mock.patch.object(dr.time, "sleep") as sleep:
+            self.assertEqual((self.look(at(MONDAY, 10), open_book=halfway)[0], sleep.call_count), (0, 2))
+            calls[:] = [1] * -9
+            code, said = self.look(at(MONDAY, 10), open_book=mock.Mock(side_effect=dr.Refused("the files do not add up")))
+        self.assertEqual((code, said["DESK-REFUSED"]), (3, "DESK-REFUSED the files do not add up"))
 
 
 class Score(unittest.TestCase):
@@ -1711,6 +1969,14 @@ def desk_cases():
     out["missed"] = page(held(got, weeks[:1], "2026-12-31"), at("2026-12-31", 6.6))
     out["flat"] = page(held(got, weeks[:1], "2026-12-31", idle=lambda day: "flat"), at("2026-12-31", 6.6), None,
                        {"three": "FAIL", "funding": "FAIL"})
+    out["missed_and_the_rule_changed"] = page(held(got, weeks[:1], "2026-12-31"), at("2026-12-31", 6.6), "LS2_THREE", three["PASS"])
+    desk = held(got, weeks[:1], "2027-01-05")  # one rule's record, and the first list of another
+    desk.weeks["2027-01-04"] = target(got, "2027-01-04", LONGS, SHORTS, rule="LS2_THREE", epoch=2, verdict="PASS")
+    out["missed_then_a_list_of_another_rule"] = page(desk, at("2027-01-05", 1.85), "LS2_THREE", three["PASS"])
+    holes = changed(got, close=lambda f: f.loc.__setitem__((slice(pd.Timestamp("2026-12-01"), pd.Timestamp("2026-12-05")),
+                                                            ["N07USDT", "N15USDT"]), np.nan))
+    out["frozen_without_the_coins_that_lack_bars"] = page(dk.Desk({first: target(holes, first, LONGS, SHORTS)}),
+                                                          at("2026-12-22", 16.85))
     desk = held(got, weeks, "2027-01-10")
     out["stopped_leaving"] = page(desk, at("2027-01-10", 6.6))
     out["stopped"] = page(held(got, None, "2027-01-13", desk=desk), at("2027-01-13", 6.6))
@@ -1720,10 +1986,11 @@ def desk_cases():
     moves[140:, :2] += 0.006
     steady = bars({c: 10 * np.cumprod(1 + moves[:, i]) for i, c in enumerate(names)}, np.full(length, 5e4),
                   pd.Timestamp(shift(first, -140)), volume=2e8)
-    weeks = [target(steady, shift(first, 7 * n), ["N00", "N01"], ["N02", "N03"], rule="LS2_THREE", verdict="PASS")
-             for n in range(27)]
     end = shift(first, 7 * 26 + 5)
-    out["running_confirmed"] = dk.page(held(steady, weeks, end), steady, at(end, 6.6), "LS2_THREE", three["PASS"], CONFIG, past)
+    for case, verdict in (("running_confirmed", "PASS"), ("running_confirmed_not_proven", "NOT PROVEN")):
+        weeks = [target(steady, shift(first, 7 * n), ["N00", "N01"], ["N02", "N03"], rule="LS2_THREE", verdict=verdict)
+                 for n in range(27)]
+        out[case] = dk.page(held(steady, weeks, end), steady, at(end, 6.6), "LS2_THREE", three[verdict], CONFIG, past)
     return out
 
 
@@ -1812,9 +2079,10 @@ DESK = {
                    "funding_bps_day": "number?",
                    "funding_estimated": B, "reason": S, "exit_text": S, "flags": [S]}],
     "planned": {"for_close": "text?", "trades": [{"action": S, "symbol": S, "from_pct": N, "to_pct": N}],
-                "dropped": [{"symbol": S, "reason": S}]},
+                "dropped": [{"symbol": S, "reason": S}], "lost": [{"symbol": S, "reason": S}],
+                "week": "text?", "rule": "text?", "label": "text?", "epoch": "number?"},
     "attribution": {"day": SPLIT, "week": SPLIT, "start": SPLIT}, "stress": [{"name": S, "who": "text?", "pct": N}],
-    "live": {"weeks": N, "missed": N, "mean_pct": "number?", "mean_ex_best_pct": "number?", "t": "number?", "hit": "number?",
+    "live": {"rule": "text?", "epoch": "number?", "weeks": N, "missed": N, "mean_pct": "number?", "mean_ex_best_pct": "number?", "t": "number?", "hit": "number?",
              "next_look": {"week": N, "bar": N}, "stopped": "text?"},
     "alerts": {"week": "text?", "index_last_close": "number?", "peak_index": "number?",
                "legs": [{"symbol": S, "side": S, "weight_pct": N, "entry": N}]},
@@ -1886,6 +2154,48 @@ class Keys(unittest.TestCase):
                          ("2027-01-09", "2027-01-10"))
         self.assertEqual((cases["stopped"]["positions"], cases["stopped"]["planned"]["for_close"]), ([], None))
         self.assertGreater(cases["stopped"]["book"]["drawdown_pct"], 10)
+        self.assertRegex(cases["stopped"]["status_text"],
+                         r"^Stopped on Sat 9 Jan: the book was \d+\.\d% below its peak\. Only you can restart it\.$")
+        thin = cases["frozen_without_the_coins_that_lack_bars"]
+        self.assertEqual([p["symbol"] for p in thin["planned"]["lost"]], ["N07", "N15"])
+        self.assertEqual(thin["planned"]["dropped"], thin["planned"]["lost"])
+        self.assertIn("2 coins could not be on the list of Mon 21 Dec, because daily bars are missing on file: N07, N15.",
+                      thin["notes"])
+
+    def test_whose_record_and_whose_list(self):
+        """Everything but planned speaks of the record shown. planned names its own rule, label and epoch."""
+        def whose(key):
+            return tuple(key[k] for k in ("rule", "label", "epoch")), tuple(key["planned"][k] for k in ("rule", "label", "epoch"))
+        cases, nobody = self.files["desk_key.json"]["cases"], (None, None, None)
+        board, trial = ("ALT_LS", "failed_history"), ("LS2_THREE", "on_trial")
+        for case, want in (("waiting", ((*board, 1), nobody)), ("frozen", ((*board, 1), (*board, 1))),
+                           ("running", ((*board, 1), nobody)), ("running_with_next_list", ((*board, 1), (*board, 1))),
+                           ("missed", ((*board, 1), nobody)), ("missed_and_the_rule_changed", ((*board, 1), nobody)),
+                           ("missed_then_a_list_of_another_rule", ((*board, 1), (*trial, 2))),
+                           ("stopped_leaving", ((*board, 1), nobody)), ("flat", ((None, None, 1), nobody))):
+            self.assertEqual(whose(cases[case]), want, case)
+        for case, key in cases.items():
+            live = key["live"]
+            self.assertEqual((live["rule"], live["epoch"]), (None, None) if key["as_of"] is None else (
+                "ALT_LS" if key["rule"] is None else key["rule"], key["epoch"]), case)
+        both = cases["missed_then_a_list_of_another_rule"]
+        self.assertEqual((both["status"], both["planned"]["week"], both["week"], both["planned"]["for_close"]),
+                         ("waiting", "2027-01-04", "2027-01-04", "2027-01-05"))
+        self.assertEqual((both["headline"], len(both["history"]["periods"]), len(both["history"]["notes"])),
+                         ("This rule failed its history test.", 3, 2))
+        self.assertIn("A new epoch opens at the Tue 5 Jan close, and the index starts again at 100. Until then the record here is "
+                      "that of the epoch before, under another rule.", both["notes"])
+        self.assertIn("The next list is made by another rule than the one on record here, and opens a new epoch at 100.",
+                      cases["missed_and_the_rule_changed"]["notes"])
+
+    def test_a_live_record_does_not_pass_the_history_test(self):
+        cases = self.files["desk_key.json"]["cases"]
+        self.assertEqual([(cases[case]["label"], cases[case]["headline"]) for case in (
+            "running_confirmed", "running_confirmed_not_proven")], [
+                ("confirmed", "This rule passed its live test."),
+                ("confirmed", "This rule passed its live test. Its history test left it NOT PROVEN.")])
+        self.assertNotRegex(" ".join(dk.HEADLINES[tag] for tag in ("confirmed", "not_proven", "failed_history")),
+                            "passed its history")
 
     def test_words(self):
         """Nothing that sells a rule before it is on trial, no dollar amount, and an average with its number of weeks."""
