@@ -654,6 +654,8 @@ def main():
                  "oi_date": day(r, "oi_date") if pd.notna(r.get("oi_chg30", np.nan)) else None} for s, r in df.iterrows()]
     payload = {
         "as_of": asof.date().isoformat(), "universe": int(len(sig)), "mode": a.mode,
+        # the names themselves, so scripts/ls_live.py can say through the day how fresh the funding behind them is
+        "universe_names": sorted(str(s) for s in sig.index),
         "liquidity_floor": ("point in time: 30-day median volume_usd >= $15M and oi_usd >= $20M where present, on each date"
                             + ("" if oi_names else f"; no name in the universe has oi_usd on {asof.date()}, so the floor "
                                "is volume only on that date")

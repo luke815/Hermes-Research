@@ -360,6 +360,33 @@ missing`, nothing asked or written) instead of starting it again from empty: put
 line and leave it to the owner. The board's
 `FUND-STALE ls_board` line says how many names had none on the day and which decile names were left unfiltered.
 
+## The long/short book on the page
+scripts/ls_live.py (since 2026-12-17) puts the ledger's open week on the page at live prices: each name's entry close
+(its data/panel_xs close on the Tuesday of the week) and Binance mark (data/intraday/marks.json, written by the live
+daemon every 5 minutes), the price move since entry, the side's result (a short's is the move with the sign turned),
+each side's equal-weight average, the spread (long minus short), BTC over the same time, the names without a price and
+why, how fresh the funding behind the board's names is now, when the next list is written and entered, and the history
+test the rule failed. Percent only, never a size. It reads files on the box and calls no vendor.
+- The scheduler runs `ls_live.py --push` every hour at :10. It writes dashboard/keys/ls_live.json and pushes the same
+  bytes as `ls_live.json` at the dashboard repository's root, alone in its commit, built on GitHub's main (the box's
+  dashboard branch and files are not used). The page reads that file. No commit when only the time stamp changed. The
+  daily refresh (06:35) writes the key too, after the board, so the morning's data.json carries it as `ls_live`.
+- Its push takes the same lock as recover's (recover.lock, with the inbox's marker): a recover at work makes it skip
+  the slot (exit 75, `push skipped`); a recover waits up to a minute for it. A push refused because main moved is
+  built again on the new tip. The token goes to git through the environment, as for every push here.
+- Lines: `SUMMARY ls_live <time>: wrote dashboard/keys/ls_live.json; push pushed|unchanged|skipped|failed: <why>`.
+  Exit 2 is `push failed` (GitHub unreachable, or refusing): the scheduler tries again in the hour and the health check
+  posts `ls_live: failed`; post the SUMMARY line. Exit 1 is a key that could not be built or written: post the line.
+  ops/ls_live_last.json (box-local) keeps the last run's outcome.
+- `ls_live: funding of the board's N names ...: F within 3 days of <day>, S older, X none`: S above 0 hours after a
+  :35 funding run that wrote, or the same counts day after day, is a funding problem: read the `## data/panel_xs
+  funding` lines above. The board itself changes only at the next daily refresh (`board.next_build_at` in the key), and
+  the open week's list never changes: fresh funding reaches the next list.
+- `no price: <side> <SYMBOL> (<why>)`: no data/panel_xs close on the entry day, no live mark (not a Binance USDT
+  perpetual), or a mark more than 5 times off the entry. A STALE price time means the live daemon's marks are old:
+  `sh scripts/py scripts/recover.py --check`.
+Never add a dollar amount, a position size or a balance to this key: the dashboard repository is public.
+
 ## The long history store
 data/panel_xs_long holds every USDT perp Binance ever listed, one file per contract life, daily from its first day, in
 data/panel_xs's columns and units. It exists because the panel's live names start around 2022-10-06 while the names that

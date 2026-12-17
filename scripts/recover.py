@@ -756,6 +756,10 @@ def refresh() -> None:
     # a FAIL. Either way its SUMMARY, first in the detail, gives every series' last print and age
     run("macro", script("macro_pull.py"), timeout=900, ok_codes=(0, 2))
     run("ls_board", script("alt_ls_board.py") + ["--mode", "xs"], timeout=1800)
+    # the open week's baskets at live prices, from the ledger and the board just written, so the push carries them in
+    # data.json; the scheduler's :10 slot puts the same key on GitHub each hour (ops/RUNBOOK.md, "The long/short book
+    # on the page"). No --push here: this run holds the lock that one takes
+    run("ls_live", script("ls_live.py"), timeout=300)
     # the breadth key, rebuilt daily from data/panel_xs; exit 3 (no complete day, or THIN-BREADTH: fewer than half the
     # names have a full 50-day window, as after a panel_xs hole) writes nothing and is a FAIL, the last key stays
     run("internals", script("internals.py"), timeout=300)
