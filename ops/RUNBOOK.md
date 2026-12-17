@@ -383,8 +383,14 @@ test the rule failed. Percent only, never a size. It reads files on the box and 
   funding` lines above. The board itself changes only at the next daily refresh (`board.next_build_at` in the key), and
   the open week's list never changes: fresh funding reaches the next list.
 - `no price: <side> <SYMBOL> (<why>)`: no data/panel_xs close on the entry day, no live mark (not a Binance USDT
-  perpetual), or a mark more than 5 times off the entry. A STALE price time means the live daemon's marks are old:
+  perpetual), or a mark more than 5 times off both the entry and the last mark the Telegram alerts took for the name
+  (the alerts' own test, so the page and Telegram count the same names). In the first hours of a week every name and
+  BTC say `the <day> close is not on data/panel_xs yet`: normal until panel_append writes that row (about 00:45 UTC);
+  only after 8 hours does it read `no <day> close`, a fault. A STALE price time means the live daemon's marks are old:
   `sh scripts/py scripts/recover.py --check`.
+- `ls_live: next list <week> LATE`: the Tuesday refresh did not write the list. The next daily refresh writes it after
+  its entry close and the week is held from that close, each name marked listed late. On the Tuesday itself,
+  `sh scripts/py scripts/recover.py --refresh` before 24:00 UTC writes it in time.
 Never add a dollar amount, a position size or a balance to this key: the dashboard repository is public.
 
 ## The long history store

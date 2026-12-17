@@ -10,7 +10,8 @@
     "result_pct": "what the side made: a long's is its price move; a short's is the price move with the sign turned, so a short gains when its price falls",
     "vs_btc_pct": "the price move minus BTC's move over the same time",
     "spread_pct": "the long average price move minus the short average price move: the long result plus the short result; null without a priced name on each side",
-    "avg": "equal weight over the priced names of a side, as the ledger's rule weighs them"
+    "avg": "equal weight over the priced names of a side, as the ledger's rule weighs them",
+    "rounding": "a name's figures to 0.1, as the Telegram alerts round them; the side averages and the spread to 0.01"
    },
    "week": {
     "week": "2026-12-14",
@@ -199,6 +200,8 @@
     "listed_at": null,
     "list_day": "2026-12-22",
     "listed_by": "the daily refresh at 06:35 UTC on 2026-12-22",
+    "late": false,
+    "write_at": "2026-12-22T06:35:00Z",
     "entry_date": "2026-12-22",
     "entry_at": "2026-12-23T00:00:00Z",
     "longs": [],
@@ -243,7 +246,8 @@
     "result_pct": "what the side made: a long's is its price move; a short's is the price move with the sign turned, so a short gains when its price falls",
     "vs_btc_pct": "the price move minus BTC's move over the same time",
     "spread_pct": "the long average price move minus the short average price move: the long result plus the short result; null without a priced name on each side",
-    "avg": "equal weight over the priced names of a side, as the ledger's rule weighs them"
+    "avg": "equal weight over the priced names of a side, as the ledger's rule weighs them",
+    "rounding": "a name's figures to 0.1, as the Telegram alerts round them; the side averages and the spread to 0.01"
    },
    "week": {
     "week": "2026-12-14",
@@ -299,9 +303,9 @@
      "symbol": "STRK",
      "entry": 0.12,
      "price": 0.11,
-     "price_move_pct": -8.33,
-     "result_pct": -8.33,
-     "vs_btc_pct": -6.33,
+     "price_move_pct": -8.3,
+     "result_pct": -8.3,
+     "vs_btc_pct": -6.3,
      "fund_date": "2026-12-21",
      "listed_late": null,
      "why_unpriced": null
@@ -345,9 +349,9 @@
      "symbol": "WLFI",
      "entry": 0.15,
      "price": 0.16,
-     "price_move_pct": 6.67,
-     "result_pct": -6.67,
-     "vs_btc_pct": 8.67,
+     "price_move_pct": 6.7,
+     "result_pct": -6.7,
+     "vs_btc_pct": 8.7,
      "fund_date": "2026-12-21",
      "listed_late": null,
      "why_unpriced": null
@@ -427,6 +431,8 @@
     "listed_at": "2026-12-22",
     "list_day": "2026-12-22",
     "listed_by": "the daily refresh at 06:35 UTC on 2026-12-22",
+    "late": false,
+    "write_at": null,
     "entry_date": "2026-12-22",
     "entry_at": "2026-12-23T00:00:00Z",
     "longs": [
@@ -477,7 +483,8 @@
     "result_pct": "what the side made: a long's is its price move; a short's is the price move with the sign turned, so a short gains when its price falls",
     "vs_btc_pct": "the price move minus BTC's move over the same time",
     "spread_pct": "the long average price move minus the short average price move: the long result plus the short result; null without a priced name on each side",
-    "avg": "equal weight over the priced names of a side, as the ledger's rule weighs them"
+    "avg": "equal weight over the priced names of a side, as the ledger's rule weighs them",
+    "rounding": "a name's figures to 0.1, as the Telegram alerts round them; the side averages and the spread to 0.01"
    },
    "week": {
     "week": null,
@@ -515,13 +522,15 @@
    },
    "board": null,
    "next_list": {
-    "week": "2026-12-21",
+    "week": "2026-12-14",
     "listed": false,
     "listed_at": null,
-    "list_day": "2026-12-22",
-    "listed_by": "the daily refresh at 06:35 UTC on 2026-12-22",
-    "entry_date": "2026-12-22",
-    "entry_at": "2026-12-23T00:00:00Z",
+    "list_day": "2026-12-15",
+    "listed_by": "the next daily refresh, at 06:35 UTC on 2026-12-18, after the entry close: the 2026-12-15 refresh did not write it",
+    "late": true,
+    "write_at": "2026-12-18T06:35:00Z",
+    "entry_date": "2026-12-15",
+    "entry_at": "2026-12-16T00:00:00Z",
     "longs": [],
     "shorts": []
    },

@@ -216,7 +216,8 @@ class OpenWeek(Base):
         self.assertEqual(shorts["avg_result_pct"], -shorts["avg_price_move_pct"])
         spread = sum(moves_l) / 3 - sum(moves_s) / 4
         self.assertAlmostEqual(self.key["spread_pct"], round(spread, 2))
-        self.assertAlmostEqual(self.key["spread_pct"], longs["avg_result_pct"] + shorts["avg_result_pct"], places=1)
+        # the sum of the two results as shown, so the three figures on the page add up to the cent
+        self.assertEqual(self.key["spread_pct"], round(longs["avg_result_pct"] + shorts["avg_result_pct"], 2))
         self.assertAlmostEqual(longs["avg_vs_btc_pct"], round(sum(moves_l) / 3 - 2.0, 2))
 
     def test_a_name_without_a_price_says_why(self):
@@ -248,8 +249,9 @@ class OpenWeek(Base):
     def test_the_next_list_is_mondays_written_on_tuesday_and_entered_at_its_close(self):
         self.assertEqual(self.key["next_list"], {
             "week": "2026-12-21", "listed": False, "listed_at": None, "list_day": "2026-12-22",
-            "listed_by": "the daily refresh at 06:35 UTC on 2026-12-22", "entry_date": "2026-12-22",
-            "entry_at": "2026-12-23T00:00:00Z", "longs": [], "shorts": []})
+            "listed_by": "the daily refresh at 06:35 UTC on 2026-12-22", "late": False,
+            "write_at": "2026-12-22T06:35:00Z", "entry_date": "2026-12-22", "entry_at": "2026-12-23T00:00:00Z",
+            "longs": [], "shorts": []})
 
     def test_the_rule_failed_its_history_test_and_says_so(self):
         h = self.key["history_test"]
@@ -288,6 +290,63 @@ class Moves(Base):
         key = self.lay.build()
         self.assertIn("another contract or a real jump", key["longs"][0]["why_unpriced"])
         self.assertIsNone(key["spread_pct"])  # no priced long: no spread
+
+    def alerts(self, now, marks):
+        """One run of the Telegram alerts on the same files, its state saved: (lines, state)."""
+        self.lay.marks(marks, fetched_at=now - 60)
+        paths = {**self.lay.paths, "state": self.lay.paths["alerts_state"],
+                 "panel": str(self.lay.root / "data" / "panel.csv"), "risk": str(self.lay.root / "no_risk.json")}
+        lines, state, saved = ls_live.ia.run(now, paths)
+        self.assertIs(saved, True)
+        return lines, state
+
+    def test_a_squeeze_the_alerts_followed_is_in_the_averages_as_in_telegram(self):
+        # the short squeezed over the week: 4.5x on one alerts run, 5.5x on the next. intraday_alerts.book takes a mark
+        # near the last one it took, so Telegram posts it and counts it in the spread; the page must say the same
+        self.alerts(OPEN - 3000, {"AAA": 1.1, "BBB": 4.5, "BTC": 100.0})
+        lines, state = self.alerts(OPEN - 60, {"AAA": 1.1, "BBB": 5.5, "BTC": 100.0})
+        key = self.lay.build()
+        bbb = key["shorts"][0]
+        self.assertIsNone(bbb["why_unpriced"])
+        self.assertEqual((bbb["price_move_pct"], bbb["result_pct"]), (450.0, -450.0))
+        self.assertIn(f"ALERT short BBB {bbb['result_pct']:+.1f}% since entry 2026-12-15", "\n".join(lines))
+        self.assertEqual((key["sides"]["short"]["priced"], key["spread_pct"]), (1, -440.0))
+        self.assertEqual(key["spread_pct"], state["week"]["basket_last"]["spread_pct"])
+        self.assertIn("ALERT basket spread -440.0%", "\n".join(lines))
+
+    def test_without_the_alerts_last_mark_a_five_times_jump_is_still_not_a_move(self):
+        self.alerts(OPEN - 3000, {"AAA": 1.1, "BBB": 4.5, "BTC": 100.0})
+        self.lay.marks({"AAA": 1.1, "BBB": 30.0, "BTC": 100.0}, fetched_at=OPEN - 60)  # far from both: another contract
+        self.assertEqual(self.lay.build()["shorts"][0]["why_unpriced"], "the live mark is more than 5 times off the "
+                         "entry and off the last mark the alerts took: another contract or a real jump")
+        state = json.loads(Path(self.lay.paths["alerts_state"]).read_text())
+        state["week"]["week"] = "2026-12-07"  # the alerts' record of another week says nothing of this one
+        Path(self.lay.paths["alerts_state"]).write_text(json.dumps(state))
+        self.lay.marks({"AAA": 1.1, "BBB": 5.5, "BTC": 100.0}, fetched_at=OPEN - 60)
+        self.assertEqual(self.lay.build()["shorts"][0]["why_unpriced"],
+                         "the live mark is more than 5 times off the entry: another contract or a real jump")
+        Path(self.lay.paths["alerts_state"]).write_text("{not json")
+        self.assertIsNotNone(self.lay.build()["shorts"][0]["why_unpriced"])
+
+    def test_a_names_figures_are_the_ones_telegram_posts_for_the_same_mark(self):
+        # rounded once, to 0.1, as intraday_alerts.pct: a 2-decimal 21.45 printed to 0.1 by the page read 21.4 where
+        # Telegram said +21.5
+        for mark in (1.2145000001, 1.1004999, 0.899499, 1.0, 0.95):
+            self.lay.marks({"AAA": mark, "BBB": mark, "BTC": 100.0}, fetched_at=OPEN - 60)
+            key = self.lay.build()
+            move = (mark / 1.0 - 1) * 100
+            long, short = key["longs"][0], key["shorts"][0]
+            self.assertEqual((f"{long['result_pct']:+.1f}%", f"{short['result_pct']:+.1f}%",
+                              f"{short['price_move_pct']:+.1f}%"),
+                             (ls_live.ia.pct(move), ls_live.ia.pct(0.0 - move), ls_live.ia.pct(move)), mark)
+            self.assertEqual(long["price_move_pct"], round(long["price_move_pct"], 1))
+
+    def test_the_spread_is_the_two_side_results_as_shown(self):
+        # raw: long +18.394, short +4.324, spread 22.718 -> 22.72; the page shows +18.39 and +4.32 beside it
+        self.lay.marks({"AAA": 1.18394, "BBB": 0.95676, "BTC": 100.0}, fetched_at=OPEN - 60)
+        key = self.lay.build()
+        self.assertEqual((key["sides"]["long"]["avg_result_pct"], key["sides"]["short"]["avg_result_pct"],
+                          key["spread_pct"]), (18.39, 4.32, 22.71))
 
     def test_a_name_missing_from_the_marks(self):
         self.lay.marks({"BBB": 0.9, "BTC": 100.0}, fetched_at=OPEN - 60)
@@ -343,11 +402,50 @@ class Weeks(Base):
         self.assertEqual((key["week"]["week"], key["week"]["entry_date"]), ("2026-12-21", "2026-12-22"))
         self.assertEqual((key["next_list"]["week"], key["next_list"]["list_day"]), ("2026-12-28", "2026-12-29"))
 
-    def test_a_missed_list_is_named_as_none_open(self):
+    def test_a_missed_list_is_named_as_none_open_and_as_late(self):
+        # 12-14's entry close has passed with no list: alt_ls_board writes the panel's last Monday whenever the ledger
+        # lacks it, so the next refresh writes 12-14's, a position from its entry close, listed late
         self.lay.ledger([("2026-12-07", "long", "AAA"), ("2026-12-07", "short", "BBB")])
         key = self.lay.build(at("2026-12-17T10:00:00Z"))
         self.assertEqual(key["week"]["status"], "none")
-        self.assertEqual(key["next_list"]["week"], "2026-12-21")  # 12-14's entry close has passed with no list
+        nl = key["next_list"]
+        self.assertEqual((nl["week"], nl["listed"], nl["late"], nl["write_at"], nl["entry_date"]),
+                         ("2026-12-14", False, True, "2026-12-18T06:35:00Z", "2026-12-15"))
+        self.assertIn("LATE", "\n".join(ls_live.lines(key)))
+
+    def test_a_tuesday_refresh_that_did_not_write_the_list(self):
+        self.lay.ledger([("2026-12-14", "long", "AAA"), ("2026-12-14", "short", "BBB")])
+
+        def nl(stamp):
+            n = self.lay.build(at(stamp))["next_list"]
+            return n["week"], n["late"], n["write_at"]
+        self.assertEqual(nl("2026-12-22T06:10:00Z"), ("2026-12-21", False, "2026-12-22T06:35:00Z"))  # not due yet
+        self.assertEqual(nl("2026-12-22T09:10:00Z"), ("2026-12-21", True, "2026-12-23T06:35:00Z"))  # due, not written
+        self.assertEqual(nl("2026-12-23T03:10:00Z"), ("2026-12-21", True, "2026-12-23T06:35:00Z"))  # entry close passed
+        key = self.lay.build(at("2026-12-22T09:10:00Z"))
+        self.assertIn("the 2026-12-22 refresh did not write it", key["next_list"]["listed_by"])
+        # the refresh of 12-23 writes it: the week is open from the 12-22 close, each name listed late
+        self.lay.ledger([("2026-12-14", "long", "AAA"), ("2026-12-14", "short", "BBB"),
+                         ("2026-12-21", "long", "AAA", "2026-12-23"), ("2026-12-21", "short", "BBB", "2026-12-23")])
+        key = self.lay.build(at("2026-12-23T08:10:00Z"))
+        self.assertEqual((key["week"]["week"], key["longs"][0]["listed_late"]), ("2026-12-21", "2026-12-23"))
+        self.assertEqual((key["next_list"]["week"], key["next_list"]["late"]), ("2026-12-28", False))
+
+    def test_the_first_hours_of_a_week_before_its_entry_row_is_on_the_panel(self):
+        # Wednesday 00:10: the week of 12-21 is open, and panel_append writes the 12-22 row at about 00:45
+        for sym in ("AAA", "BBB", "BTC"):
+            self.lay.panel(sym, 1.0, end="2026-12-21")
+        self.lay.ledger([("2026-12-21", "long", "AAA"), ("2026-12-21", "short", "BBB")])
+        self.lay.marks({"AAA": 1.0, "BBB": 1.0, "BTC": 1.0}, fetched_at=at("2026-12-23T00:09:00Z"))
+        key = self.lay.build(at("2026-12-23T00:10:00Z"))
+        self.assertEqual(key["week"]["week"], "2026-12-21")
+        self.assertEqual([u["why"] for u in key["unpriced"]], ["the 2026-12-22 close is not on data/panel_xs yet: "
+                                                              "panel_append adds it after 00:00 UTC"] * 2)
+        self.assertEqual(key["btc"]["why_unpriced"], "the 2026-12-22 close for BTC is not on data/panel_xs yet: "
+                                                     "panel_append adds it after 00:00 UTC")
+        key = self.lay.build(at("2026-12-23T08:10:00Z"))  # entry_grace_hours later, as the alerts wait: a fault
+        self.assertEqual([u["why"] for u in key["unpriced"]], ["no 2026-12-22 close on data/panel_xs"] * 2)
+        self.assertEqual(key["btc"]["why_unpriced"], "no 2026-12-22 close for BTC on data/panel_xs")
 
     def test_on_a_monday_the_next_list_is_that_mondays(self):
         self.lay.ledger([("2026-12-14", "long", "AAA")])
@@ -390,6 +488,22 @@ class Funding(Base):
         Path(folder, "binance_EMPTYUSDT.csv").write_text("date,close,funding_rate\n")
         self.assertEqual(ls_live.last_dates(os.path.join(folder, "binance_EMPTYUSDT.csv")), (None, None))
         self.assertEqual(ls_live.last_dates(os.path.join(folder, "missing.csv")), (None, None))
+
+    def test_the_file_is_the_one_the_board_reads(self):
+        # alt_ls_board.load_xs skips a file with under 365 closes and the next one wins: NEWX's okx file here, whose
+        # funding the hourly job (Binance files only) never fills. One file is taken as it is, without a count
+        self.lay.panel("NEWX", 1.0, days=200, fund_to="2026-12-16", venue="binance")
+        self.lay.panel("NEWX", 1.0, days=420, fund_to="2026-11-17", venue="okx")
+        self.lay.panel("OLDY", 1.0, days=420, fund_to="2026-12-16", venue="binance")
+        self.lay.panel("OLDY", 1.0, days=420, fund_to="2026-11-17", venue="okx")
+        self.lay.panel("ONE", 1.0, days=420, fund_to="2026-12-16")
+        files = ls_live.ia.panel_files(self.lay.paths["panel_xs"])
+        with mock.patch.object(ls_live, "closes", wraps=ls_live.closes) as counted:
+            f, days = ls_live.funding({"universe_names": ["NEWX", "OLDY", "ONE"]}, files)
+        self.assertEqual(days, {"NEWX": "2026-11-17", "OLDY": "2026-12-16", "ONE": "2026-12-16"})
+        self.assertEqual((f["fresh"], f["stale_names"]), (2, ["NEWX"]))
+        self.assertNotIn(files["ONE"][0], [c.args[0] for c in counted.call_args_list])
+        self.assertEqual(ls_live.funding_day(files, "NEWX"), "2026-11-17")
 
     def test_fresh_is_counted_from_the_panels_newest_close(self):
         # the board's own rule: at most 3 days before the list's date, which the next build takes from the panel
