@@ -21,7 +21,12 @@ Guarantees:
     key, and it used to end the daemon. Nothing inside a cycle can kill the daemon except a signal.
   - Per-cycle budget: if a cycle runs longer than max_cycle_sec it is reported in the heartbeat
     (phase stays "working" with a started_at), so a hung pull is visible from the outside.
-  - SIGTERM, SIGINT and SIGHUP end the loop after the current cycle; the heartbeat records phase "stopped".
+  - SIGTERM, SIGINT and SIGHUP end the loop after the current cycle; the heartbeat records phase "stopped". Each
+    signal is also logged at once to ops/daemons.log as "SIGNAL NAME sig=SIGTERM pid=P", flushed to disk: the DEAD line
+    a later supervise pass writes says exit=signal N only if the loop got to its end, and when the whole box goes down
+    the daemon is killed before that. A STOP line from procmgr comes with one. SIGNAL lines just before a BOOT, with no
+    STOP, say something asked the daemons to stop as the box went down; none says they were killed outright. That is a
+    clue, not a verdict: an orderly stop that signals only the platform's main process leaves none either.
   - The way out is always logged, as "NAME: exiting (<reason>) after N cycles", with the reason in the heartbeat
     (exit_reason); a fatal error in the interpreter itself dumps its traceback to the log (faulthandler). A daemon
     whose log just stops, with no such line, was killed by SIGKILL: stop's last resort, or the whole box going down.
@@ -60,6 +65,23 @@ def _close_lock_copy(fd, ident):
         pass
 
 
+def _signal_line(name, signum):
+    """'SIGNAL NAME sig=SIGTERM pid=P' in ops/daemons.log (procmgr's lifecycle log, same stamp), synced, so it
+    survives a box that powers off a moment later. Best effort: a full disk must not stop the daemon stopping."""
+    try:
+        sig = signal.Signals(signum).name
+    except ValueError:
+        sig = str(signum)
+    try:
+        os.makedirs("ops", exist_ok=True)
+        with open("ops/daemons.log", "a") as f:
+            f.write(time.strftime("%Y-%m-%dT%H:%M:%SZ ", time.gmtime()) + f"SIGNAL {name} sig={sig} pid={os.getpid()}\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        pass
+
+
 def run_loop(name, interval_sec, cycle, align=True, offset_sec=0, max_cycle_sec=None):
     global _STOP
     try:
@@ -94,6 +116,8 @@ def run_loop(name, interval_sec, cycle, align=True, offset_sec=0, max_cycle_sec=
     def on_sig(signum, frame):
         global _STOP
         _STOP = True
+        if signum not in stop_signal:  # once per kind: a second SIGTERM while finishing the cycle is not news
+            _signal_line(name, signum)
         stop_signal.append(signum)
         _log(f"{name}: signal {signum}, stopping after this cycle")
     signal.signal(signal.SIGTERM, on_sig)

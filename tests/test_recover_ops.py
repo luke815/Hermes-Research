@@ -226,10 +226,13 @@ class HourlyPostsOnlyOnChange(unittest.TestCase):
             self.assertTrue(posted.startswith("POST "), posted)
             self.assertIn("dead ['live', 'scheduler']", posted)
             self.assertTrue(line(dead.replace("started ['live']", "started []")).startswith("POST "))
-            boot = routine + "; box restarted at 2026-12-17T07:52:10Z (previous boot last seen 2026-12-17T07:45:01Z)"
+            boot = routine + ("; box restarted at 2026-12-17T07:52:10Z (previous boot last seen 2026-12-17T07:45:01Z; "
+                              "image 1.0.5 -> 1.0.6)")
             posted = line(boot)
             self.assertTrue(posted.startswith("POST "), posted)
-            self.assertIn("box restarted at 2026-12-17T07:52:10Z", posted)
+            self.assertIn("box restarted at 2026-12-17T07:52:10Z (previous boot last seen 2026-12-17T07:45:01Z; "
+                          "image 1.0.5 -> 1.0.6)", posted)
+            self.assertNotIn("blocked=", posted)
             self.assertTrue(line(routine).startswith("QUIET "))
 
     def test_ensure_supervisor_names_itself_to_procmgr(self):

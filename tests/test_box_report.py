@@ -2,9 +2,11 @@
 
 It must exit 0 and print every section; keep going past a section that fails; never print a key, not even part of
 one; change nothing in the tree it reads (no file, no bytecode cache, no git index refresh); and keep every line
-within 300 characters and the whole report within 440 lines (400 before the box section, 2026-12-17).
+within 300 characters and the whole report within 480 lines (400 before the box section, 2026-12-17; 440 before it
+read the boot record and Hermes's logs).
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -35,6 +37,11 @@ STRAY_KEY = "STRAYpastedKEY0123456789abcdef"
 INLINE_KEY = "orFAKEinline98765"
 FLOW_KEY, ARG_KEY = "lvHDRsecret_88888", "lvFLOWsecret_77777"
 DAY = 86400
+# A Fly Machine's environment: the platform variables the box section prints by name, the private address it prints
+# only as a hash (net6pn), and an API token it must never read
+FLY_ENV = {"FLY_APP_NAME": "hermes-luke", "FLY_MACHINE_ID": "83d1e6df706928", "FLY_REGION": "fra",
+           "FLY_MACHINE_VERSION": "01JFAKEVERSION0000000000001", "FLY_PRIVATE_IP": "fdaa:0:1:a7b:1::2",
+           "FLY_API_TOKEN": "FlyV1 fm2_FAKEflyTOKEN0123456789abcdef"}
 
 
 def load():
@@ -146,6 +153,18 @@ def build_tree(base: Path) -> dict:
           f"{iso_today}T06:39:59Z START scheduler pid=612 version=abc1234 by=cron-supervise\n"
           f"{iso_today}T06:41:00Z PIDFILE liq_history 612 -> 604 by=recover.py\n")
     put_json(root / "ops" / "boot.json", {"boot_id": "b-2", "up_since": f"{iso_today}T06:39:00Z"})
+    # Hermes's own logs (the box's /opt/data/logs): the minutes before the 06:39 boot hold a key and the gateway's end
+    logs = data_root / "logs"
+    write(logs / "agent.log", f"{iso_today} 06:20:00,001 INFO gateway: tick\n"
+          f"{iso_today} 06:31:10,500 INFO gateway: telegram poll ok token={SECRETS['TELEGRAM_BOT_TOKEN']}\n"
+          f"{iso_today} 06:38:40,000 WARNING gateway: received SIGTERM, shutting down\n"
+          f"{iso_today} 06:39:30,000 INFO gateway: started\n")
+    write(logs / "errors.log", f"{iso_today} 06:38:41,000 ERROR plugin x: MemoryError\nTraceback (most recent call last):\n"
+          f"  File \"x.py\", line 1\n{iso_today} 07:00:00,000 ERROR later\n")
+    write(logs / "container-boot.log", "".join(f"boot step {i}\n" for i in range(8)))
+    put_json(base / "etc_hermes" / "image-provenance.json", {"deployment_kind": "image", "image": "nousresearch/hermes-agent",
+             "manager": "docker", "revision": "0123456789abcdef0123", "schema": 1, "version": "1.0.6",
+             "notes": "x" * 500, "build_secret": SECRETS["GITHUB_TOKEN"]})
     put_json(root / "results" / f"{iso_today}_daily_refresh.json", {"job": "daily_refresh", "slot": iso_today,
              "ran_at": f"{iso_today}T05:30:00Z", "result": {"exit": 0, "ok": True, "tail": (
                  f"funding-rate-history: {d2} -> {d1} (20 symbols)\nstopped: 429 with key {SECRETS['COINALYZE_API_KEY']}")}})
@@ -210,7 +229,8 @@ class ReportOnAFakeBox(unittest.TestCase):
         env.update(HERMES_ROOT=str(cls.paths["root"]), HERMES_DATA_ROOT=str(cls.paths["data_root"]),
                    HERMES_SCAN_TMP=str(cls.paths["tmp"]), HERMES_VENV=str(cls.base / "no_venv"),
                    HOME=str(cls.paths["home"]), HERMES_REPORT_PYTHONS=sys.executable,
-                   PYTHONPYCACHEPREFIX=cls.pycache.name)
+                   PYTHONPYCACHEPREFIX=cls.pycache.name,
+                   HERMES_IMAGE_PROVENANCE=str(cls.base / "etc_hermes" / "image-provenance.json"), **FLY_ENV)
         cls.proc = subprocess.run([sys.executable, str(SCRIPT)], cwd=str(cls.base), env=env, capture_output=True,
                                   text=True, timeout=600)
         cls.after = snapshot(cls.base)
@@ -234,7 +254,8 @@ class ReportOnAFakeBox(unittest.TestCase):
 
     def test_no_key_or_token_reaches_the_output(self):
         text = self.proc.stdout + self.proc.stderr
-        for value in list(SECRETS.values()) + [CONFIG_SECRET, STRAY_KEY, INLINE_KEY, FLOW_KEY, ARG_KEY]:
+        for value in list(SECRETS.values()) + [CONFIG_SECRET, STRAY_KEY, INLINE_KEY, FLOW_KEY, ARG_KEY,
+                                               FLY_ENV["FLY_API_TOKEN"], FLY_ENV["FLY_PRIVATE_IP"]]:
             self.assertNotIn(value, text)
             self.assertNotIn(value[:12], text)  # not even a cut-off part of one
         self.assertIn("COINALYZE_API_KEY in", self.section("keys"))
@@ -253,7 +274,7 @@ class ReportOnAFakeBox(unittest.TestCase):
         self.assertEqual(compiled, [])  # no module of the fake box was compiled, wherever the cache would go
 
     def test_line_and_total_caps(self):
-        self.assertLessEqual(len(self.lines), 440)
+        self.assertLessEqual(len(self.lines), 480)
         self.assertEqual([ln for ln in self.lines if len(ln) > 300], [])
 
     def test_a_failing_section_does_not_stop_the_next(self):
@@ -333,13 +354,41 @@ class ReportOnAFakeBox(unittest.TestCase):
 
     def test_box_section_reads_procmgr_records(self):
         box = self.section("box")
-        self.assertIn("ops/daemons.log START/STOP/DEAD/BOOT/SUPERVISE/PIDFILE lines: 3, last 3:", box)
+        self.assertIn("ops/daemons.log lifecycle lines (START STOP DEAD BOOT SUPERVISE PIDFILE MEM SIGNAL): 3, last 3:",
+                      box)
         self.assertIn("BOOT boot_id=b-2", box)
         self.assertIn("START scheduler pid=612", box)
         self.assertIn("PIDFILE liq_history 612 -> 604 by=recover.py", box)  # a repair by start, stop or restart
         self.assertNotIn("DISABLE", box)
         self.assertIn('ops/boot.json: {"boot_id":"b-2"', box)
         self.assertIn("ops/supervise_last.json: unavailable (missing)", box)
+
+    def test_box_section_names_the_platform_the_image_and_the_hermes_logs(self):
+        box = self.section("box")
+        self.assertIn("platform (env): FLY_APP_NAME=hermes-luke FLY_MACHINE_ID=83d1e6df706928 FLY_REGION=fra "
+                      "FLY_MACHINE_VERSION=01JFAKEVERSION0000000000001; net6pn "
+                      + hashlib.sha256(FLY_ENV["FLY_PRIVATE_IP"].encode()).hexdigest()[:8], box)
+        self.assertNotIn("FLY_API_TOKEN", self.out)  # not even its name: it is never read
+        # the whitelisted fields; a long value and an unknown key are left out, and the key names are listed
+        self.assertIn("image-provenance.json: version=1.0.6 revision=0123456789abcdef0123 "
+                      "image=nousresearch/hermes-agent schema=1 deployment_kind=image manager=docker\n", box)
+        self.assertIn("image keys not kept (not in boxfacts.IMAGE_KEYS, or not a short value): build_secret notes", box)
+        self.assertNotIn("x" * 50, box)
+        self.assertIn("container-boot.log last 5:\n  boot step 3\n", box)
+        self.assertIn("default-plugins.log: unavailable (missing)", box)
+        self.assertIn("opt_data/logs: 3 .log files, newest first:", box)
+        self.assertRegex(box, r"\n  agent.log \d+ bytes, mtime \S+\n")  # listed, with its size and mtime
+        # up_since 06:39:00 from ops/boot.json (no /proc here): the 06:29-06:39 lines, redacted, and nothing after
+        self.assertRegex(box, r"agent.log lines stamped \S+T06:29Z to \S+T06:39Z \(the 10 minutes before up_since, "
+                              r"read as UTC\): 2, last 2:")
+        self.assertIn("INFO gateway: telegram poll ok token=***", box)
+        self.assertIn("received SIGTERM, shutting down", box)
+        self.assertNotIn("gateway: tick", box)
+        self.assertNotIn("gateway: started", box)
+        self.assertIn("errors.log lines stamped", box)
+        self.assertIn("ERROR plugin x: MemoryError", box)
+        self.assertIn('  File "x.py", line 1', box)  # a traceback line follows its stamped line
+        self.assertNotIn("ERROR later", box)
 
     def test_interpreter_probe_reports_pandas(self):
         interp = self.section("interpreters")
@@ -767,8 +816,9 @@ class ProcReaders(unittest.TestCase):
                       "memory.events low 0 high 0 max 2 oom 1 oom_kill 1", text)
         self.assertIn("ops/boot.json: unavailable (missing)", text)
         self.assertIn("ops/supervise_last.json: 2026-12-17T08:40:00Z by hourly: supervise: checked 14, dead []", text)
-        self.assertIn("ops/daemons.log START/STOP/DEAD/BOOT/SUPERVISE/PIDFILE lines: 16, last 15:", text)
-        self.assertNotIn("START d0 ", text)  # the 16th from the end is not shown
+        self.assertIn("ops/daemons.log lifecycle lines (START STOP DEAD BOOT SUPERVISE PIDFILE MEM SIGNAL): 16, "
+                      "last 10:", text)
+        self.assertNotIn("START d5 ", text)  # the 11th from the end is not shown
         self.assertIn("START d15 pid=615", text)
         self.assertNotIn("ENABLE", text)
         self.assertIn("top 2 of 2 processes by RSS:", text)
@@ -779,18 +829,24 @@ class ProcReaders(unittest.TestCase):
 
     def test_box_section_without_proc_or_cgroup(self):
         lines = []
-        with mock.patch.object(self.mod, "PROC", Path(self.tmp.name) / "no_proc"), \
-                mock.patch.object(self.mod, "CGROUP", Path(self.tmp.name) / "no_cgroup"):
+        nothing = Path(self.tmp.name)
+        with mock.patch.object(self.mod, "PROC", nothing / "no_proc"), \
+                mock.patch.object(self.mod, "CGROUP", nothing / "no_cgroup"), \
+                mock.patch.object(self.mod, "IMAGE_PROVENANCE", nothing / "no_etc" / "image-provenance.json"), \
+                mock.patch.dict(os.environ, {"HERMES_LOGS_DIR": str(nothing / "no_logs")}):
             self.mod.sec_box(lines.append)
         self.assertEqual(lines, [
             "uptime unavailable; btime unavailable; boot_id unavailable",
             "pid 1: started unavailable; cmdline unavailable",
+            "platform (unavailable): no Fly variable set; net6pn unavailable",
+            f"image {nothing / 'no_etc' / 'image-provenance.json'}: unavailable",
             "meminfo: unavailable",
             "cgroup memory.max unavailable, memory.peak unavailable, memory.current unavailable; "
-            "memory.events unavailable",
+            "memory.events unavailable; /proc/vmstat oom_kill unavailable (since boot)",
             "ops/boot.json: unavailable (missing)",
             "ops/supervise_last.json: unavailable (missing)",
             "ops/daemons.log: unavailable (missing)",
+            f"Hermes logs {nothing / 'no_logs'}: unavailable (missing)",
             "processes by RSS: unavailable"])
 
     def test_scripts_lead_the_vendor_file_list(self):

@@ -27,9 +27,10 @@ Rules this enforces:
   - One start at a time per name: ops/locks/NAME.start is held from the is_running check to the new pidfile, so the
     hourly pass, the 5-minute pass and the supervisor daemon never start the same daemon twice.
   - ops/daemons.log records START, STOP, DEAD (found not running by a supervise pass), BOOT (the box restarted
-    since the last pass; ops/boot.json holds the boot last seen) and SUPERVISE (a pass that found something).
-    supervise writes its own record to ops/supervise_last.json; ops/supervisor_heartbeat is the supervisor
-    daemon's alone.
+    since the last pass; ops/boot.json holds the boot last seen, and the line says what changed: see check_boot and
+    boot_cause), MEM (the kernel's oom_kill count rose between two passes of one boot), SUPERVISE (a pass that found
+    something), and from daemon_base SIGNAL (a daemon got SIGTERM, SIGINT or SIGHUP). supervise writes its own record
+    to ops/supervise_last.json; ops/supervisor_heartbeat is the supervisor daemon's alone.
   - The pidfile and the lock can disagree (2026-12-17: liq_history and liq_daily_sum read dead by pidfile all day while
     supervise found their locks held and started nothing). On Linux /proc/locks names the process that holds NAME's
     lock, and status reports it as lock: own (the pidfile's process runs), pidfile_stale (the pidfile's process is gone
@@ -46,13 +47,20 @@ Rules this enforces:
   - What procmgr prints of another process's command line goes to Telegram and the recover record, so values that look
     like keys are masked first.
 """
-import fcntl, json, os, re, select, signal, subprocess, sys, time
+import calendar, fcntl, json, os, re, select, signal, subprocess, sys, time
+
+try:
+    import boxfacts  # scripts/boxfacts.py: the platform, image and memory facts check_boot keeps in ops/boot.json
+except Exception:  # noqa: BLE001 - those facts are extra; the boot check and the supervise pass work without them
+    boxfacts = None
 
 ROOT = os.getcwd()
 OPS = os.path.join(ROOT, "ops")
 REG = os.path.join(OPS, "daemons.json")
 DLOG = os.path.join(OPS, "daemons.log")
 PROC = "/proc"  # Linux only; without it (macOS) the boot and identity checks are skipped. Tests point it elsewhere.
+ETC = "/etc"  # for /etc/hermes/image-provenance.json, the image's version; tests point it elsewhere too
+LONG_GAP = 900  # seconds from the previous boot's last pass to this boot's start beyond which the box was down, not restarting
 STARTING = 4  # start's exit code when another process holds NAME's start lock
 BLOCKED = 5  # start's exit code when NAME's lock is held by a process that is not NAME's daemon
 
@@ -895,21 +903,167 @@ def status(names=None):
 
 
 # ---------------------------------------------------------------- box restarts and the supervise pass
+def _boot_facts():
+    """What check_boot keeps beside the boot itself, read by scripts/boxfacts.py: platform (Fly's variables, by exact
+    name), platform_source (env, or the ancestor process they were read from), net6pn (a hash of FLY_PRIVATE_IP, never
+    the address), image (from /etc/hermes/image-provenance.json), pid1 (the first token of PID 1's command line) and
+    last (the memory snapshot). {} when boxfacts cannot be loaded. Never raises: a fact that cannot be read is absent."""
+    if boxfacts is None:
+        return {}
+    try:
+        plat, net, source = boxfacts.platform(PROC)
+        img, _ = boxfacts.image(os.path.join(ETC, "hermes", "image-provenance.json"))
+        return {"platform": plat, "platform_source": source, "net6pn": net, "image": img,
+                "pid1": boxfacts.pid1(PROC), "last": boxfacts.memory(PROC)}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _d(x):
+    """x when it is a dict, else {}: ops/boot.json is read back, and a hand-edited or older record must not break a pass."""
+    return x if isinstance(x, dict) else {}
+
+
+def _epoch(stamp):
+    try:
+        return calendar.timegm(time.strptime(str(stamp), "%Y-%m-%dT%H:%M:%SZ"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _ref_label(ref):
+    """FLY_IMAGE_REF shortened: its digest (sha256: and 12 characters) when it has one, else its tag."""
+    if "@" in ref:
+        return ref.split("@", 1)[1][:19]
+    tail = ref.rsplit("/", 1)[-1]
+    return tail.split(":", 1)[1] if ":" in tail else tail
+
+
+def _image_ids(rec):
+    """What names the image a record ran: (field, label) for version and revision from the provenance file and
+    FLY_IMAGE_REF, each None when unknown."""
+    img, plat = _d(rec.get("image")), _d(rec.get("platform"))
+    ref, rev = plat.get("FLY_IMAGE_REF"), img.get("revision")
+    return {"version": img.get("version"), "ref": _ref_label(str(ref)) if ref else None,
+            "revision": str(rev)[:12] if rev else None}
+
+
+def boot_cause(prev, cur, up=None):
+    """Why the box restarted, as far as two records can tell. prev is the previous boot's ops/boot.json, cur this boot's
+    new one, up the epoch this boot came up (its up_since). Returns {fields: the text the BOOT line adds, cause_hint,
+    why: the short reason the supervise line carries, gap_s}.
+
+    cause_hint is computed from these comparisons only, the first that matches:
+      image_update   the image differs: its version or revision (/etc/hermes/image-provenance.json) or FLY_IMAGE_REF.
+                     A new image was pushed to the Machine, which restarts it. The stable image was pushed 2026-12-16
+                     13:29Z (v1.0.5) and 23:04Z (v1.0.6), and one restart followed each.
+      config_update  the same image, but FLY_MACHINE_VERSION differs: the Machine's config was changed (fly machine
+                     update, a deploy, a memory or restart-policy change), which restarts it too.
+      host_move      the same image and machine version, but net6pn (FLY_PRIVATE_IP's hash) or FLY_REGION differs: the
+                     Machine came up on another host (a migration, or its host was drained).
+      same_config    the machine version (or, without one, the image) was compared and is the same, on the same host:
+                     nothing about the Machine changed. It went down on its own (the gateway, its main process, exited
+                     or was OOM-killed, the VM ran out of memory, the host rebooted) or was stopped and started again
+                     (autostop and autostart, or by hand). The prev_ memory fields speak to the first; a long gap
+                     (stopped_for) to the second.
+      unknown        nothing to compare: the first record, a previous record written before these facts were kept, or
+                     no Fly variable readable in either boot.
+    gap_s is the seconds from the previous boot's last pass (last_seen) to this boot's up_since. Passes run every minute
+    (the supervisor daemon) or every five (regime-supervise), so a few minutes is the restart itself; over LONG_GAP the
+    box was down that long, and the line adds stopped_for=<gap_s>."""
+    first = not prev.get("boot_id")
+    gone = "none" if first else "unknown"  # a value the previous record lacks
+    pp, cp, last = _d(prev.get("platform")), _d(cur.get("platform")), _d(prev.get("last"))
+
+    def val(v, missing):
+        return missing if v is None or v == "" else v
+
+    def changed(a, b):
+        return a is not None and b is not None and str(a) != str(b)
+
+    def same(a, b):
+        return a is not None and b is not None and str(a) == str(b)
+
+    pi, ci = _image_ids(prev), _image_ids(cur)
+    image_changed = any(changed(pi[k], ci[k]) for k in pi)
+    image_same = not image_changed and any(same(pi[k], ci[k]) for k in pi)
+    show = next((k for k in pi if changed(pi[k], ci[k])), None) or next((k for k in ci if ci[k]), "version")
+    mv_prev, mv_cur = pp.get("FLY_MACHINE_VERSION"), cp.get("FLY_MACHINE_VERSION")
+    rg_prev, rg_cur = pp.get("FLY_REGION"), cp.get("FLY_REGION")
+    net = ("unknown" if not (prev.get("net6pn") and cur.get("net6pn"))
+           else "same" if prev["net6pn"] == cur["net6pn"] else "changed")
+    moved = net == "changed" or changed(rg_prev, rg_cur)
+    if image_changed:
+        hint = "image_update"
+    elif changed(mv_prev, mv_cur):
+        hint = "config_update"
+    elif moved:
+        hint = "host_move"
+    elif same(mv_prev, mv_cur) or (mv_prev is None and mv_cur is None and image_same):
+        hint = "same_config"
+    else:
+        hint = "unknown"
+    seen = _epoch(prev.get("last_seen"))
+    gap = int(up - seen) if up is not None and seen is not None else None
+    region = val(rg_cur, "unknown") if not changed(rg_prev, rg_cur) else f"{rg_prev}->{rg_cur}"
+    p1 = cur.get("pid1") if not changed(prev.get("pid1"), cur.get("pid1")) else f"{prev['pid1']}->{cur['pid1']}"
+    top = f"{last['top']}:{val(last.get('top_mb'), '?')}" if last.get("top") else gone
+    fields = (f"machine_version={val(mv_prev, gone)}->{val(mv_cur, 'unknown')} "
+              f"image={val(pi[show], gone)}->{val(ci[show], 'unknown')} region={region} net6pn={net} "
+              f"pid1={val(p1, 'unknown')} prev_mem_avail_mb={val(last.get('mem_available_mb'), gone)} "
+              f"prev_swap_free_mb={val(last.get('swap_free_mb'), gone)} prev_oom_kill={val(last.get('oom_kill'), gone)} "
+              f"prev_psi_full_avg60={val(last.get('psi_full_avg60'), gone)} prev_top={top} "
+              f"prev_procs={val(last.get('procs'), gone)} prev_last_seen={val(last.get('ts'), gone)} "
+              f"gap_s={val(gap, gone)} cause_hint={hint}")
+    stopped = gap is not None and gap > LONG_GAP
+    if stopped:
+        fields += f" stopped_for={gap}"
+    mem = last.get("mem_available_mb")
+    memory = f"prev mem avail {mem} MB" if mem is not None else "prev mem avail unknown"
+    if last.get("oom_kill"):
+        memory += f", prev oom_kill {last['oom_kill']}"
+    kept = "same image and machine version" if mv_cur is not None else "same image"
+    if hint == "image_update":
+        why = f"image {val(pi[show], 'unknown')} -> {val(ci[show], 'unknown')}"
+    elif hint == "config_update":
+        why = f"machine config changed, version {mv_prev} -> {mv_cur}" + (", same image" if image_same else "")
+    elif hint == "host_move":
+        why = (f"another host{f', region {rg_prev} -> {rg_cur}' if changed(rg_prev, rg_cur) else ''}, "
+               f"{kept}, {memory}")
+    elif hint == "same_config":
+        why = f"{kept}, {memory}"
+    else:
+        why = f"cause unknown, {memory}"
+    if stopped:
+        why += f", stopped for {gap}s"
+    # values come from files and the environment: no bracket may reach the supervise line, whose parsers read
+    # 'dead [...]' and ', blocked [...]' off it
+    return {"fields": re.sub(r"[\[\]\n\r\t]", "?", fields), "cause_hint": hint, "why": re.sub(r"[\[\]\n\r\t]", "?", why),
+            "gap_s": gap}
+
+
 def check_boot(by=None):
     """Has the box restarted since the last pass? Compares this boot (boot_id, and PID 1's start, which changes when
     only a container restarts) with ops/boot.json, writes the current one there with last_seen, and logs one BOOT
     line per new boot, whichever pass sees it first. Returns None when nothing changed or there is no /proc (macOS),
     else {at: when the box came up, boot_id, previous: the earlier boot_id (None at the first record, first=True),
-    previous_last_seen: the last pass that saw the earlier boot}.
+    previous_last_seen: the last pass that saw the earlier boot, cause_hint, why, gap_s (see boot_cause)}.
+
+    Each pass also records what the next boot compares against (scripts/boxfacts.py): Fly's variables, net6pn, the
+    image, PID 1, and 'last', a memory snapshot overwritten every pass, since a boot resets dmesg, /proc/vmstat and the
+    cgroup counters and this is all that survives of the minute before a death. A pass that cannot read a fact keeps
+    what an earlier pass of the same boot found: the supervisor daemon's parent is init, so it may see no Fly variable.
+    When the kernel's oom_kill count rose since the last pass of the same boot, one MEM line names it.
 
     A restart counts as seen only once ops/boot.json says so. When it cannot be written (a full disk) this raises
     OSError and logs nothing, so the first pass that can write it reports the restart, once; before, every pass
-    until then found the same restart again and the 5-minute job posted it each time."""
+    until then found the same restart again and the 5-minute job posted it each time. Reading the facts never raises."""
     boot = _boot_id()
     if not boot:
         return None
     btime, pid1 = _btime(), _start_ticks(1)
     up = _since_boot(pid1) or btime  # when the box came up: PID 1's start, else the kernel's boot
+    facts = _boot_facts()  # read before the lock, which every pass takes
     now = time.time()
     path = os.path.join(OPS, "boot.json")
     _dirs()
@@ -927,17 +1081,45 @@ def check_boot(by=None):
         rec = {"boot_id": boot, "btime": btime, "pid1_start": pid1, "up_since": _iso(up),
                "first_seen": prev.get("first_seen") if same else _iso(now), "last_seen": _iso(now),
                "last_seen_by": by or _by()}
+        kept = prev if same else {}
+        plat = {**_d(kept.get("platform")), **_d(facts.get("platform"))}
+        for key, value in (("platform", plat), ("platform_source", facts.get("platform_source")),
+                           ("net6pn", facts.get("net6pn")), ("image", facts.get("image")), ("pid1", facts.get("pid1"))):
+            value = value or kept.get(key)
+            if value:
+                rec[key] = value
+        snap = _d(facts.get("last"))
+        rec["last"] = snap if any(v is not None for k, v in snap.items() if k != "ts") else _d(kept.get("last")) or snap
+        cause = None
+        if not same:
+            try:
+                cause = boot_cause(prev, rec, up)
+            except Exception as exc:  # noqa: BLE001 - the restart is still recorded, without a cause
+                cause = {"fields": f"cause_hint=unknown (cause check failed: {type(exc).__name__})",
+                         "cause_hint": "unknown", "why": "cause check failed", "gap_s": None}
+        if cause:
+            rec["restart"] = {"previous": prev.get("boot_id"), "previous_last_seen": prev.get("last_seen"),
+                              "cause_hint": cause["cause_hint"], "why": cause["why"], "gap_s": cause["gap_s"]}
+        elif _d(kept.get("restart")):
+            rec["restart"] = kept["restart"]
         _write_atomic(path, rec)
     finally:
         os.close(fd)
     if same:
+        a, b = _d(prev.get("last")).get("oom_kill"), _d(rec.get("last")).get("oom_kill")
+        if isinstance(a, int) and isinstance(b, int) and b > a:
+            last = rec["last"]  # the largest process now: the one the kernel killed may be gone
+            top_mb, avail = last.get("top_mb"), last.get("mem_available_mb")
+            _event(f"MEM oom_kill {a}->{b} top={last.get('top') or 'unknown'}:{'?' if top_mb is None else top_mb} "
+                   f"mem_avail_mb={'unknown' if avail is None else avail}")
         return None
     note = " (same kernel boot; PID 1 started again)" if prev.get("boot_id") == boot else ""
     _event(f"BOOT boot_id={boot} btime={_iso(btime)} up_since={_iso(up)} "
            f"uptime={int(now - up) if up else 'unknown'}s previous={prev.get('boot_id') or 'none'} "
-           f"previous_last_seen={prev.get('last_seen') or 'none'} by={by or _by()}{note}")
+           f"previous_last_seen={prev.get('last_seen') or 'none'} by={by or _by()} {cause['fields']}{note}")
     return {"at": _iso(up), "boot_id": boot, "previous": prev.get("boot_id"),
-            "previous_last_seen": prev.get("last_seen"), "first": not prev.get("boot_id")}
+            "previous_last_seen": prev.get("last_seen"), "first": not prev.get("boot_id"),
+            "cause_hint": cause["cause_hint"], "why": cause["why"], "gap_s": cause["gap_s"]}
 
 
 def supervise_line(res):
@@ -957,7 +1139,11 @@ def supervise_line(res):
         line += f", blocked {list(blocked)} ({'; '.join(blocked.values())}; not started, not killed)"
     boot = res.get("boot")
     if boot and not boot.get("first"):
-        line += f"; box restarted at {boot['at']} (previous boot last seen {boot.get('previous_last_seen') or 'unknown'})"
+        # the reason in the same parentheses, so the post alone tells an update from a crash; no brackets in it, which
+        # the dead-list parsers of regime_supervise.sh and hourly_health.py would read as a list
+        why = f"; {boot['why']}" if boot.get("why") else ""
+        line += (f"; box restarted at {boot['at']} (previous boot last seen {boot.get('previous_last_seen') or 'unknown'}"
+                 f"{why})")
     if res.get("boot_error"):
         line += f"; boot check failed: {res['boot_error']}"
     return line
@@ -980,7 +1166,7 @@ def supervise_pass(by=None, skip=()):
     boot, boot_error = None, None
     try:
         boot = check_boot(by)
-    except OSError as exc:  # a full disk: the record waits for a pass that can write it, the daemons do not
+    except Exception as exc:  # noqa: BLE001 - a full disk: the record waits for a pass that can write it, the daemons do not
         boot_error = str(exc)[:200]
     r = _reg()
     names = [n for n in r if n not in skip]

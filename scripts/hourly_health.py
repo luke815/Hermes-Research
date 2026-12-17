@@ -172,7 +172,7 @@ def ensure_supervisor() -> str:
     scheduler that runs the 05:30 refresh stayed dead and the panel stayed stale. procmgr reads the registry from
     its working directory, so it runs from the repo root. Its line names the daemons it found dead, not only the
     ones it started (the supervisor daemon it starts starts the rest at the same time), and ends with 'box restarted
-    at <time>' when the box came up since the last pass.
+    at <time> (previous boot last seen <time>; <reason>)' when the box came up since the last pass.
     """
     try:
         p = subprocess.run([sys.executable, str(ROOT / "scripts" / "procmgr.py"), "supervise"], cwd=str(ROOT),
