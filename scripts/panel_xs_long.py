@@ -21,7 +21,8 @@ day it opens on; a bar that does not open at 00:00 UTC, opens outside its file's
 name. Today's open bar is never asked for.
 
 regime_tester/panel_long.py has the rules for lives (a symbol settled and listed again is two files), redenominations,
-renames and the flat bars after a settlement.
+renames, the flat bars after a settlement, and which life the exchange's type and dates belong to. The census keeps the
+row of a contract whose symbol was given to a new one, so its type stays known.
 
 Check against data/panel_xs, per name, where both have a traded day: the closes must be within CLOSE_TOL (0.01%). More
 than 1% of the days apart (and more than one day) refuses the name: its file goes to refused/ and not into the store,
@@ -337,7 +338,11 @@ def take_census(net, old, now):
         row = dict(seen) if seen else {**{k: before.get(k, "") for k in ("contract_type", "underlying_type",
                                                                         "onboard_date", "settle_date")},
                                        "status": "not_listed"}
-        symbols[symbol] = {**row, "archived": symbol in archived}
+        earlier = list(before.get("earlier", ()))
+        if seen and "" < before.get("onboard_date", "") < seen["onboard_date"] and before["status"] != "PENDING_TRADING":
+            earlier.append({**{k: before.get(k, "") for k in ("contract_type", "underlying_type", "onboard_date",
+                                                              "settle_date")}, "status": "not_listed"})
+        symbols[symbol] = {**row, "archived": symbol in archived, **({"earlier": earlier} if earlier else {})}
     return {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "lost_from_archive": lost, "symbols": symbols}
 
 
@@ -594,15 +599,21 @@ def build(part, seen, target, now):
     symbol = part["symbol"]
     alive = seen.get("status") == "TRADING"
     coin, multiplier = pl.split_symbol(symbol)
-    kind, under = seen.get("contract_type") or "", seen.get("underlying_type") or ""
-    common = {"symbol": symbol, "base": coin, "multiplier": multiplier, "kind": kind or "unknown",
-              # the exchange's own label where it gives one; universe_rank's list (which leaves BTC out) for the rest
-              "crypto": int(symbol == "BTCUSDT" or (kind in ("", "PERPETUAL") and under in ("", "COIN")
-                                                    and is_crypto(symbol[:-4]))),
-              "status": seen.get("status", ""), "onboard_date": seen.get("onboard_date", ""),
-              "settle_date": seen.get("settle_date", ""), "built_at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    common = {"symbol": symbol, "base": coin, "multiplier": multiplier, "built_at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+    def label(contract, last):
+        """What the exchange says of the contract that ended on last; nothing when it no longer lists that one."""
+        return {"kind": contract.get("contract_type") or "unknown", "status": contract.get("status") or "not_listed",
+                "crypto": int(pl.is_coin(symbol, seen, contract, last, is_crypto)),
+                "onboard_date": contract.get("onboard_date", ""), "settle_date": contract.get("settle_date", "")}
+
     rows = assemble(part, seen, target)
-    contracts = pl.lives(rows, alive=alive)
+    contracts = pl.lives(rows)
+    own = [pl.contract_of(seen, life["rows"][0]["date"], life["rows"][-1]["date"]) for life in contracts]
+    # a contract listed under an old symbol that has no traded day yet: what is here is the old one's, and it is dead
+    unborn = bool(contracts) and own[-1] is not seen
+    if alive and contracts and not unborn:
+        contracts = pl.lives(rows, alive=True)  # with the days it did not trade up to now
     if part["bad"]:
         name, why = next(iter(part["bad"].items()))
         reason = f"{len(part['bad'])} archive files failed, first {name}: {why}"
@@ -611,8 +622,8 @@ def build(part, seen, target, now):
     if not contracts:
         why = reason or ("never traded: no bar with volume" if rows or part["months_k"] or part["days_k"]
                          else "no file in the archive and no bar from the API")
-        return [{**common, "id": symbol, "state": "refused" if reason else "empty", "reason": why, "alive": int(alive),
-                 "rows": 0}]
+        return [{**common, **label(seen, target), "id": symbol, "state": "refused" if reason else "empty", "reason": why,
+                 "alive": int(alive), "rows": 0}]
     panel, checks = panel_days(symbol), []
     for life in contracts:
         checks.append(compare(life["rows"], panel))
@@ -625,7 +636,12 @@ def build(part, seen, target, now):
     for number, (life, check) in enumerate(zip(contracts, checks), 1):
         last = number == len(contracts)
         body = life["rows"]
-        living = alive and last
+        living = alive and last and not unborn
+        said = label(own[number - 1], body[-1]["date"])
+        if number > 1 and own[number - 2] is own[number - 1]:
+            said["onboard_date"] = ""  # its contract was listed in the life before and went on after a stop
+        if not last and own[number] is own[number - 1]:
+            said["settle_date"] = ""
         body[0]["partial"] = 1
         if not living:
             body[-1]["partial"] = 1
@@ -643,10 +659,9 @@ def build(part, seen, target, now):
             os.replace(store(name), store("refused", name + ".prev"))
         traded = [r for r in body if r["volume_base"] > 0]
         out.append({
-            **common, "id": contract, "file": f"refused/{name}" if reason else name, "state": "refused" if reason else "ok",
-            "reason": reason, "life": number, "lives": len(contracts), "starts_by": life["starts_by"],
-            "alive": int(living), "onboard_date": common["onboard_date"] if last else "",
-            "settle_date": common["settle_date"] if last else "", "first_day": body[0]["date"], "last_day": body[-1]["date"],
+            **common, **said, "id": contract, "file": f"refused/{name}" if reason else name,
+            "state": "refused" if reason else "ok", "reason": reason, "life": number, "lives": len(contracts), "starts_by": life["starts_by"],
+            "gap_absent": life["absent"], "alive": int(living), "first_day": body[0]["date"], "last_day": body[-1]["date"],
             "rows": len(body), "holes": " ".join(f"{a}..{b}" for a, b in holes),
             "hole_days": sum(pl.days_between(a, b) + 1 for a, b in holes), "flat_days": len(body) - len(traded),
             "funded_days": sum(r["funding_rate"] != "" for r in body),
@@ -657,6 +672,10 @@ def build(part, seen, target, now):
             "overlap_worst": f"{check['overlap_worst']:.2e}", "funding_overlap": check["funding_overlap"],
             "funding_differ": check["funding_differ"],
             "sha256": hashlib.sha256(text.getvalue().encode("utf-8")).hexdigest()})
+    if unborn and not reason and seen.get("status") != "not_listed":
+        number = len(contracts) + 1
+        out.append({**common, **label(seen, target), "id": pl.life_id(symbol, number), "state": "empty", "life": number,
+                    "reason": "a new contract under the symbol, no day with volume yet", "alive": int(alive), "rows": 0})
     return out
 
 
@@ -691,10 +710,15 @@ def run(getter=None, now=None, max_seconds=None, symbols=None, redo=None, clock=
         meta.get("done", {}).pop(symbol, None)
         if os.path.exists(store("parts", f"{symbol}.json")):
             os.remove(store("parts", f"{symbol}.json"))
-    complete = bool(meta.get("target")) and not pending(census, meta)
-    due = not meta.get("target") or (complete and pl.shift(meta["target"], ROUND_DAYS) <= yesterday)
+    known = len(census.get("symbols", {}))  # none: no round yet, or its census is gone and the round starts over
+    complete = bool(meta.get("target") and known) and not pending(census, meta)
+    if complete and meta.get("complete_to") != meta["target"]:  # the run that built the last name was killed before this
+        finish(meta, now)
+        out.update(completed=True, left=0, symbols=known, files=0, archive_calls=0, api_calls=0)
+        return out
+    due = not meta.get("target") or not known or (complete and pl.shift(meta["target"], ROUND_DAYS) <= yesterday)
     if complete and not due:
-        out.update(idle=True, left=0, symbols=len(census.get("symbols", {})),
+        out.update(idle=True, left=0, symbols=known,
                    refused_before=sorted({r["symbol"] for r in pl.read_index() if r["state"] == "refused"}))
         return out
     if shutil.disk_usage(pl.STORE).free < MIN_FREE:
@@ -751,10 +775,15 @@ def run(getter=None, now=None, max_seconds=None, symbols=None, redo=None, clock=
     out["left"] = len(pending(census, meta))
     out["symbols"] = len(census["symbols"])
     if not out["left"]:
-        meta.update(complete_to=meta["target"], completed_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
-        save_json(store("meta.json"), meta)
+        finish(meta, now)
         out["completed"] = True
     return out
+
+
+def finish(meta, now):
+    """Every contract is built: say up to which day the store is whole."""
+    meta.update(complete_to=meta["target"], completed_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    save_json(store("meta.json"), meta)
 
 
 def pending(census, meta):

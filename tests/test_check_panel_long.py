@@ -185,9 +185,124 @@ class Survivorship(Store):
     def test_a_live_name_that_starts_long_after_its_listing(self):
         self.index("SOLUSDT", onboard_date="2026-04-01")
         self.fails("SOLUSDT: listed 2026-04-01, its file starts 2026-10-02, 184 days later")
+        with mock.patch.object(ck, "ACCEPTED", {("SOLUSDT", "2026-10-02"): "its trading was put off that long"}):
+            self.assertIn("SOLUSDT", [r["id"] for r in ck.require(now=NOW)["rows"]])
         self.index("SOLUSDT", onboard_date="2026-09-25")
         self.assertEqual(ck.require(now=NOW)["warnings"],
                          ["SOLUSDT: listed 2026-09-25, its file starts 2026-10-02, 7 days later"])
+
+
+class Contracts(unittest.TestCase):
+    """The exchange gives one listing date and one type per symbol. Each case builds its own store (2026-12-17 review)."""
+
+    def build(self, add, now=NOW):
+        top = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, top, True)
+        net = FakeBinance(now)
+        net.add("BTCUSDT", "2026-11-05", YESTERDAY, price=60000.0)
+        net.add("ETHUSDT", "2026-11-06", YESTERDAY, price=3000.0)
+        add(net)
+        stack = contextlib.ExitStack()
+        for target, name, value in ((pl, "STORE", os.path.join(top, "store")), (ap, "PANEL", os.path.join(top, "none")),
+                                    (ur, "MIN_TRADING", 2), (px, "KNOWN", os.path.join(top, "none")), (ck, "SENTINELS", {}),
+                                    (ck, "STARTS", {})):
+            stack.enter_context(mock.patch.object(target, name, value))
+        self.addCleanup(stack.close)
+        out = px.run(getter=net.get, now=now)
+        self.assertTrue(out["completed"], out)
+        return net, {row["id"]: row for row in pl.read_index()}
+
+    def icp(self, flat_to):
+        """ICPUSDT: listed 2021-07-30, stopped 2022-06-10 with flat bars after it, trading again on 2022-09-27 with no new
+        listing date. Its dates, moved to 2026 to keep the fake small."""
+        def add(net):
+            net.add("ICPUSDT", "2026-02-01", "2026-02-20", price=6.4, listed=False, flat_to=flat_to, drift=0.0)
+            net.add("ICPUSDT", "2026-10-27", YESTERDAY, price=6.1, onboard="2026-02-01", drift=0.0)
+            net.api_bars["ICPUSDT"] = {d: b for d, b in net.bars["ICPUSDT"].items() if d >= "2026-10-27"}
+        return add
+
+    def test_a_contract_that_stopped_and_went_on_under_its_old_listing_date(self):
+        _net, index = self.build(self.icp("2026-10-21"))
+        self.assertEqual([(r["first_day"], r["last_day"], r["alive"], r["onboard_date"]) for r in index.values()
+                          if r["symbol"] == "ICPUSDT"],
+                         [("2026-02-01", "2026-02-20", "0", "2026-02-01"), ("2026-10-27", YESTERDAY, "1", "")])
+        got = ck.require(now=NOW)
+        self.assertIn("ICPUSDT__life2", [r["id"] for r in got["rows"]])
+        self.assertEqual(got["warnings"], ["ICPUSDT: ICPUSDT__life2 starts 2026-10-27 after 248 days without a trade, 5 of "
+                                           "them without a bar, and the exchange gives it no new listing date"])
+
+    def test_months_without_any_bar_and_no_new_listing_are_a_hole_until_accepted(self):
+        self.build(self.icp(None))
+        text = "ICPUSDT: ICPUSDT__life2 starts 2026-10-27 after 248 days without a trade, 248 of them without a bar"
+        self.assertTrue(ck.check(now=NOW)["failures"][0].startswith(text), ck.check(now=NOW))
+        with mock.patch.object(ck, "ACCEPTED", {("ICPUSDT__life2", "2026-10-27"): "the exchange had halted it"}):
+            got = ck.require(now=NOW)
+        self.assertEqual(len([r for r in got["rows"] if r["symbol"] == "ICPUSDT"]), 2)
+
+    def test_a_dead_coin_whose_ticker_is_now_a_stock(self):
+        def add(net):
+            net.add("ANTUSDT", "2025-10-01", "2025-11-20", price=5.0, listed=False, flat_to="2025-11-30")
+            net.add("ANTUSDT", "2026-11-17", YESTERDAY, price=93.3, kind="TRADIFI_PERPETUAL", under="EQUITY")
+            net.add("MDTUSDT", "2026-03-01", "2026-09-25", price=0.06, listed=False, flat_to="2026-10-12")
+            net.add("MDTUSDT", "2026-10-21", YESTERDAY, price=93.3, kind="TRADIFI_PERPETUAL", under="EQUITY")
+        _net, index = self.build(add)
+        self.assertEqual({k: (r["kind"], r["crypto"], r["status"], r["onboard_date"]) for k, r in index.items()
+                          if k[:3] in ("ANT", "MDT")}, {
+            "ANTUSDT": ("unknown", "1", "not_listed", ""),
+            "ANTUSDT__life2": ("TRADIFI_PERPETUAL", "0", "TRADING", "2026-11-17"),
+            "MDTUSDT": ("unknown", "1", "not_listed", ""),
+            "MDTUSDT__life2": ("TRADIFI_PERPETUAL", "0", "TRADING", "2026-10-21")})
+        # a ticker on the list of stocks says nothing of a contract that ended before the first stock perp
+        stock = {"contract_type": "TRADIFI_PERPETUAL", "underlying_type": "EQUITY", "onboard_date": "2026-11-17"}
+        with mock.patch.object(px, "is_crypto", lambda coin: coin not in ("ANT", "MDT")):
+            self.assertTrue(pl.is_coin("ANTUSDT", stock, {}, "2025-11-20", px.is_crypto))
+            self.assertFalse(pl.is_coin("MDTUSDT", stock, {}, "2026-09-25", px.is_crypto))
+        # MDT ended when stock perps existed, so its type is a guess and the check says so
+        got = ck.require(now=NOW)
+        self.assertEqual(got["warnings"], ["MDTUSDT: ended 2026-09-25 and its ticker is now a TRADIFI_PERPETUAL EQUITY "
+                                           "contract; its own type is not known, taken as a coin"])
+        # an index that gives the dead coin the stock's type fails
+        path = os.path.join(pl.STORE, "index.csv")
+        table = pd.read_csv(path, dtype=str, keep_default_na=False)
+        table.loc[table["id"] == "ANTUSDT", ["kind", "crypto"]] = ["TRADIFI_PERPETUAL", "0"]
+        table.to_csv(path, index=False)
+        self.assertEqual(ck.check(now=NOW)["failures"], [
+            "ANTUSDT: ANTUSDT ended 2025-11-20 and has the type TRADIFI_PERPETUAL of the contract listed 2026-11-17"])
+
+    def test_a_contract_listed_on_the_day_the_round_starts(self):
+        # TSMCUSDT is new; the ticker of a dead coin came back the same day
+        def add(net):
+            net.add("TSMCUSDT", "2026-12-17", "2026-12-17", kind="TRADIFI_PERPETUAL", under="TW_EQUITY", archived=False)
+            net.add("OLDUSDT", "2025-10-01", "2025-11-20", price=5.0, listed=False, flat_to="2025-11-30")
+            net.add("OLDUSDT", "2026-12-17", "2026-12-17", price=80.0, kind="TRADIFI_PERPETUAL", under="EQUITY")
+        _net, index = self.build(add)
+        self.assertEqual({k: (r["state"], r["alive"], r["last_day"], r["onboard_date"]) for k, r in index.items()
+                          if k[:3] in ("TSM", "OLD")}, {
+            "TSMCUSDT": ("empty", "1", "", "2026-12-17"), "OLDUSDT": ("ok", "0", "2025-11-20", ""),
+            "OLDUSDT__life2": ("empty", "1", "", "2026-12-17")})
+        self.assertEqual(ck.require(now=NOW)["warnings"], [])
+
+    def test_a_ticker_given_away_while_the_next_round_runs_leaves_the_last_one_usable(self):
+        self.build(lambda net: net.add("MDTUSDT", "2026-11-07", YESTERDAY, price=0.06))
+        path = os.path.join(pl.STORE, "census.json")
+        with open(path) as handle:
+            census = json.load(handle)
+        old = census["symbols"]["MDTUSDT"]
+        census["symbols"]["MDTUSDT"] = {**old, "contract_type": "TRADIFI_PERPETUAL", "underlying_type": "EQUITY",
+                                        "onboard_date": "2026-12-21", "earlier": [{**old, "status": "not_listed"}]}
+        with open(path, "w") as handle:
+            json.dump(census, handle)
+        got = ck.require(now=NOW + timedelta(days=7))
+        self.assertEqual((got["contracts"], got["warnings"]), (3, []))
+
+    def test_a_trading_contract_without_a_day_still_fails(self):
+        def add(net):
+            net.add("OLDUSDT", "2025-10-01", "2025-11-20", price=5.0, listed=False)
+            net.add("OLDUSDT", "2026-12-21", "2026-12-20", onboard="2026-12-10")
+            net.add("NONEUSDT", "2026-12-21", "2026-12-20", onboard="2026-12-10", archived=False)
+        self.build(add)
+        self.assertEqual(sorted(f.split(",")[0] for f in ck.check(now=NOW)["failures"]),
+                         ["NONEUSDT: trading", "OLDUSDT: trading"])
 
 
 class Files(Store):

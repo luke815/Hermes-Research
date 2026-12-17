@@ -15,6 +15,11 @@ settlement:
 The first life keeps the symbol's name and the later ones are <SYMBOL>__life2 and so on, so a file never changes what
 it means when the symbol is listed again.
 
+The exchange describes one contract per symbol, the newest, so its listing date, type and status go only to the lives
+that contract had (contract_of). Binance gives dead coins' tickers to stocks: MDTUSDT is an EQUITY perp since
+2026-10-21 and was a coin before, and a dead coin with the stock's type would be missing from every crypto study. The
+listing date may also lie in an earlier life: ICPUSDT has 2021-07-30, stopped on 2022-06-10 and went on on 2022-09-27.
+
 A renamed coin is two contracts (MATICUSDT settled, POLUSDT listed) and they are not joined: a position did not carry
 over. RENAMES names the known pairs, so a study can tell a rename from a death, and each is checked against the two
 prices before it is called a link. A contract on 1,000 coins (1000SHIBUSDT) is kept in its own unit, with the
@@ -37,13 +42,16 @@ STORE = os.path.join(ROOT, "data", "panel_xs_long")
 # archive file, d daily archive file (both with Binance's checksum), a Binance's API
 COLUMNS = ("date", "close", "high", "low", "volume_base", "volume_usd", "funding_rate", "funding_count",
            "funding_interval_hours", "partial", "source")
-INDEX_FIELDS = ("id", "file", "state", "reason", "symbol", "life", "lives", "starts_by", "base", "multiplier", "kind",
-                "crypto", "status", "alive", "onboard_date", "settle_date", "first_day", "last_day", "rows", "holes",
+# kind, status and the two dates are the exchange's for the life's own contract, blank or unknown when it no longer lists
+# that one. gap_absent: of the days between the life before and this one, those the sources have no bar for at all
+INDEX_FIELDS = ("id", "file", "state", "reason", "symbol", "life", "lives", "starts_by", "gap_absent", "base", "multiplier",
+                "kind", "crypto", "status", "alive", "onboard_date", "settle_date", "first_day", "last_day", "rows", "holes",
                 "hole_days", "flat_days", "funded_days", "funding_missing", "restated", "source_m", "source_d", "source_a",
                 "overlap_days", "overlap_differ", "overlap_worst", "funding_overlap", "funding_differ", "sha256",
                 "built_at")
 SPLIT_DAYS = 7
 PRICE_BREAK = 2.0
+TRADFI_FROM = "2025-12-11"  # the first perp on a stock or metal in exchangeInfo on 2026-12-17 (XAUUSDT)
 MULTIPLIER = re.compile(r"^(1000000|10000|1000|1M)(?=[^\d])(.+)$")
 # (old symbol, new symbol, price of the new contract over the old one's). Written from memory of Binance's notices on
 # 2026-12-17, so a pair counts only once the store's own closes confirm the ratio (link_of)
@@ -82,13 +90,13 @@ def price_gap(close, low, high):
 
 
 def lives(rows, alive=False):
-    """The contract lives in one symbol's daily rows (dicts in date order): [{rows, starts_by}].
+    """The contract lives in one symbol's daily rows (dicts in date order): [{rows, starts_by, absent}].
 
     A life starts on its first traded day and ends on its last one: the flat bars Binance prints after a settlement
     belong to no life. Untraded days inside a life stay, as the source has them. alive: the symbol trades now, so days
-    without volume at the very end stay with the last life.
+    without volume at the very end stay with the last life. absent: the days before a later life with no bar at all.
     """
-    out, start, prev, why = [], None, None, "listing"
+    out, start, prev, why, unseen = [], None, None, "listing", 0
     for i, row in enumerate(rows):
         if not row["volume_base"] > 0:
             continue
@@ -99,15 +107,49 @@ def lives(rows, alive=False):
             absent = idle - (i - prev - 1)  # untraded days the source has no bar for at all
             away = price_gap(rows[prev]["close"], row["low"], row["high"])
             if idle >= SPLIT_DAYS or away >= PRICE_BREAK:
-                out.append({"rows": rows[start:prev + 1], "starts_by": why})
-                start = i
+                out.append({"rows": rows[start:prev + 1], "starts_by": why, "absent": unseen})
+                start, unseen = i, absent
                 why = (f"{idle} days without a trade, {absent} of them without a bar" if idle >= SPLIT_DAYS
                        else f"price {away:.1f} times away")
         prev = i
     if prev is not None:
         tail = rows[start:] if alive else rows[start:prev + 1]
-        out.append({"rows": tail, "starts_by": why})
+        out.append({"rows": tail, "starts_by": why, "absent": unseen})
     return out
+
+
+def contract_of(seen, first, last):
+    """The exchange's row for the contract that traded from first to last, or {} when it no longer lists that one.
+
+    seen is the symbol's census row: the newest contract, with the ones the census saw before it under "earlier". A
+    contract cannot have traded before it was listed, so a life that began before the listing day and was over by that
+    day is another contract's. One that began earlier and went on is this one's (bars a little before the stated day).
+    """
+    for row in (seen, *reversed(seen.get("earlier", ()))):
+        listed = row.get("onboard_date")
+        if not listed or listed <= first or listed < last:
+            return row
+    return {}
+
+
+def coin_type(row):
+    """Whether the exchange's row says the contract is on a coin, or says nothing."""
+    return row.get("contract_type") in (None, "", "PERPETUAL") and row.get("underlying_type") in (None, "", "COIN")
+
+
+def is_coin(symbol, seen, contract, last, is_crypto):
+    """Whether a contract that ended on last belongs in a crypto study: the exchange's own type where it gives one, and
+    universe_rank's list (is_crypto), which also leaves out gold tokens.
+
+    seen is the symbol's census row, contract the one of them contract_of gave. The list is of today's tickers, so it is
+    not asked about a coin whose ticker a stock has now, nor about a contract that ended before the first stock perp.
+    """
+    if symbol == "BTCUSDT":  # the list leaves it out as the benchmark
+        return True
+    if not coin_type(contract):
+        return False
+    stock_since = not coin_type(seen) if contract.get("contract_type") else last < TRADFI_FROM
+    return stock_since or is_crypto(symbol[:-4])
 
 
 def life_id(symbol, life):

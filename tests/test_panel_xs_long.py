@@ -190,6 +190,26 @@ class Build(Base):
         self.assertIn("2026       3          2         1", text)
 
 
+    def test_the_census_keeps_the_type_of_a_contract_whose_ticker_was_given_away(self):
+        self.net.add("MDTUSDT", "2026-11-01", YESTERDAY, price=0.06)
+        self.go()
+        later = NOW + timedelta(days=7)
+        self.net.now = later
+        for symbol in ("BTCUSDT", "ETHUSDT"):
+            self.net.add(symbol, "2026-12-17", "2026-12-23", price=self.net.bars[symbol][YESTERDAY][0],
+                         onboard=min(self.net.bars[symbol]))
+        self.net.add("MDTUSDT", "2026-12-21", "2026-12-23", price=93.3, kind="TRADIFI_PERPETUAL", under="EQUITY")
+        # the list of stocks now names the ticker, as it would after the next change to it
+        with mock.patch.object(px, "is_crypto", lambda coin: coin not in ("MDT", "BTC")):
+            code, text = self.go(now=later)
+        self.assertEqual(code, 0, text)
+        index = self.index()
+        self.assertEqual([(r["kind"], r["crypto"], r["status"], r["onboard_date"], r["alive"]) for r in
+                          (index["MDTUSDT"], index["MDTUSDT__life2"])],
+                         [("PERPETUAL", "1", "not_listed", "2026-11-01", "0"),
+                          ("TRADIFI_PERPETUAL", "0", "TRADING", "2026-12-21", "1")])
+
+
 class Refuse(Base):
     def test_closes_that_differ_from_the_panel_refuse_the_name(self):
         self.in_panel("ETHUSDT", days("2026-11-01", YESTERDAY), scale=1.001)
@@ -303,6 +323,41 @@ class Resume(Base):
         kept = [n for n in os.listdir(os.path.join(self.store, "parts"))]
         self.assertTrue(kept)
         self.assertEqual(self.go()[0], 0)
+
+    def test_a_kill_before_the_round_is_recorded_as_finished(self):
+        real, written = px.save_json, []
+
+        def dies(path, value):
+            if path.endswith("meta.json"):
+                written.append(path)
+                if len(written) == 3:  # the round's start, its last names, then complete_to
+                    raise KeyboardInterrupt
+            real(path, value)
+        with self.assertRaises(KeyboardInterrupt), mock.patch.object(px, "save_json", dies):
+            px.run(getter=self.net.get, now=NOW)
+        with open(os.path.join(self.store, "meta.json")) as handle:
+            self.assertIsNone(json.load(handle)["complete_to"])
+        self.net.calls.clear()
+        code, text = self.go(now=NOW + timedelta(hours=1))
+        self.assertEqual((code, self.net.calls), (0, []), text)
+        self.assertIn("0 symbols built, 0 of 7 left", text)
+        self.assertIn("round complete", text)
+        self.assertEqual([name for name, _ in self.written], ["long_store"])
+        with open(os.path.join(self.store, "meta.json")) as handle:
+            self.assertEqual(json.load(handle)["complete_to"], YESTERDAY)
+        self.assertIn("nothing due", self.go(now=NOW + timedelta(hours=2))[1])
+
+    def test_a_lost_census_starts_a_round_and_never_finishes_one(self):
+        self.go("--symbols", "BTCUSDT")
+        os.remove(os.path.join(self.store, "census.json"))
+        self.net.broken = {"exchangeInfo": OSError("down")}
+        code, text = self.go()
+        self.assertEqual(code, 3, text)
+        with open(os.path.join(self.store, "meta.json")) as handle:
+            self.assertIsNone(json.load(handle)["complete_to"])
+        self.net.broken = {}
+        self.assertEqual(self.go()[0], 0)
+        self.assertEqual(len(self.index()), 7)
 
     def test_the_next_round_asks_only_for_the_new_days(self):
         self.go()
