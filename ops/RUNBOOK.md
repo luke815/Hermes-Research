@@ -30,7 +30,10 @@ PYTHONUSERBASE, HOME, user site), and is committed again with the push results o
 - Daemons dead: procmgr supervise restarts everything in ops/daemons.json. A daemon whose Python code changed since
   it started is restarted onto the new code; the supervisor and the scheduler are restarted whenever HEAD moved. If
   the registry is empty or unreadable it is restored from ops/daemons.default.json, which procmgr writes beside every
-  good save; commit it whenever it changes.
+  good save; commit it whenever it changes. Why they died is in ops/daemons.log: a BOOT line means the whole box
+  restarted (every process killed at once), a DEAD line names each daemon a pass found not running (boot=previous:
+  it died with the box), and START/STOP lines say who started or stopped what. `python3 scripts/box_report.py --only
+  box` prints them with the box's uptime, memory and OOM counters.
 - Panel stale: the committed pullers fetch only the missing days. refresh_coinalyze.py paces itself against the
   vendor, waits for its own lock, and exits 75 with a SUMMARY line naming what is still behind; that is a FAIL line.
   A pull still stopped after its last retry is a FAIL line too, whatever its exit code; it never reads OK.
@@ -70,16 +73,18 @@ directories; FAIL at 80 percent. Pruning is the owner's decision: post the list,
 
 ## The scheduled jobs
 Two kinds, in ops/cron/:
-- No-agent jobs (no model, no tokens; since 2026-12-16): regime-hourly (every hour at :40) and regime-daily-refresh
-  (06:35 UTC). Each runs a committed script in ops/cron/scripts/ through a stub that scripts/install_cron_scripts.sh
-  writes into Hermes's scripts folder, so a merged change takes effect with the next pull. They keep the box supervised
-  and refreshed while the model's credit is out (2026-12-15: a day of jobs was lost that way).
+- No-agent jobs (no model, no tokens; since 2026-12-16): regime-hourly (every hour at :40), regime-daily-refresh
+  (06:35 UTC) and regime-supervise (every 5 minutes, since 2026-12-17: restarts dead daemons within five minutes of
+  a box restart, and posts only when one was dead or the box restarted). Each runs a committed script in
+  ops/cron/scripts/ through a stub that scripts/install_cron_scripts.sh writes into Hermes's scripts folder, so a
+  merged change takes effect with the next pull. They keep the box supervised and refreshed while the model's credit
+  is out (2026-12-15: a day of jobs was lost that way).
 - Model jobs: regime-research (08:00 and 20:00 UTC, not paused) and regime-daily-digest. Their prompts are installed
   verbatim. An installed prompt that still says $(cat ops/python_path) is an old one.
 The hourly job posts only what hourly_health.py marks POST, so a quiet channel means nothing changed.
 
 ## The model's credit runs out
-The no-agent jobs go on: daemons are restarted within the hour and the data refreshes daily. Research and the digest
+The no-agent jobs go on: daemons are restarted within five minutes and the data refreshes daily. Research and the digest
 stop until the credit returns or the owner pins those jobs to another provider (`hermes cron edit <id> --provider
 <name> --model <model>`); that is the owner's decision.
 

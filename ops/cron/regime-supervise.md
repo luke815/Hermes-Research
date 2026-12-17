@@ -1,0 +1,28 @@
+# regime-supervise (Hermes no-agent cron job: no model, no tokens; every 5 minutes)
+
+Added 2026-12-17. The daemons die together when the whole box restarts: every process is killed at once and pids
+start again from low numbers (all 13 at 2026-12-16 19:40, very likely again at 12-17 08:40). Until now only the
+hourly job at :40 restarted them, so they stayed dead for up to an hour, and for a day when the model's credit was
+out. This job runs procmgr's supervise pass every five minutes without the model, so the daemons are back within
+five minutes of the box coming up. It does not replace regime-hourly, which also checks the panel.
+
+Install (once, from /opt/data/workspace/regime-tester; check `hermes cron create --help` lists --no-agent and
+--script first, and stop and post the help text if it does not):
+
+    sh scripts/install_cron_scripts.sh
+    hermes cron create "*/5 * * * *" --no-agent --script regime_supervise.sh --name regime-supervise-script --deliver <the delivery target the regime-hourly-script job uses, from hermes cron list>
+    hermes cron run <the new job's id>        # once: it posts nothing when every daemon is running
+
+What it does: ops/cron/scripts/regime_supervise.sh runs `PROCMGR_BY=cron-supervise sh scripts/py scripts/procmgr.py
+supervise` and prints procmgr's one line, `supervise: checked N, dead [...], started [...], skipped disabled [...]`,
+only when a daemon was dead or the box restarted (the line then ends with "; box restarted at <time> (previous boot
+last seen <time>)"). A routine pass prints nothing, and Hermes posts nothing for an empty stdout. A run without that
+line prints "regime_supervise crashed: <last line>" ("no output, exit <code>" when it printed nothing). It always
+exits 0.
+
+Where the record is: ops/daemons.log has a BOOT line for each box restart (boot_id, when it came up, the previous boot
+and when a pass last saw it), a DEAD line for each daemon a pass found not running (its pid, last heartbeat and phase,
+and boot=previous when it died with the box), a START line for each start and a SUPERVISE line for each pass that
+found something; each line names who ran it (by=cron-supervise, hourly, supervisor, recover.py). ops/boot.json holds
+the boot last seen, and ops/supervise_last.json the last pass. `python3 scripts/box_report.py --only box` prints them
+with the box's uptime, memory and OOM counters.

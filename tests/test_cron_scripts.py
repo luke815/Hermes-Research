@@ -4,6 +4,8 @@ From 2026-12-15 15:05 to 12-16 14:03 UTC the model's weekly limit stopped every 
 supervisor step: a day of scheduled jobs was missed. These scripts run without the model. regime_hourly.sh prints
 hourly_health.py's POST line without the word POST, nothing on QUIET, and a crash line otherwise;
 regime_daily_refresh.sh prints recover.py --background's one line. install_cron_scripts.sh writes stubs that run them.
+regime_supervise.sh (2026-12-17, every 5 minutes) prints procmgr supervise's line only when a daemon was dead or the
+box restarted; its tests run under sh and, where it is installed, dash (the box's /bin/sh).
 """
 
 import os
@@ -16,7 +18,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HOURLY = ROOT / "ops" / "cron" / "scripts" / "regime_hourly.sh"
 DAILY = ROOT / "ops" / "cron" / "scripts" / "regime_daily_refresh.sh"
+SUPERVISE = ROOT / "ops" / "cron" / "scripts" / "regime_supervise.sh"
 INSTALL = ROOT / "scripts" / "install_cron_scripts.sh"
+SHELLS = ["sh"] + (["dash"] if shutil.which("dash") else [])
 
 
 class Wrappers(unittest.TestCase):
@@ -33,9 +37,9 @@ class Wrappers(unittest.TestCase):
         (self.repo / "scripts" / "out.txt").write_text(output)
         (self.repo / "scripts" / "py").write_text(f'#!/bin/sh\ncat "$(dirname "$0")/out.txt"\nexit {code}\n')
 
-    def run_script(self, script):
+    def run_script(self, script, shell="sh"):
         env = dict(os.environ, HERMES_REPO=str(self.repo))
-        p = subprocess.run(["sh", str(script)], capture_output=True, text=True, env=env, timeout=30)
+        p = subprocess.run([shell, str(script)], capture_output=True, text=True, env=env, timeout=30)
         return p.returncode, p.stdout
 
     def test_post_is_posted_without_the_word(self):
@@ -82,6 +86,51 @@ class Wrappers(unittest.TestCase):
         env = dict(os.environ, HERMES_REPO=str(Path(self.tmp.name) / "nope"))
         p = subprocess.run(["sh", str(HOURLY)], capture_output=True, text=True, env=env, timeout=30)
         self.assertIn("is missing", p.stdout)
+        for shell in SHELLS:
+            p = subprocess.run([shell, str(SUPERVISE)], capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual((p.returncode, p.stdout), (0, f"regime-supervise: {Path(self.tmp.name) / 'nope'} is missing\n"))
+
+    def test_supervise_posts_only_a_pass_that_found_something(self):
+        routine = "supervise: checked 14, dead [], started [], skipped disabled ['sweep_xs']\n"
+        dead = ("live: started pid 5 (parent 1), log ops/logs/live.log, version abc1234\n"
+                "supervise: checked 14, dead ['live', 'scheduler'], started ['live'], skipped disabled ['sweep_xs'], "
+                "started by another process ['scheduler']\n")
+        # the other passes had already started everything, but this one saw the restart first
+        boot = ("supervise: checked 14, dead [], started [], skipped disabled ['sweep_xs']; box restarted at "
+                "2026-12-17T07:52:10Z (previous boot last seen 2026-12-17T07:45:01Z)\n")
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                self.fake_py(routine)
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, ""))
+                self.fake_py(dead)
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, dead.splitlines()[-1] + "\n"))
+                self.fake_py(boot)
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, boot))
+
+    def test_supervise_crash_and_silence_are_posted(self):
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                self.fake_py("live: started pid 5\nTraceback (most recent call last):\n  File x\n"
+                             "OSError: [Errno 28] No space left on device\n\n", 1)
+                self.assertEqual(self.run_script(SUPERVISE, shell),
+                                 (0, "regime_supervise crashed: OSError: [Errno 28] No space left on device\n"))
+                self.fake_py("", 137)
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, "regime_supervise crashed: no output, exit 137\n"))
+                self.fake_py("scripts/py: no python imports pandas>=2 and numpy (ops/python_path: ); set HERMES_PY\n", 127)
+                code, out = self.run_script(SUPERVISE, shell)
+                self.assertEqual(code, 0)
+                self.assertTrue(out.startswith("regime_supervise crashed: scripts/py: no python imports pandas"), out)
+
+    def test_supervise_runs_procmgr_supervise_as_cron_supervise(self):
+        # procmgr writes by=<PROCMGR_BY> on its START, DEAD and SUPERVISE lines in ops/daemons.log
+        (self.repo / "scripts" / "py").write_text(
+            '#!/bin/sh\necho "supervise: checked 1, dead [\'x\'], started [\'x\'], skipped disabled [] '
+            'by=$PROCMGR_BY args=$*"\n')
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                self.assertEqual(self.run_script(SUPERVISE, shell),
+                                 (0, "supervise: checked 1, dead ['x'], started ['x'], skipped disabled [] "
+                                     "by=cron-supervise args=scripts/procmgr.py supervise\n"))
 
 
 class Install(unittest.TestCase):
@@ -101,11 +150,11 @@ class Install(unittest.TestCase):
         home = self.data / ".hermes"
         p = self.run_install(home)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        for name in ("regime_hourly.sh", "regime_daily_refresh.sh"):
+        for name in ("regime_hourly.sh", "regime_daily_refresh.sh", "regime_supervise.sh"):
             stub = home / "scripts" / name
             self.assertTrue(os.access(stub, os.X_OK))
             self.assertIn(f"exec sh '{ROOT}/ops/cron/scripts/{name}' \"$@\"", stub.read_text())
-        self.assertEqual(p.stdout.count("OK   install_cron_scripts"), 2)
+        self.assertEqual(p.stdout.count("OK   install_cron_scripts"), 3)
         self.assertEqual([f.name for f in (home / "scripts").iterdir() if f.name.startswith(".")], [])
         self.assertEqual(self.run_install(home).returncode, 0)  # idempotent
 
