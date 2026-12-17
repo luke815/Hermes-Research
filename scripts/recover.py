@@ -515,6 +515,12 @@ def refresh() -> None:
     run("heat_stats", script("build_heat_stats.py"), timeout=600, ok_codes=(0, 3))  # 3: panel stale, said above
     run("macro", script("macro_pull.py"), timeout=900, ok_codes=(0, 2))  # 2: a source stale, reported in its tail
     run("ls_board", script("alt_ls_board.py") + ["--mode", "xs"], timeout=1800)
+    # the breadth key, rebuilt daily from data/panel_xs; exit 3 (no complete day, or THIN-BREADTH: fewer than half the
+    # names have a full 50-day window, as after a panel_xs hole) writes nothing and is a FAIL, the last key stays
+    run("internals", script("internals.py"), timeout=300)
+    # the whole risk card from one walk of today's panel, so the push below carries it for panel_end; exit 3 is a
+    # card whose parts disagree (RISK-CARD-REFUSED), nothing written. score_r2.py at 06:50 runs the same build again
+    run("risk", script("build_risk.py"), timeout=600)
     run("assemble", script("assemble_dashboard.py") + ["--no-push"], timeout=300)  # commit_and_push pushes it
 
 
@@ -593,14 +599,19 @@ def check_git(repair: bool) -> None:
             record(f"git:{name}", ok, f"{len(empty)} empty loose object(s); repair: {how}")
 
 
+def research_files(today: str) -> list:
+    """The research files a run on `today` may commit. repair_git.box_owned('research') must cover every one, or a
+    git repair refuses to reset over a recovery commit GitHub lacks (a test checks this)."""
+    # reports/heat_data.json is tracked and only the box can build it (the heat step): committed here, so the box
+    # copy never sits dirty and a later merge cannot be refused over it
+    return [f"results/{today}_recover.json", f"results/{today}_ls_board.json", "results/ls_ledger.csv",
+            f"results/{today}_risk_daily.json", "ops/daemons.default.json", "reports/heat_data.json"]
+
+
 def commit_research(label: str, pe: str | None) -> None:
     """Commit only the files this run wrote (ops/python_path is box state and is never committed)."""
     today = datetime.now(timezone.utc).date().isoformat()
-    # reports/heat_data.json is tracked and only the box can build it (the heat step): committed here, so the box
-    # copy never sits dirty and a later merge cannot be refused over it
-    mine = [f"results/{today}_recover.json", f"results/{today}_ls_board.json", "results/ls_ledger.csv",
-            "ops/daemons.default.json", "reports/heat_data.json"]
-    mine = [m for m in mine if (ROOT / m).exists()]
+    mine = [m for m in research_files(today) if (ROOT / m).exists()]
     if mine:
         git(ROOT, "add", "-f", "--", *mine)
         if git(ROOT, "diff", "--cached", "--name-only", "--", *mine).stdout.strip():

@@ -266,6 +266,26 @@ def readings(panel, market):
     return frame
 
 
+def risk_frame(panel, market):
+    """The one readings frame the state machine and the risk card read.
+
+    readings(panel, market) plus the two card inputs it does not carry:
+    alt_vs_btc_30d, the alt basket against BTC over 30 days, and
+    dvol_minus_rv, DVOL minus the 30-day realized vol of the close. Both are
+    taken on the bar they label, and a missing price or DVOL leaves them
+    null; nothing is carried forward. `panel` is data/panel.csv with a UTC
+    index, `market` is market_measures() (an empty frame when the store has
+    no derivatives files, which leaves dvol and funding unavailable).
+    """
+    frame = readings(panel, market)
+    if "alt_price" in panel:
+        ratio = panel["alt_price"].astype(float) / panel["btc_price"].astype(float)
+        frame["alt_vs_btc_30d"] = (ratio / ratio.shift(30) - 1) * 100
+    if "dvol" in frame:
+        frame["dvol_minus_rv"] = frame["dvol"] - frame["rv_30"]
+    return frame
+
+
 def _state_of(row, breadth):
     """The state the rules name, before hysteresis."""
     above_200 = row.get("btc_vs_200d") is not None and row["btc_vs_200d"] >= 0
@@ -326,16 +346,18 @@ def vol_scalar_of(rv_pct_value, rv_30):
 def run_states(frame, breadth=None):
     """The state, dial and rules for every day, with the five-day hysteresis.
 
-    `breadth` is a date-indexed share of names above their 50-day. It is
-    optional: without it the breadth rules do not fire and the input is
-    marked unavailable by the caller.
+    `frame` is a readings frame: risk_frame(panel, market), or readings(). A
+    raw panel is refused, because deriving the trend columns from it here
+    would silently drop the dvol and funding readings that only the market
+    frame carries. `breadth` is a date-indexed share of names above their
+    50-day. It is optional: without it the breadth rules do not fire and the
+    input is marked unavailable by the caller. The vol scalar each day's dial
+    used is kept in the vol_scalar column.
     """
-    # the job passes the raw panel, which has prices but not the trend columns;
-    # readings() derives them from the close. a frame that already carries them
-    # (the tests, a precomputed frame) is used as it stands.
-    if "btc_vs_200d" not in frame.columns and "btc_price" in frame.columns:
-        frame = readings(frame, frame)
-    states, dials, rules, cuts = [], [], [], []
+    if "btc_vs_200d" not in frame.columns:
+        raise ValueError("run_states needs a readings frame with btc_vs_200d; build it with "
+                         "regime_tester.risk.risk_frame(panel, market), not the raw panel")
+    states, dials, rules, cuts, scalars = [], [], [], [], []
     current, current_since = None, None
     for i, (stamp, row) in enumerate(frame.iterrows()):
         reading = {k: (None if pd.isna(v) else v) for k, v in row.items()}
@@ -358,11 +380,13 @@ def run_states(frame, breadth=None):
         dials.append(dial)
         rules.append(_rules(reading, current))
         cuts.append(emergency)
+        scalars.append(scalar)
     out = frame.copy()
     out["state"] = states
     out["dial"] = dials
     out["rules"] = rules
     out["emergency_cut"] = cuts
+    out["vol_scalar"] = scalars
     return out
 
 
@@ -378,13 +402,18 @@ def days_in_state(states):
 
 
 def latest(frame, breadth=None):
-    """The live reading: state, dial, rules and the input list for the last day."""
+    """The live reading: state, dial, rules and the input list for the last day.
+
+    The inputs and the vol scalar come from the walked row the state machine
+    used for that day, so the card cannot show one reading and dial another.
+    """
     walked = run_states(frame, breadth)
     row = walked.iloc[-1]
-    reading = {k: (None if pd.isna(v) else (bool(v) if isinstance(v, (bool, np.bool_)) else v))
-               for k, v in frame.iloc[-1].items()}
+    reading = {k: (None if not isinstance(v, (list, tuple)) and pd.isna(v)
+                   else (bool(v) if isinstance(v, (bool, np.bool_)) else v))
+               for k, v in row.items()}
     if breadth is not None:
-        share = breadth.reindex(frame.index).iloc[-1]
+        share = breadth.reindex(walked.index).iloc[-1]
         reading["breadth_50d"] = None if pd.isna(share) else float(share)
     held, changed = days_in_state(walked["state"])
     return {
@@ -395,6 +424,6 @@ def latest(frame, breadth=None):
         "changed_on": changed,
         "inputs": inputs_on(reading),
         "rules_fired": row["rules"],
-        "vol_scalar": vol_scalar_of(reading.get("rv_pct"), reading.get("rv_30")),
+        "vol_scalar": float(row["vol_scalar"]),
         "emergency_cut": bool(row["emergency_cut"]),
     }

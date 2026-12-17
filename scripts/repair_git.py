@@ -84,11 +84,13 @@ FETCH_TIMEOUT = 1800
 
 
 def box_owned(name: str) -> tuple:
-    """Patterns of the files the box writes itself in each checkout: the only differences a reset may carry over."""
+    """Patterns of the files the box writes itself in each checkout: the only differences a reset may carry over.
+    The research patterns cover every file recover.research_files() names (the risk card's record joined them on
+    2026-12-17)."""
     if name == "dashboard":
         return ("data.json",)
-    return ("results/*_recover.json", "results/*_ls_board.json", "results/ls_ledger.csv", "ops/daemons.default.json",
-            "reports/heat_data.json", "ops/python_path")
+    return ("results/*_recover.json", "results/*_ls_board.json", "results/*_risk_daily.json", "results/ls_ledger.csv",
+            "ops/daemons.default.json", "reports/heat_data.json", "ops/python_path")
 
 
 def line(ok: bool, step: str, detail: str) -> bool:

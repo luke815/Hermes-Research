@@ -158,6 +158,25 @@ class RepairGit(unittest.TestCase):
                          ["results/2026-12-12_recover.json", "results/2026-12-13_recover.json"])
         self.assertEqual(self.push().returncode, 0)
 
+    def test_the_risk_card_record_recover_commits_is_reset_over_too(self):
+        # 2026-12-17: recover commits results/<day>_risk_daily.json with its record; box_owned did not list it, so a
+        # damaged recovery commit GitHub lacked was left for the owner ("files it does not own") instead of reset
+        (self.box / "results").mkdir()
+        day = "2026-12-18"
+        for name in ("recover", "risk_daily"):
+            (self.box / "results" / f"{day}_{name}.json").write_text(f'{{"{name}": "{day}"}}\n')
+        sh(self.box, "add", "results")
+        sh(self.box, "commit", "-q", "-m", f"recover refresh: recovery record, panel_end {day}")
+        empty(blob_path(self.box, f"results/{day}_risk_daily.json"))
+        ok, out = self.run_repair("research")
+        self.assertTrue(ok, out)
+        self.assertIn("reset:research", out)
+        self.assertNotIn("does not own", out)
+        self.assertEqual(sh(self.box, "status", "--porcelain"), "")
+        self.assertEqual(sorted(sh(self.box, "ls-files", "results").split()),
+                         [f"results/{day}_recover.json", f"results/{day}_risk_daily.json"])
+        self.assertEqual(self.push().returncode, 0)
+
     def test_unpushed_work_in_another_file_is_not_reset(self):
         (self.box / "index.html").write_text("<html>work</html>\n")
         (self.box / "data.json").write_text('{"panel_end": "2026-12-13"}\n')
@@ -603,6 +622,14 @@ class RepairGit(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("1 empty loose object", out.getvalue())
         self.assertTrue(obj.exists())
+
+
+class BoxOwnedCoversWhatRecoverCommits(unittest.TestCase):
+    def test_every_research_file_recover_commits_is_box_owned(self):
+        # the two lists drifted once (results/*_risk_daily.json, 2026-12-17): a file recover commits that box_owned
+        # does not list turns a repairable damaged recovery commit into "the owner decides"
+        for path in recover.research_files("2026-12-18"):
+            self.assertTrue(repair_git.owned(path, repair_git.box_owned("research")), path)
 
 
 if __name__ == "__main__":

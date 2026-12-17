@@ -3,7 +3,9 @@
 A breadth share counted names with no close, or too little history, as "not above": two rising names and one dead
 file read 0.667. It read every venue's file, so the stopped Bybit and OKX history files sat in the denominator.
 It dated the key at the newest row even when only a few names had one, printed 'no panel' and exited 0 with
-nothing written, and labelled the A1 daily-sum funding as per funding interval.
+nothing written, and labelled the A1 daily-sum funding as per funding interval. After the 2026-11-23 and
+11-29..12-05 panel_xs holes no name had a full 50-day window, and a key of nulls was published as the breadth; now
+fewer than half the names with a full window is THIN-BREADTH, exit 3, nothing written.
 """
 
 import io
@@ -52,6 +54,18 @@ class Internals(unittest.TestCase):
         with open(self.key) as fh:
             return json.load(fh), printed.getvalue()
 
+    def build(self):
+        """The key main would write, without the thin-breadth refusal and without writing it."""
+        with redirect_stdout(io.StringIO()) as printed:
+            key = internals.build()
+        return key, printed.getvalue()
+
+    def write_with_hole(self, name, hole, periods=120, scale=1.0):
+        idx = pd.date_range(end=END, periods=periods, freq="D").strftime("%Y-%m-%d")
+        frame = pd.DataFrame({"date": idx, "close": np.linspace(1.0, 2.0, periods) * scale, "funding_rate": 0.0003,
+                              "oi_usd": 5e7})
+        frame[~frame["date"].isin(hole)].to_csv(os.path.join(self.panel, f"{name}.csv"), index=False)
+
     def test_a_dead_file_and_a_short_history_leave_the_denominator(self):
         rising = np.linspace(1.0, 3.0, 250)
         self.write("binance_AAAUSDT", rising)
@@ -94,7 +108,7 @@ class Internals(unittest.TestCase):
                                   "oi_usd": 5e7})
             frame = frame[~frame["date"].isin(["2026-12-01", "2026-12-02"])]  # the outage: no file has these days
             frame.to_csv(os.path.join(self.panel, f"binance_N{i}USDT.csv"), index=False)
-        key, _ = self.run_main()
+        key, _ = self.build()  # main refuses this key (THIN-BREADTH, below); its shape is still checked here
         dates = key["series"]["date"]
         self.assertIn("2026-12-01", dates)
         self.assertIsNone(key["series"]["above_50d"][dates.index("2026-12-01")])
@@ -116,11 +130,42 @@ class Internals(unittest.TestCase):
                                   "oi_usd": 5e7})
             frame = frame[~frame["date"].isin(hole + ([] if i < 2 else ["2026-12-10"]))]
             frame.to_csv(os.path.join(self.panel, f"binance_N{i}USDT.csv"), index=False)
-        key, printed = self.run_main()
+        key, printed = self.build()  # the hole empties every 50-day window, so main would refuse it as thin
         self.assertEqual(key["as_of"], END)
         self.assertEqual(key["universe_n"], 10)
         self.assertIn("newest day 2026-12-10 has 2 closes; as_of is 2026-12-09", printed)
         self.assertEqual(key["series"]["date"][-1], END)
+
+    def test_a_collapsed_breadth_is_refused_and_the_last_key_stays(self):
+        for i in range(6):  # every file lacks two days inside the 50-day window: 0 of 6 names have a full one
+            self.write_with_hole(f"binance_N{i}USDT", ["2026-12-01", "2026-12-02"], scale=i + 1)
+        os.makedirs(os.path.dirname(self.key))
+        with open(self.key, "w") as fh:
+            fh.write('{"as_of": "2026-11-22"}')
+        with redirect_stdout(io.StringIO()) as printed, self.assertRaises(SystemExit) as stop:
+            internals.main()
+        self.assertEqual(stop.exception.code, 3)
+        thin = [line for line in printed.getvalue().splitlines() if line.startswith("THIN-BREADTH")]
+        self.assertEqual(len(thin), 1)
+        self.assertEqual(printed.getvalue().strip().splitlines()[-1], thin[0])  # recover's tail shows it
+        self.assertIn("as_of 2026-12-09: above_50d has 0 names with a full 50-day window of 6 with a close", thin[0])
+        with open(self.key) as fh:
+            self.assertEqual(fh.read(), '{"as_of": "2026-11-22"}')
+
+    def test_half_the_names_with_a_full_window_is_published_and_fewer_is_not(self):
+        for i in range(2):
+            self.write_with_hole(f"binance_FULL{i}USDT", [], scale=i + 1)
+        for i in range(2):  # a missing day 10 days back: no full 50-day window on the as_of
+            self.write_with_hole(f"binance_HOLE{i}USDT", ["2026-11-29"], scale=i + 3)
+        key, _ = self.run_main()
+        self.assertEqual((key["breadth_names"]["above_50d"], key["universe_n"]), (2, 4))
+        self.write_with_hole("binance_HOLE2USDT", ["2026-11-29"], scale=5)
+        os.remove(self.key)
+        with redirect_stdout(io.StringIO()) as printed, self.assertRaises(SystemExit) as stop:
+            internals.main()
+        self.assertEqual(stop.exception.code, 3)
+        self.assertIn("above_50d has 2 names with a full 50-day window of 5", printed.getvalue())
+        self.assertFalse(os.path.exists(self.key))
 
     def test_breadth_names_are_each_share_s_denominator(self):
         rising = np.linspace(1.0, 3.0, 250)
