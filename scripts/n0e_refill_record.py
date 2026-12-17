@@ -6,6 +6,9 @@ A research run does not pull, so this script reads and writes nothing but the re
 import json
 import os
 import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from regime_tester.results_io import write_result
 
