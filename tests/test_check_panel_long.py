@@ -295,6 +295,15 @@ class Contracts(unittest.TestCase):
         got = ck.require(now=NOW + timedelta(days=7))
         self.assertEqual((got["contracts"], got["warnings"]), (3, []))
 
+    def test_a_dead_name_that_ends_next_to_the_rounds_last_day_is_named(self):
+        def add(net):
+            net.add("GONEUSDT", "2026-09-01", "2026-12-15", price=5.0, listed=False)
+            net.add("LONGUSDT", "2026-09-01", "2026-12-10", price=5.0, listed=False)
+        self.build(add)
+        got = ck.require(now=NOW)
+        self.assertEqual([w for w in got["warnings"] if "next round" in w], [
+            "GONEUSDT: ended 2026-12-15, next to the round's last day: its last bars may come with the next round only"])
+
     def test_a_trading_contract_without_a_day_still_fails(self):
         def add(net):
             net.add("OLDUSDT", "2025-10-01", "2025-11-20", price=5.0, listed=False)
@@ -374,6 +383,26 @@ class Files(Store):
         for contract in ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BNXUSDT", "BNXUSDT__life2", "FTTUSDT"):
             self.edit(contract, lambda f: f.assign(funding_rate=0.03))
         self.fails("funding: the median name pays 0.0300 a day: a percent, not a fraction")
+
+    def test_a_dead_names_last_days_without_funding_warn_until_the_month_is_over(self):
+        self.edit("FTTUSDT", lambda f: f.assign(funding_rate=f["funding_rate"].where(f["date"] < "2026-11-05")))
+        self.fails("FTTUSDT: 9 of 62 traded days without funding, first 2026-11-05")  # November's settlements are out
+        meta = os.path.join(self.store, "meta.json")
+        with open(meta) as handle:
+            value = json.load(handle)
+        for through, fit in (("2026-12-04", True), ("2026-12-06", False)):
+            with open(meta, "w") as handle:
+                json.dump({**value, "complete_to": through}, handle)
+            got = ck.check(now=NOW)
+            self.assertEqual([f for f in got["failures"] if "FTTUSDT" in f],
+                             [] if fit else ["FTTUSDT: 9 of 62 traded days without funding, first 2026-11-05"], through)
+            self.assertEqual([w for w in got["warnings"] if "FTTUSDT" in w],
+                             ["FTTUSDT: its last 9 days have no funding yet (2026-11-05 on): the archive has a month's "
+                              "settlements after it ends"] if fit else [], through)
+        self.edit("FTTUSDT", lambda f: f.assign(funding_rate=f["funding_rate"].where(f["date"] > "2026-11-05")))
+        with open(meta, "w") as handle:
+            json.dump({**value, "complete_to": "2026-12-04"}, handle)
+        self.assertTrue(any("FTTUSDT" in f for f in ck.check(now=NOW)["failures"]))  # not its last days: as before
 
     def test_a_file_changed_by_hand(self):
         self.edit("SOLUSDT", lambda f: f.assign(close=f["close"] * 1.0001), seal=False)

@@ -19,7 +19,8 @@ What fails, and why it would mislead a study:
                times the last one on a day whose range spans it: what an unadjusted redenomination looks like
   bars         a close outside its day's range, or USD volume over base volume outside it (mixed-up units or columns)
   ends         a live name that stops before the round's day or has not traded for a week; a dead one that ends in flat bars
-  funding      days without it, or a size that reads as a percent instead of a fraction
+  funding      days without it, or a size that reads as a percent instead of a fraction. Of a contract that ended this
+               month the last days have none until the archive has the month: a warning
   files        a file that is not the one the index describes (sha256)
 A jump or a late start that is real goes into ACCEPTED with the reason, in a commit. A contract listed after the round's
 last day is not missing: the next round brings it in. A name refused by the puller also fails here. `allow` takes the
@@ -54,6 +55,8 @@ LATE_WARN, LATE_FAIL, LATE_SHARE = 3, 150, 0.10  # days a live name's file may s
 HOLE_DAYS, HOLE_SHARE = 3, 0.01
 STALE_DAYS = 7
 UNFUNDED_DAYS, UNFUNDED_SHARE = 3, 0.05
+MONTH_FILE_DAYS = 5  # days into a month until the archive has the settlements of the month before (panel_xs_long MONTH_READY)
+END_DAYS = 3  # a contract the exchange no longer lists may lack its last bars when it ended this close to the round's day
 PERCENT_LIKE = 0.002  # the median of the names' median |funding| a day; about 0.0003 as a fraction, 0.03 as a percent
 TENS = (10.0, 100.0, 1000.0, 10000.0)
 SHOW = 40
@@ -162,6 +165,14 @@ def check_file(row, store, through, today):
 
     whole = traded[traded["partial"] == 0]
     none = whole[whole["funding_rate"].isna()]
+    if row["alive"] != "1":  # the API no longer answers for it, and the archive has a month's settlements once it is over
+        funded = traded["date"][traded["funding_rate"].notna()].max()
+        open_month = pl.shift(through, -MONTH_FILE_DAYS)[:7]
+        late = none["date"].str[:7].ge(open_month) & none["date"].gt(funded if isinstance(funded, str) else "")
+        if late.any():
+            odd.append(f"its last {int(late.sum())} days have no funding yet ({none['date'][late].iloc[0]} on): the archive "
+                       "has a month's settlements after it ends")
+            none = none[~late]
     if len(none) > max(UNFUNDED_DAYS, UNFUNDED_SHARE * len(whole)):
         bad.append(f"{len(none)} of {len(whole)} traded days without funding, first {none['date'].iloc[0]}")
     paid = traded["funding_rate"].dropna().abs()
@@ -233,6 +244,10 @@ def check(store=None, allow=(), max_age=MAX_AGE, now=None):
     for day, count in starts.most_common(3):
         if count > SAME_START:
             whole.append(f"survivorship: {count} contracts start on {day}: a pull that reached back only so far, not a listing day")
+    for row in good:
+        if row["alive"] != "1" and row["status"] == "not_listed" and pl.days_between(row["last_day"], through) < END_DAYS:
+            odd.append(f"{row['id']}: ended {row['last_day']}, next to the round's last day: its last bars may come with the "
+                       "next round only")
     living, late = [r for r in good if r["alive"] == "1"], []
     for row in living:
         if row["onboard_date"]:

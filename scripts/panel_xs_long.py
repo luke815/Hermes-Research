@@ -12,7 +12,8 @@ Where a day comes from, in this order (column source):
   m  the monthly archive file, checked against Binance's published sha256
   d  the daily archive file, same check, for days the monthly files lack. Binance rebuilds a monthly file from what it
      serves now: BNXUSDT-1d-2023-02.zip holds only the new contract's days from the 22nd, and the old one's February is
-     left in the daily files
+     left in the daily files. Also for the last days of a contract the API no longer serves, because it left exchangeInfo
+     or its symbol has a new contract: its archive is listed again in each round until a month and a half after its end
   a  the API, for days no archive file has: 2019 (the archive starts on 2020-01-01) and the days since the last month
      the archive has. When a month's file appears, its rows replace the API's
 Funding is the sum of the UTC day's settlements, a fraction per day: regime_tester.panel_integrity.sum_funding, the
@@ -28,6 +29,11 @@ Check against data/panel_xs, per name, where both have a traded day: the closes 
 than 1% of the days apart (and more than one day) refuses the name: its file goes to refused/ and not into the store,
 its index row says why, and check_panel_long.py fails until it is settled. Funding sums are compared and counted, not
 refused: data/panel_xs's own sums for stopped names come from older pulls.
+
+What stands refused is in ops/panel_xs_long_refused.json: the names the index has as refused, and 'round' while a new
+round cannot start (a short listing, a nearly full disk). Every run exits 3 while something stands there, an idle one
+and one that goes on with the round past the name included. The scheduler's health check reads a job's last record, so a
+clean exit would post the refusal as cleared an hour later; it names each from that file.
 
 Runs: a round brings every contract to one day (the target). The scheduler starts this every hour at :45 for at most 7
 minutes, outside 05-07 UTC, until the round is done; the next round starts a week later, so a run in between reads one
@@ -52,7 +58,8 @@ Usage: sh scripts/py scripts/panel_xs_long.py [--max-seconds N] [--symbols A,B] 
   --report        print the coverage by year from the index; no network, no write
 Prints one line per refused name, then a SUMMARY line, last.
 Exit 0: the round is done, or nothing is due. 75: work left, another run holds the lock, or the vendor stopped the run.
-3: a listing or a name was refused in this run (post the REFUSED line). 1: the record could not be written.
+3: a listing or a name was refused, in this run or an earlier one, and still is (post the REFUSED lines); the round goes
+on all the same. 1: the record could not be written.
 """
 
 import argparse
@@ -98,6 +105,7 @@ KLINES_D = "data/futures/um/daily/klines/"
 FUNDING_M = "data/futures/um/monthly/fundingRate/"
 KNOWN = os.path.join(ROOT, "data", "binance_symbols.txt")  # the archive's names on 2026-11-17, all of them
 LOCK = os.path.join(ROOT, "ops", "locks", "panel_xs_long.lock")
+REFUSED_STATE = os.path.join(ROOT, "ops", "panel_xs_long_refused.json")  # box state, gitignored; the scheduler reads it
 
 ROUND_DAYS = 7  # a new round starts when the last target is this many days behind yesterday
 ARCHIVE_PER_SEC = 4
@@ -105,6 +113,7 @@ WORKERS = 6
 CHUNK = 24  # archive files asked together; the time box is looked at between chunks
 MONTH_READY = 5  # the day of the month from which the last month's archive files are looked for
 FINAL_DAYS = 45  # a contract that ended this long before its listing was read has all its files
+ARCHIVE_LAG = 3  # days after which a day's file is in the archive for sure; most come the next morning
 API_DAYS = 1000  # days one kline range asks for
 FUNDING_DAYS = 120
 FUNDING_URL = "https://fapi.binance.com/fapi/v1/fundingRate"
@@ -369,14 +378,24 @@ def served(seen):
     return seen.get("status") == "TRADING" or seen.get("status") in ur.ENDED
 
 
-def needs_listing(part, seen, today):
-    """The archive is listed once per name, and again when a month has ended since whose file this name may have."""
-    if not part["listed"]:
+def needs_listing(part, seen, target, today):
+    """The archive is listed once per name; again when a month has ended since whose file this name may have; and again
+    in a later round (a listing of this round is dated after its target) while the archive alone may have the last days
+    of a contract: one the API does not serve, or one whose symbol was given to a new contract since."""
+    listed = part["listed"]
+    if not listed:
         return True
-    ended = end_of(seen) or (max(part["klines"], default=None) if seen.get("status") == "not_listed" else None)
-    if ended and pl.days_between(ended, part["listed"]) > FINAL_DAYS:
+    # its last traded day, not its last bar: the archive goes on with flat bars for years
+    last = None if served(seen) else max((d for d, row in part["klines"].items() if row[3] > 0), default=None)
+    ended = end_of(seen) or last
+    if ended and pl.days_between(ended, listed) > FINAL_DAYS:
         return False
-    return int(today[8:]) >= MONTH_READY and part["listed"] < today[:8] + f"{MONTH_READY:02d}"
+    if listed <= target:
+        onboard = seen.get("onboard_date")
+        given_away = onboard and min(part["klines"], default=onboard) < onboard
+        if not served(seen) or (given_away and listed < pl.shift(onboard, ARCHIVE_LAG)):
+            return True
+    return int(today[8:]) >= MONTH_READY and listed < today[:8] + f"{MONTH_READY:02d}"
 
 
 def list_contract(symbol, part, seen, net, today):
@@ -534,7 +553,7 @@ def advance(part, seen, target, net, today):
     """Fetch what one contract still lacks for this target. True when nothing is left to fetch; raises Stop when out of
     time. Order: the monthly files, the days they lack, the API's days, then funding for the months that traded."""
     symbol = part["symbol"]
-    if needs_listing(part, seen, today):
+    if needs_listing(part, seen, target, today):
         net.check_time()
         try:
             list_contract(symbol, part, seen, net, today)
@@ -546,10 +565,11 @@ def advance(part, seen, target, net, today):
     end = min(end_of(seen) or target, target)
     if not fetch_files(part, [("m", m) for m in part["months_k"]], net, today):
         return False  # its days would all be asked for one by one
-    # days after the last monthly file are cheaper from the API, one call for all of them, where it still serves the name
+    # days after the last monthly file are cheaper from the API, one call for all of them, where it still serves the
+    # name; of a symbol that was settled and listed again it has the new contract's days only
     last_month = month_end(part["months_k"][-1]) if part["months_k"] else ""
     lacking = [d for d in part["days_k"] if d not in part["klines"] and d <= end
-               and (d <= last_month or not served(seen))]
+               and (d <= last_month or not served(seen) or d < seen["onboard_date"])]
     ok = fetch_files(part, [("d", d) for d in lacking], net, today)
     if served(seen) and ok:
         first = min(part["klines"], default=seen["onboard_date"])
@@ -780,6 +800,7 @@ def run(getter=None, now=None, max_seconds=None, symbols=None, redo=None, clock=
             for old in index.get(symbol, ()):
                 if old.get("state") == "ok" and old["id"] not in {r["id"] for r in rows if r["state"] == "ok"} \
                         and os.path.exists(store(old["file"])):
+                    os.makedirs(store("refused"), exist_ok=True)
                     os.replace(store(old["file"]), store("refused", old["file"]))  # a life this build no longer has
             index[symbol] = rows
             meta["done"][symbol] = target
@@ -882,6 +903,32 @@ def record(out, writer=None):
     return writer("long_store", payload, inputs=["data/panel_xs_long/index.csv", "data/panel_xs_long/census.json"])
 
 
+def stand(day, listing=""):
+    """What stands refused after a run, {name: {"why", "since"}}, also written to REFUSED_STATE: every name the index has
+    as refused, and 'round' when this run could not get a listing. A name goes once a build of it passed."""
+    earlier = load_json(REFUSED_STATE, {})
+    why = {row["symbol"]: row["reason"] for row in pl.read_index() if row["state"] == "refused"}
+    why.update({"round": listing} if listing else {})
+    standing = {name: {"why": reason, "since": (earlier.get(name) or {}).get("since") or day}
+                for name, reason in why.items()}
+    if standing != earlier:
+        try:
+            save_json(REFUSED_STATE, standing)
+        except OSError as exc:  # the exit says that something stands; the next run writes the names
+            print(f"UNSTAMPED panel_xs_long: ops/{os.path.basename(REFUSED_STATE)}: {type(exc).__name__}"[:200])
+    return standing
+
+
+def standing_lines(standing, told=()):
+    """One line for what stands refused from earlier runs, or none."""
+    names = sorted(set(standing) - set(told))
+    if not names:
+        return []
+    return [f"REFUSED panel_xs_long: {len(names)} still refused since {min(standing[n]['since'] for n in names)}: "
+            f"{' '.join(names[:SHOW])}" + (f" and {len(names) - SHOW} more" if len(names) > SHOW else "")
+            + f" (ops/{os.path.basename(REFUSED_STATE)})"]
+
+
 def report_lines(got):
     text = ["year  traded  alive_now  dead_now  listed  ended  coins"]
     text += [f"{y}  {r['traded']:6d}  {r['alive_now']:9d}  {r['dead_now']:8d}  {r['listed']:6d}  {r['ended']:5d}  "
@@ -936,22 +983,25 @@ def main(argv=None, getter=None, now=None, writer=None):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             print("WAITING panel_xs_long: another run holds ops/locks/panel_xs_long.lock")
-            return 75
+            return 3 if load_json(REFUSED_STATE, {}) else 75
         day = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
         try:
             out = run(getter=getter, now=now, max_seconds=args.max_seconds, symbols=split(args.symbols),
                       redo=split(args.redo))
         except Refused as exc:
+            for line in standing_lines(stand(day, str(exc)), told=("round",)):
+                print(line)
             print(f"REFUSED panel_xs_long {day}: {exc}; nothing changed")
             return 3
-        code = 3 if out["refused"] else 0 if out["idle"] or out["completed"] else 75
+        standing = stand(day)
+        code = 3 if standing else 0 if out["idle"] or out["completed"] else 75
         if out["completed"]:
             try:
                 record(out, writer)
             except Exception as exc:  # noqa: BLE001 - the store is written; only the record is missing
                 print(f"UNSTAMPED panel_xs_long: {type(exc).__name__}: {exc}"[:200])
                 code = code or 1
-    for line in lines(out):
+    for line in ([] if out["idle"] else standing_lines(standing, out["refused"])) + lines(out):
         print(line)
     return code
 

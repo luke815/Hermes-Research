@@ -52,6 +52,10 @@ INDEX_FIELDS = ("id", "file", "state", "reason", "symbol", "life", "lives", "sta
 SPLIT_DAYS = 7
 PRICE_BREAK = 2.0
 TRADFI_FROM = "2025-12-11"  # the first perp on a stock or metal in exchangeInfo on 2026-12-17 (XAUUSDT)
+# Perps on an index of coins, by the names in data/binance_symbols.txt. exchangeInfo types them INDEX while it lists them;
+# a settled one has no type left. universe_rank's list lacks three of them, and the boards read that list too, so adding
+# them there could move past weeks
+INDEX_BASKETS = ("BLUEBIRDUSDT", "BTCDOMUSDT", "DEFIUSDT", "FOOTBALLUSDT")
 MULTIPLIER = re.compile(r"^(1000000|10000|1000|1M)(?=[^\d])(.+)$")
 # (old symbol, new symbol, price of the new contract over the old one's). Written from memory of Binance's notices on
 # 2026-12-17, so a pair counts only once the store's own closes confirm the ratio (link_of)
@@ -146,7 +150,7 @@ def is_coin(symbol, seen, contract, last, is_crypto):
     """
     if symbol == "BTCUSDT":  # the list leaves it out as the benchmark
         return True
-    if not coin_type(contract):
+    if symbol in INDEX_BASKETS or not coin_type(contract):
         return False
     stock_since = not coin_type(seen) if contract.get("contract_type") else last < TRADFI_FROM
     return stock_since or is_crypto(symbol[:-4])
