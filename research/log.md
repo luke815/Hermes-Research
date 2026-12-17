@@ -1,4 +1,8 @@
 
+## 2026-12-17, N0e still filling, N0b posted again
+
+N0e dry-run: 892 live names, 57 files with holes, 113 holes, 455 days missing, known_no_bar 0. The :25 slot is filling them (results/2026-12-17_refill_panel_xs.json, stopped on its time budget, failed 0). N0b: box_report exit 0 at commit 1d848c2, 347 lines, posted in this delivery; done_check refuses a post-only item.
+
 ## 2026-12-16, N0e still open: the refill slot has not fired
 
 The dry-run lists 892 live names, 1784 holes and 7136 days missing, and ops/refill_panel_xs_nobar.json does not exist, so nothing is remembered as a no-bar answer. The scheduler was restarted at 20:01 UTC onto bfe561d, which carries the :25 slot, and no minute 25 has passed since, so results/ holds no refill_panel_xs record. data_guard check data/panel_xs: nothing removed, shrunk or rewritten.
