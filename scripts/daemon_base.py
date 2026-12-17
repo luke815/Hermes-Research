@@ -16,12 +16,16 @@ Guarantees:
     so a 5-minute daemon fires at :00:20, :05:20, ... regardless of how long the last cycle took.
     Sleep is capped at interval_sec, so a clock jump or a long cycle cannot stall the loop.
   - An exception inside a cycle is logged with a traceback, written to the heartbeat as last_error,
-    and the loop continues. Nothing inside a cycle can kill the daemon except SIGTERM/SIGINT.
+    and the loop continues. SystemExit counts as one: key() in six daemons raises it when /opt/data/.env lacks the
+    key, and it used to end the daemon. Nothing inside a cycle can kill the daemon except a signal.
   - Per-cycle budget: if a cycle runs longer than max_cycle_sec it is reported in the heartbeat
     (phase stays "working" with a started_at), so a hung pull is visible from the outside.
-  - SIGTERM ends the loop after the current cycle; the heartbeat records phase "stopped".
+  - SIGTERM, SIGINT and SIGHUP end the loop after the current cycle; the heartbeat records phase "stopped".
+  - The way out is always logged, as "NAME: exiting (<reason>) after N cycles", with the reason in the heartbeat
+    (exit_reason); a fatal error in the interpreter itself dumps its traceback to the log (faulthandler). A daemon
+    whose log just stops, with no such line, was killed by SIGKILL: stop's last resort, or the whole box going down.
 """
-import fcntl, json, os, signal, subprocess, sys, time, traceback
+import faulthandler, fcntl, json, os, signal, subprocess, sys, time, traceback
 
 _STOP = False
 
@@ -47,6 +51,10 @@ def _log(msg):
 
 def run_loop(name, interval_sec, cycle, align=True, offset_sec=0, max_cycle_sec=None):
     global _STOP
+    try:
+        faulthandler.enable(sys.stderr)  # stderr is ops/logs/NAME.log under procmgr
+    except (AttributeError, OSError, ValueError, RuntimeError):  # a stderr with no file behind it: nothing to dump to
+        pass
     os.makedirs("ops/locks", exist_ok=True)
     if os.path.exists(f"ops/disabled/{name}"):
         _log(f"{name}: disabled by procmgr (ops/disabled/{name}), exiting")
@@ -64,12 +72,16 @@ def run_loop(name, interval_sec, cycle, align=True, offset_sec=0, max_cycle_sec=
     version = _head()
     max_cycle_sec = max_cycle_sec or interval_sec
 
+    stop_signal = []
+
     def on_sig(signum, frame):
         global _STOP
         _STOP = True
+        stop_signal.append(signum)
         _log(f"{name}: signal {signum}, stopping after this cycle")
     signal.signal(signal.SIGTERM, on_sig)
     signal.signal(signal.SIGINT, on_sig)
+    signal.signal(signal.SIGHUP, on_sig)  # its default is a silent death
 
     state = {"name": name, "phase": "starting", "cycles": 0, "last_error": None, "version": version,
              "interval_sec": interval_sec, "pid": os.getpid(), "status_line": None}
@@ -84,36 +96,46 @@ def run_loop(name, interval_sec, cycle, align=True, offset_sec=0, max_cycle_sec=
     hb()
     _log(f"{name}: started pid {os.getpid()} version {version} interval {interval_sec}s")
     ctx = {"name": name, "version": version}
-    while not _STOP:
-        started = time.time()
-        hb(phase="working", started_at=int(started))
+    reason = "unknown"
+    try:
+        while not _STOP:
+            started = time.time()
+            hb(phase="working", started_at=int(started))
+            try:
+                result = cycle(ctx) or {}
+                state["cycles"] += 1
+                state["last_error"] = None
+                # status_line is already a state key, so the old filter dropped it and
+                # a working daemon looked stuck. The cycle's value is the one to keep.
+                keep = {k: v for k, v in result.items()
+                        if k not in state or k in ("as_of", "calls", "pushed", "status_line")}
+                hb(phase="idle", cycle_sec=round(time.time() - started, 1), **keep)
+                _log(f"{name}: cycle {state['cycles']} ok in {time.time() - started:.1f}s {json.dumps(result)[:300]}")
+            except (Exception, SystemExit) as e:  # a SystemExit from key() is a failed cycle, not the end
+                err = f"{type(e).__name__}: {e}"
+                _log(f"{name}: cycle error {err}\n" + traceback.format_exc())
+                hb(phase="error", last_error=err[:300], cycle_sec=round(time.time() - started, 1))
+            if time.time() - started > max_cycle_sec:
+                _log(f"{name}: cycle took {time.time() - started:.0f}s, over the {max_cycle_sec}s budget")
+            if _STOP:
+                break
+            now = time.time()
+            if align:
+                nxt = (int(now) // interval_sec + 1) * interval_sec + offset_sec
+                sleep_for = max(1, min(interval_sec, nxt - now))
+            else:
+                sleep_for = max(1, min(interval_sec, interval_sec - (now - started)))
+            # sleep in short slices so SIGTERM is honoured promptly
+            end = time.time() + sleep_for
+            while not _STOP and time.time() < end:
+                time.sleep(min(5, max(0.1, end - time.time())))
+        reason = f"signal {stop_signal[0]}" if stop_signal else "stop requested"
+    except BaseException as e:  # outside a cycle: a heartbeat write on a full disk, a KeyboardInterrupt
+        reason = f"{type(e).__name__}: {e}"[:300]
+        raise
+    finally:
         try:
-            result = cycle(ctx) or {}
-            state["cycles"] += 1
-            state["last_error"] = None
-            # status_line is already a state key, so the old filter dropped it and
-            # a working daemon looked stuck. The cycle's value is the one to keep.
-            keep = {k: v for k, v in result.items()
-                    if k not in state or k in ("as_of", "calls", "pushed", "status_line")}
-            hb(phase="idle", cycle_sec=round(time.time() - started, 1), **keep)
-            _log(f"{name}: cycle {state['cycles']} ok in {time.time() - started:.1f}s {json.dumps(result)[:300]}")
-        except Exception as e:
-            err = f"{type(e).__name__}: {e}"
-            _log(f"{name}: cycle error {err}\n" + traceback.format_exc())
-            hb(phase="error", last_error=err[:300], cycle_sec=round(time.time() - started, 1))
-        if time.time() - started > max_cycle_sec:
-            _log(f"{name}: cycle took {time.time() - started:.0f}s, over the {max_cycle_sec}s budget")
-        if _STOP:
-            break
-        now = time.time()
-        if align:
-            nxt = (int(now) // interval_sec + 1) * interval_sec + offset_sec
-            sleep_for = max(1, min(interval_sec, nxt - now))
-        else:
-            sleep_for = max(1, min(interval_sec, interval_sec - (now - started)))
-        # sleep in short slices so SIGTERM is honoured promptly
-        end = time.time() + sleep_for
-        while not _STOP and time.time() < end:
-            time.sleep(min(5, max(0.1, end - time.time())))
-    hb(phase="stopped")
-    _log(f"{name}: stopped after {state['cycles']} cycles")
+            hb(phase="stopped", exit_reason=reason)
+        except Exception:  # noqa: BLE001 - the log line below still says why
+            pass
+        _log(f"{name}: exiting ({reason}) after {state['cycles']} cycles")
