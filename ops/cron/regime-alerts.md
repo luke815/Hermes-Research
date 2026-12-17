@@ -31,7 +31,9 @@ The lines, with the defaults of ops/alerts.json (ops/RUNBOOK.md, "Intraday alert
     DESK paper trades for tonight's close (Tue 22 Dec, 24:00 UTC), by a rule that failed its history test: buy AAA, BBB 1.25% each; sell short CCC, DDD 1.25% each; BTC hedge short 0.41%. Percent of the paper book.
     DESK paper book 5.1% below its peak at live prices (brake at 10%, decided at the daily close)
     DESK paper book stopped on Sat 9 Jan: the book was 11.2% below its peak. Everything leaves at the Sun 10 Jan close. Only the owner can restart it.
+    DESK paper book entered the list of Mon 21 Dec at the Tue 22 Dec close, by a rule that failed its history test: 6 long, 6 short, BTC hedge short 0.41% of the paper book. Its trades were not posted before that close; all of them are on the Desk tab
     DESK no targets yet, 6 hours to the close: without a list by 24:00 UTC the paper book holds nothing this week. Why: <what the desk waits for>
+    DESK no paper list was entered at the Tue 22 Dec close: the paper book holds nothing this week, and the next list is entered at the Tue 29 Dec close at the earliest
     LS2 gates passed: all 4, over 310 weeks. The study is scored once, on a later night
     LS2 gates failed: <gate> (<why>). Nothing is scored, and the paper desk keeps its rule
     LS2 verdict: <book> NOT PROVEN, <mean>% a week, t <t>; <book> FAIL, ... Scored once, on <day>, over 310 weeks; ...

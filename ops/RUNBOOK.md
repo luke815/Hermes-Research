@@ -210,12 +210,17 @@ change applies from the next run after recover merges it. A key left out takes t
 - Paper desk (desk_lines, true; desk_max_age_days, 2), each line once for its event, all in percent of the paper book:
   - "DESK paper trades for tonight's close": the list is frozen, on the Tuesday. Cut to the largest names when it is long;
     the Desk tab has all. "Kept out by missing daily bars" names coins the list lacks because the panel has holes.
-  - "DESK paper book X% below its peak": at 50, 75 and 100 percent of the way to the brake, and again only after a close at
-    a new peak. "At live prices" is an estimate: the booked close moved by each coin's price since, without the day's
-    funding. Only the daily close stops the desk.
+  - "DESK paper book entered the list of <Monday> at the <Tuesday> close": instead of the trades line, when the list was
+    frozen too late for a run before the close (the desk's 23:50 run, or the box down then). The trades are on the Desk tab.
+  - "DESK paper book X% below its peak": at 50, 75 and 100 percent of the way to the brake while the book holds something,
+    and again only after a close at a new peak. "At live prices" is an estimate: the booked close moved by each coin's
+    price since, without the day's funding. Only the daily close stops the desk.
   - "DESK paper book stopped on <day>": the brake, or the live record. See "The paper desk" for the way back.
   - "DESK no targets yet, N hours to the close": from 18:00 UTC on a Tuesday without its list. Act on it as on DESK-LATE
     in "The paper desk". The health check posts the same fault within the hour as `desk: list refused`: one fault, not two.
+  - "DESK no paper list was entered at the <Tuesday> close": after that close, also when the box was down over it. The week
+    is lost: nothing to do. The health check's `health cleared: desk: list refused` that follows within the hour only
+    means that the desk stopped waiting for that list.
   Without the desk's key, or with one whose last close is over 2 days old, there are no such lines and the others are as they
   were before the desk. ops/alerts_state.json says under desk.key whether it is used, and why not.
 - LS2 study: "LS2 gates passed", "LS2 gates failed: <gate>" and "LS2 verdict: ..." once per record in results/ that verifies.
@@ -252,7 +257,8 @@ change applies from the next run after recover merges it. A key left out takes t
 - At most 8 lines a run (max_lines); past that, 7 and "+N more: ...", and fewer when one Telegram message would not hold
   them. The risk, DESK and LS2 lines come first. The state is ops/alerts_state.json (box-local);
   `sh scripts/py scripts/intraday_alerts.py --dry-run` prints what a run would post and saves nothing. Never edit or
-  delete the state file to re-post an alert: a deleted state re-posts every open position this week.
+  delete the state file to re-post an alert: a deleted state re-posts every open position this week, the trades of a list
+  that is not entered yet, and the newest LS2 line.
 
 ## The GitHub inbox
 Since 2026-12-17 an instruction can come as a file: the owner merges a pull request that adds inbox/<id>.md, the job
@@ -412,7 +418,10 @@ Every hour at :50, and in the daily refresh, scripts/desk_run.py marks the open 
 brake and the live record, and on a Tuesday (UTC) freezes the list of Monday in results/desk_targets/<week>.json. It is
 entered on paper at Tuesday's close and never changed. Lines and exits:
 - Exit 0: done. Exit 75, `WAIT <what>`: something is not on file yet; the next hour tries again. Nothing to do.
-  `WAIT another desk_run.py is at work`: two runs met, the other one does it.
+  `WAIT another desk_run.py is at work`: two runs met, the other one does it. On a Tuesday from about 00:50 until
+  Monday's funding is in (panel_xs_funding, about 02:35), `WAIT there is no list for <week>; alt_ls_board.py exit 0:
+  LEDGER-WAIT ...` is the board waiting for Monday's bars and funding before it writes its week: from 16:00 UTC it writes
+  it with what is on file.
 - `FROZEN results/desk_targets/<week>.json: <rule>, N long, N short, N left out`: the list is taken. If it goes on with
   `missing daily bars alone kept N coins off the list`, the panel has holes: the same names are on the page and in the
   file. Until 16:00 UTC a list waits while more than 2% of the coins it could have are lost that way, after it while
@@ -422,8 +431,11 @@ entered on paper at Tuesday's close and never changed. Lines and exits:
   open book is still marked. The file is put right by a pull request; the record as below.
 - Exit 2, `DESK-FREEZE <error>`: Monday's list could not be sized. Tried again every hour until Tuesday 24:00 UTC. Post
   it at once: the week is missed otherwise, and a missed week is never filled in.
-- Exit 2, `DESK-LATE none yet for <week>, ...: <what it waits for>`: past 17:00 UTC on Tuesday without a list. Look at
-  the named cause (the panel_append daemon, refill_panel_xs, the list's own script) before 24:00.
+- Exit 2, `DESK-LATE none yet for <week>, ...: <what it waits for>`: past 17:00 UTC on Tuesday without a list. Run
+  `sh scripts/py scripts/desk_run.py --check` and post its `panel`, `holes` and `list` lines with the DESK-LATE line, and
+  say that the week is lost at 24:00 UTC. If `panel` says the last whole day is not yesterday, the panel_append daemon is
+  behind: as in "Something is down, stale or unclear". The desk runs the list's own script itself every hour: do not
+  run it by hand.
 - Exit 3, `DESK-REFUSED <why>`: the book's files do not add up, or an input cannot be read. The book and the page stay
   as they were. Nothing is lost by it: the days are booked once the cause is gone. A full disk: free space. A file
   changed or gone: `git checkout HEAD -- results/desk_targets/<week>.json`, or all three of
@@ -435,14 +447,15 @@ entered on paper at Tuesday's close and never changed. Lines and exits:
   scored file was changed after it was written and is not committed, so that GitHub keeps the good copy; put it back
   with the same `git checkout HEAD --`.
 
-In Telegram the desk speaks through regime-alerts-script: the trades of a frozen list, the way to the brake, a stop and a
-late list ("Intraday alerts" above). Those lines need nothing done but the late list.
+In Telegram the desk speaks through regime-alerts-script: the trades of a frozen list, the way to the brake, a stop, a
+late list and a missed one ("Intraday alerts" above). Those lines need nothing done but the late list.
 
-The day before a list: `sh scripts/py scripts/desk_run.py --check`. It writes nothing, asks no vendor and takes no
-lock, so it may run at any time, also through the inbox. It prints the config, the rule and its label, the panel's last
-whole day, how many coins are tradeable and eligible, how many lack funding, how many are lost to missing bars, whether
-a list would have to wait, the last list sized on trial, and its time and memory. Exit 0: a list could be frozen. Exit
-75: it would wait, the line `list` says for what. Exit 2 and 3 as above.
+The day before a list, every Monday after the 06:35 refresh: `sh scripts/py scripts/desk_run.py --check`, and post its
+lines when the exit is not 0. It writes nothing, asks no vendor and takes no lock, so it may run at any time, also
+through the inbox. It prints the config, the rule and its label, the panel's last whole day, how many coins are
+tradeable and eligible, how many lack funding, how many are lost to missing bars, whether a list would have to wait, the
+last list sized on trial, and its time and memory. Exit 0: a list could be frozen. Exit 75: it would wait, the line
+`list` says for what. Exit 2 and 3 as above.
 
 ops/desk.json, through a pull request only:
 - `"enabled": false` acts from the next list on. A list that is frozen by then is entered and held to its exit. It
