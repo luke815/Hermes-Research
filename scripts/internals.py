@@ -16,8 +16,13 @@ that some file has (the rule in alt_ls_board.py main, taken before the
 calendar reindex), so a partial refresh on the newest day is not read as the
 market. A percentile is reported only when the as_of day has the reading.
 
+A collapsed breadth is not published. When fewer than THIN_SHARE (half) of the names with a close on the as_of
+have a full 50-day window, as after a day every file lacks (the 2026-11-23 and 11-29..12-05 panel_xs holes left 0
+of 873), the script prints one line starting THIN-BREADTH with the numbers and exits 3 without writing, so recover
+shows a FAIL and the last key stays rather than a run of nulls.
+
 Usage: python3 scripts/internals.py
-Exit 0 when the key is written; 3 when there is no panel or no complete day, and nothing is written.
+Exit 0 when the key is written; 3 when there is no panel, no complete day or a thin breadth, and nothing is written.
 """
 
 import os
@@ -51,6 +56,7 @@ def load():
 
 
 YEAR = 365  # crypto trades every day; 252 bars is eight months, not a year
+THIN_SHARE = 0.5  # below this share of universe_n with a full 50-day window, the breadth is not published
 
 
 def pct_of_year(series):
@@ -81,7 +87,8 @@ def last_complete(wide):
     return full.index[-1] if len(full) else None
 
 
-def main():
+def build():
+    """The internals key from the panel files. Exits 3, nothing written, when there is no panel or no complete day."""
     stacked = load()
     if stacked.empty:
         print("no panel: no binance_*.csv file in data/panel_xs with 60 closes; nothing written")
@@ -149,6 +156,24 @@ def main():
             "above_200d": [None if pd.isna(v) else round(float(v), 4) for v in above_200.iloc[-YEAR:]],
         },
     }
+    return internals
+
+
+def thin_breadth(internals):
+    """The THIN-BREADTH line when under THIN_SHARE of the as_of's names have a full 50-day window, else None."""
+    names, universe = internals["breadth_names"]["above_50d"], internals["universe_n"]
+    if names >= THIN_SHARE * universe:
+        return None
+    return (f"THIN-BREADTH as_of {internals['as_of']}: above_50d has {names} names with a full 50-day window of "
+            f"{universe} with a close (under {THIN_SHARE:g} of them); breadth not published, nothing written")
+
+
+def main():
+    internals = build()
+    thin = thin_breadth(internals)
+    if thin:
+        print(thin)
+        sys.exit(3)
     write_key(KEY, internals)
     print(f"internals as_of {internals['as_of']} names {internals['universe_n']} "
           f"above_50d {internals['breadth']['above_50d']}")
