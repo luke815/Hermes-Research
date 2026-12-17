@@ -201,10 +201,26 @@ change applies from the next run after recover merges it. A key left out takes t
   move. Before the entry close the list is pending and nothing is alerted. LATE rows are not positions. A list written
   after its entry close (listed_at after the entry row's day: the Tuesday refresh ran late) is alerted, and each line
   says "listed <day>, after the entry close": its P&L is the model's, from a close the owner could not trade. A new
-  week starts from zero.
+  week starts from zero. While the paper desk holds the same week, each line ends with what the name is there: "1.25% of
+  the paper book, costs 0.16%" (the weight at entry, and what the price move alone makes of the book), or "not in the paper
+  book". A name only the desk holds is watched too. A coin the two hold on opposite sides posts as the desk has it.
 - Basket (basket_step_pct, 5): mean move of the longs minus mean move of the shorts since entry, posted the same way.
   The line gives the long leg and the short leg with the P&L sign, so they add up to the spread: "short leg +2.0%"
-  means the shorts fell 2%.
+  means the shorts fell 2%. It is the board's list at equal weights, never the paper book.
+- Paper desk (desk_lines, true; desk_max_age_days, 2), each line once for its event, all in percent of the paper book:
+  - "DESK paper trades for tonight's close": the list is frozen, on the Tuesday. Cut to the largest names when it is long;
+    the Desk tab has all. "Kept out by missing daily bars" names coins the list lacks because the panel has holes.
+  - "DESK paper book X% below its peak": at 50, 75 and 100 percent of the way to the brake, and again only after a close at
+    a new peak. "At live prices" is an estimate: the booked close moved by each coin's price since, without the day's
+    funding. Only the daily close stops the desk.
+  - "DESK paper book stopped on <day>": the brake, or the live record. See "The paper desk" for the way back.
+  - "DESK no targets yet, N hours to the close": from 18:00 UTC on a Tuesday without its list. Act on it as on DESK-LATE
+    in "The paper desk". The health check posts the same fault within the hour as `desk: list refused`: one fault, not two.
+  Without the desk's key, or with one whose last close is over 2 days old, there are no such lines and the others are as they
+  were before the desk. ops/alerts_state.json says under desk.key whether it is used, and why not.
+- LS2 study: "LS2 gates passed", "LS2 gates failed: <gate>" and "LS2 verdict: ..." once per record in results/ that verifies.
+  Post them as they are and add nothing to a verdict. The health check also has `ls2_study: gates failed` for as long as it
+  stands.
 - Risk card (risk_dial_change, 0.05): dashboard/keys/risk.json's state differs from the one last posted, or its dial
   moved 0.05 from the dial last posted. The card is built each morning, so this posts after the morning build. The
   first run records the card and posts nothing.
@@ -233,7 +249,8 @@ change applies from the next run after recover merges it. A key left out takes t
     more than 5 times off both (mark_sanity_ratio). A squeeze that builds run by run is followed, and the name is
     watched again once a mark is back inside. After a gap in the marks (a STALE line before it) the jump can be real and
     the loss is not alerted: post the mark in data/intraday/marks.json beside the entry.
-- At most 8 lines a run (max_lines); past that, 7 and "+N more: ...". The state is ops/alerts_state.json (box-local);
+- At most 8 lines a run (max_lines); past that, 7 and "+N more: ...", and fewer when one Telegram message would not hold
+  them. The risk, DESK and LS2 lines come first. The state is ops/alerts_state.json (box-local);
   `sh scripts/py scripts/intraday_alerts.py --dry-run` prints what a run would post and saves nothing. Never edit or
   delete the state file to re-post an alert: a deleted state re-posts every open position this week.
 
@@ -417,6 +434,9 @@ entered on paper at Tuesday's close and never changed. Lines and exits:
   (ops/desk_refused.json, which a clean run removes; do not edit it). `desk_record` in a recover record: a frozen or
   scored file was changed after it was written and is not committed, so that GitHub keeps the good copy; put it back
   with the same `git checkout HEAD --`.
+
+In Telegram the desk speaks through regime-alerts-script: the trades of a frozen list, the way to the brake, a stop and a
+late list ("Intraday alerts" above). Those lines need nothing done but the late list.
 
 The day before a list: `sh scripts/py scripts/desk_run.py --check`. It writes nothing, asks no vendor and takes no
 lock, so it may run at any time, also through the inbox. It prints the config, the rule and its label, the panel's last

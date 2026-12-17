@@ -1,4 +1,4 @@
-"""Intraday alerts for the long/short book and the risk card: a no-agent Hermes cron job every 15 minutes.
+"""Intraday alerts for the long/short list, the paper desk and the risk card: a no-agent Hermes cron job every 15 minutes.
 
 Owner decision of 2026-12-17: what must run nonstop is a plain script with no model in the loop. Hermes posts what
 ops/cron/scripts/regime_alerts.sh prints, and that prints only this script's POST lines, so a quiet run posts nothing.
@@ -21,6 +21,14 @@ Inputs
              names only, never the universe.
   risk card  dashboard/keys/risk.json (scripts/build_risk.py, each morning), and data/panel.csv btc_price once a day
              for the BTC watch levels.
+  paper desk dashboard/keys/desk.json (scripts/desk_run.py, every hour): its alerts block (the open week, each coin's
+             weight and entry), the trades of a frozen list, the booked close and the brake. Its weeks run as the
+             board's do, so the two meet when the desk's week is the open one; until the desk has booked the entry of a
+             new week, an hour or so after that close, its block is of the week before and is not used. The key is not
+             read at all while it is missing or over desk_max_age_days old: every line is then as it was without a desk,
+             and there is no DESK line. ops/desk.json, ops/desk_refused.json and results/desk_targets say whether a list
+             is due and why it is not there.
+  LS2 study  the newest results/<day>_ls2_gates.json and _ls2_score.json that verify. They do not need the desk's key.
 
 Lines (thresholds in ops/alerts.json; DEFAULTS below for a missing key)
   ALERT <side> <SYM> <pnl>% since entry <W+1> (last posted <pnl>%; price <move>%)
@@ -28,10 +36,28 @@ Lines (thresholds in ops/alerts.json; DEFAULTS below for a missing key)
       -10%) is position_step_pct or more from the P&L last posted for it this week, 0 at entry. Either way: a new
       high, a fall from a posted high and a round trip all post, each time the P&L has moved a whole step from the
       last line. A P&L that hovers posts once; a jump of several steps posts once. Shorts also give the price move.
+      While the desk's week is the open one the line ends '1.25% of the paper book, costs 0.16%' (the weight at
+      entry, and what the price move makes of the book, funding and trading costs apart), or 'not in the paper book' for
+      a name of the board that the desk does not hold. A name that only the desk holds is watched like the others, from
+      the desk's entry price. Where the two hold a coin on opposite sides, only the desk's side posts.
   ALERT basket spread <x>% since entry <W+1> (long leg <a>%, short leg <b>%; last posted <x>%)
       Mean price move of the longs minus mean price move of the shorts: the book's P&L, the sum of the two legs,
       each with the P&L sign (a short leg of +2% means the shorts fell 2%). Posts at basket_step_pct from the spread
-      last posted, as the positions do.
+      last posted, as the positions do. It is the board's list at equal weights, and says so while the desk holds
+      another rule's.
+  DESK paper trades for tonight's close (<day>, 24:00 UTC), by <what its test said of the rule>: ...
+      Once a list, from the run after the desk froze it until its entry close. In percent of the paper book, at most
+      TRADES_CHARS long: with more names than fit, each group names its largest and counts the rest.
+  DESK paper book <x>% below its peak at live prices | at the <day> close (brake at <y>%)
+      Once each at 50, 75 and 100 percent of the way to the brake, again only after a close at a new peak or in a new
+      epoch. Live is an estimate: the booked close, moved by each coin's and BTC's price since. The close decides.
+  DESK paper book stopped on <day>: ...
+      Once a stop, by the brake or by a look at the live record.
+  DESK no targets yet, 6 hours to the close: ...
+      Once a Tuesday from 18:00 UTC, when a list is due (the desk is on, has a rule and is not stopped) and none is
+      frozen. The health check posts the same fault later, as a job that needs repair.
+  LS2 gates passed | LS2 gates failed: <gate> (<why>) | LS2 verdict: ...
+      Once per record. The verdict has each book's t, its weekly mean and the weeks, and what the desk does next.
   ALERT risk state <a> -> <b> (dial <x> -> <y>), card <as_of>  or  ALERT risk dial <x> -> <y> (state <s>), card <as_of>
       The card's state differs from the one last posted, or its dial moved risk_dial_change or more from the dial
       last posted (the vol scalar moves the dial a little every day). The first run records the card and posts
@@ -54,13 +80,15 @@ Lines (thresholds in ops/alerts.json; DEFAULTS below for a missing key)
       unwatched name once a week per reason, and again when it was watched in between and that line is older than
       notice_every_hours.
 
-At most max_lines lines a run: the first max_lines - 1 in order (risk, ERROR, STALE, the week's unwatched names,
-WATCH, basket, positions by size of move, other NOTEs), then '+N more: ...' naming the rest; those count as posted.
+At most max_lines lines a run: the first max_lines - 1 in order (risk, DESK, LS2, ERROR, STALE, the week's unwatched
+names, WATCH, basket, positions by size of move, those of the paper book first, other NOTEs), then '+N more: ...' naming
+the rest; those count as posted. Fewer lines when they would not fit one Telegram message (MESSAGE_CHARS).
 
 State: ops/alerts_state.json (box-local, gitignored), written atomically before anything is printed. The week's
 record is replaced only when another week opens, so its posts start from zero then; a run that cannot read the
 ledger, or reads it without the open week (a checkout rewriting it, say), leaves the record as it was and posts
-nothing again. An unreadable state file starts afresh (one repeat at most).
+nothing again. An unreadable state file starts afresh (one repeat at most). What the desk and the study posted is kept
+beside it (desk, ls2), so a state file from before 2026-12-18 goes on as it is: nothing it posted is posted again.
 
 Usage: sh scripts/py scripts/intraday_alerts.py [--dry-run]
   'POST <line>' for each line to post, then one 'END ...' line. --dry-run computes and prints without saving. Exit 0,
@@ -73,6 +101,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import glob
+import itertools
 import json
 import math
 import os
@@ -96,6 +126,11 @@ PATHS = {
     "risk": os.path.join(ROOT, "dashboard", "keys", "risk.json"),
     "marks": os.path.join(ROOT, "data", "intraday", "marks.json"),
     "store": os.path.join(ROOT, "data", "intraday", "5m"),
+    "desk": os.path.join(ROOT, "dashboard", "keys", "desk.json"),
+    "desk_config": os.path.join(ROOT, "ops", "desk.json"),
+    "desk_faults": os.path.join(ROOT, "ops", "desk_refused.json"),
+    "ls2": os.path.join(ROOT, "dashboard", "keys", "ls2.json"),
+    "results": os.path.join(ROOT, "results"),
 }
 DEFAULTS = {
     "position_step_pct": 10.0,  # per position: P&L points since entry, from the P&L last posted, either way
@@ -110,8 +145,18 @@ DEFAULTS = {
     "mark_sanity_ratio": 5.0,
     "btc_watch": True,  # the WATCH lines
     "watch_max_per_day": 6,  # WATCH lines per input a day: a whipsaw at the level posts each side change up to this
+    "desk_lines": True,  # the DESK and LS2 lines, and what the other lines say of the paper book
+    "desk_max_age_days": 2.0,  # an older desk key is not read: every line is then as it is without a desk
 }
-RISK, ERROR, STALE, UNWATCHED, WATCH, BASKET, POSITION, NOTE = range(8)  # line order, for the cap
+RISK, DESK, LS2, ERROR, STALE, UNWATCHED, WATCH, BASKET, POSITION, NOTE = range(10)  # line order, for the cap
+MESSAGE_CHARS = 3900  # what one run may post: Hermes sends it as one message, and Telegram takes 4096 characters
+TRADES_CHARS = 900  # the paper trades: a screen of a phone, and room for the run's other lines beside it
+BRAKE_STEPS = (50, 75, 100)  # percent of the way to the paper book's brake
+LIST_DUE_HOUR = 18  # UTC on a Tuesday: from then on a paper book without its list is told, six hours before the close
+SMALL_TRADE = 0.05  # percent of the book: a name that stays and is brought back to size by less is counted, not named
+RULE_WORDS = {"failed_history": "a rule that failed its history test", "not_proven": "a rule that is not proven",
+              "on_trial": "a rule on trial", "confirmed": "a rule that passed its live test"}
+LS2_BOOKS = {"three": "Three rankings averaged", "funding": "Funding alone"}  # as the page names them
 MARKS_FILE = "data/intraday/marks.json"
 SUFFIX = re.compile(r"(-USDT-SWAP|-USDT|USDT)$")  # alt_ls_board.load_xs's symbol from a panel_xs file name
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}$")
@@ -132,6 +177,12 @@ def midnight(day):
 
 def utc_day(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).date().isoformat()
+
+
+def say_day(day):
+    """Tue 22 Dec."""
+    got = date.fromisoformat(day)
+    return f"{got:%a} {got.day} {got:%b}"
 
 
 def number(value):
@@ -359,9 +410,11 @@ def keep_unopened(state, now):
                          else "kept: the last read of results/ls_ledger.csv had no open week")
 
 
-def book(state, weeks, listed, now, prices, source, cfg, panel_dir, add):
+def book(state, weeks, listed, now, prices, source, cfg, panel_dir, add, paper=None):
     """The open week's position and basket lines (prices None: nothing alerted, entries still read), the week's record
-    in state['week'] and the pending list in state['pending']. source is where the marks came from."""
+    in state['week'] and the pending list in state['pending']. source is where the marks came from; paper is
+    paper_book(), whose names are watched with the board's while it is of the same week. Returns the marks taken,
+    {'short ZRO': mark}."""
     open_w, pending = pick_weeks(weeks, now)
     state["pending"] = None
     if pending:
@@ -372,7 +425,7 @@ def book(state, weeks, listed, now, prices, source, cfg, panel_dir, add):
                                       "its moves are not alerted before then"}
     if open_w is None:
         keep_unopened(state, now)
-        return
+        return {}
     t = week_times(open_w)
     rec = state.get("week")
     if not isinstance(rec, dict) or rec.get("week") != open_w:  # another week: its posts start from zero
@@ -382,7 +435,10 @@ def book(state, weeks, listed, now, prices, source, cfg, panel_dir, add):
     state["week"] = rec
     rec["open"] = True
     rec["status"] = f"open: entered at the close of {t['entry_date']}, exits at the close of {t['exit_date']}"
-    held = [f"{s} {n}" for s, n in weeks[open_w]]
+    board = [f"{s} {n}" for s, n in weeks[open_w]]
+    paper = paper if paper and paper["week"] == open_w else None
+    legs = paper["legs"] if paper else {}
+    held = board + [key for key in legs if key not in board]  # a name that only the paper book holds is watched too
     late = {}  # listed after the entry row's day: written after the entry close, which the owner could not trade
     for key in held:
         day = listed.get((open_w, key)) or ""
@@ -393,11 +449,13 @@ def book(state, weeks, listed, now, prices, source, cfg, panel_dir, add):
     if missing:  # once per name per week: the panel_xs files of the book's names only
         files = panel_files(panel_dir)
         for key in missing:
-            close = entry_close(files.get(key.split(" ", 1)[1], []), t["entry_date"])
+            close = entry_close(files.get(key.split(" ", 1)[1], []), t["entry_date"]) if key in board else None
+            if close is None and key in legs:  # the price the desk booked its entry at
+                close = legs[key][1]
             if close is not None:
                 rec["entries"][key] = close
     if prices is None:
-        return
+        return {}
     since = f"since entry {t['entry_date']}"
     step, ratio_max = cfg["position_step_pct"], cfg["mark_sanity_ratio"]
     posted, seen = rec.setdefault("posted", {}), rec.setdefault("last", {})
@@ -426,17 +484,22 @@ def book(state, weeks, listed, now, prices, source, cfg, panel_dir, add):
         moves[key] = (mark / entry - 1) * 100
         pnl = moves[key] if side == "long" else 0.0 - moves[key]
         seen[key] = {"entry": entry, "mark": mark, "pnl_pct": round(pnl, 2), "at": iso(now)}
+        if key not in legs and f"{'short' if side == 'long' else 'long'} {sym}" in legs:
+            continue  # another rule's list can hold the coin the other way: one move, one line, and it is the paper book's
         was = number(posted.get(key))
         if moved(pnl, was or 0.0, step):
             posted[key] = round(pnl, 4)
             notes = ([f"last posted {pct(was)}"] if was is not None else []) + \
                     ([f"price {pct(moves[key])}"] if side == "short" else []) + \
-                    ([f"listed {late[key]}, after the entry close"] if key in late else [])
+                    ([f"listed {late[key]}, after the entry close"] if key in late else []) + \
+                    ([paper_note(key, mark, legs)] if paper else [])
             add(POSITION, f"ALERT {side} {sym} {pct(pnl)} {since}" + (f" ({'; '.join(notes)})" if notes else ""),
-                f"{side} {sym} {pnl:+.0f}%", -abs(pnl - (was or 0.0)))
+                f"{side} {sym} {pnl:+.0f}%",
+                # at the cap the names outside the paper book are cut before those in it
+                (1e9 if paper and key not in legs else 0.0) - abs(pnl - (was or 0.0)))
     rec["unwatched"] = unwatched
-    longs = [m for k, m in moves.items() if k.startswith("long ")]
-    shorts = [m for k, m in moves.items() if k.startswith("short ")]
+    longs = [moves[k] for k in board if k in moves and k.startswith("long ")]
+    shorts = [moves[k] for k in board if k in moves and k.startswith("short ")]
     if longs and shorts:
         long_leg, short_leg = sum(longs) / len(longs), 0.0 - sum(shorts) / len(shorts)  # each with the P&L sign
         spread = long_leg + short_leg  # the mean long move minus the mean short move
@@ -446,11 +509,12 @@ def book(state, weeks, listed, now, prices, source, cfg, panel_dir, add):
         was = number(rec.get("basket_posted"))
         if moved(spread, was or 0.0, cfg["basket_step_pct"]):
             rec["basket_posted"] = round(spread, 4)
-            lates = sorted(late[k] for k in moves if k in late)
+            lates = sorted(late[k] for k in board if k in moves and k in late)
             notes = [f"long leg {pct(long_leg)}, short leg {pct(short_leg)}"] + \
                     ([f"last posted {pct(was)}"] if was is not None else []) + \
-                    ([f"{marked} of {len(held)} names marked"] if marked < len(held) else []) + \
-                    ([f"listed {lates[-1]}, after the entry close"] if lates else [])
+                    ([f"{marked} of {len(board)} names marked"] if marked < len(board) else []) + \
+                    ([f"listed {lates[-1]}, after the entry close"] if lates else []) + \
+                    (["the board's list, not the paper book"] if paper and paper["rule"] != "ALT_LS" else [])
             add(BASKET, f"ALERT basket spread {pct(spread)} {since} ({'; '.join(notes)})", f"basket {spread:+.0f}%",
                 -abs(spread - (was or 0.0)))
     # {name: {reason: when it was last said}}. A name watched again forgets the lines older than notice_every_hours, so
@@ -469,6 +533,256 @@ def book(state, weeks, listed, now, prices, source, cfg, panel_dir, add):
         add(UNWATCHED, f"NOTE week {open_w} not watched: " + "; ".join(f"{', '.join(keys)} ({why})"
                                                                      for why, keys in reasons.items()),
             f"not watched: {', '.join(new)}")
+    return {key: seen[key]["mark"] for key in moves}
+
+
+# ---------------------------------------------------------------- the paper desk
+def read_desk(path, now, cfg):
+    """(the desk's page key, what the state says of it). The key is None while there is none, and once what it shows is
+    over desk_max_age_days old: the last close booked, or before the first one the writing, as the page counts it."""
+    key = read_json(path)
+    if key is None:
+        return None, "not used: dashboard/keys/desk.json missing or unreadable"
+    as_of, written = key.get("as_of"), key.get("written_at")
+    shown = f"the {as_of} close" if as_of else f"nothing booked yet, written {written}"
+    at = midnight(add_days(as_of, 1)) if as_of else datetime.fromisoformat(written.replace("Z", "+00:00")).timestamp()
+    if now - at > cfg["desk_max_age_days"] * 86400:
+        return None, f"not used: {shown}, over {cfg['desk_max_age_days']:g} days ago"
+    return key, f"used: {shown}"
+
+
+def paper_book(key):
+    """The open paper book for the position lines, {week, rule, legs: {'short ZRO': (percent of the book, entry price)}},
+    or None while the desk holds nothing."""
+    alerts = (key or {}).get("alerts") or {}
+    if not DAY.match(str(alerts.get("week"))):
+        return None
+    return {"week": alerts["week"], "rule": key.get("rule"),
+            "legs": {f"{leg['side']} {leg['symbol']}": (float(leg["weight_pct"]), float(leg["entry"]))
+                     for leg in alerts.get("legs") or []}}
+
+
+def paper_note(key, mark, legs):
+    """What a position line says of the paper book: the weight at entry, and what the price move makes of the book."""
+    if key not in legs:
+        return "not in the paper book"
+    weight, entry = legs[key]
+    made = weight * (mark / entry - 1) * (1 if key.startswith("long ") else -1)
+    return f"{weight:.2f}% of the paper book, {'costs' if made < 0 else 'adds'} {abs(made):.2f}%"
+
+
+def desk_steps(state, key, now, marks, btc, p, add):
+    """The DESK lines as steps of their own, so that one that fails does not hold back the others. state['desk'] keeps what
+    was said: the stop, the Monday of the trades and of the late list, and the brake steps with the close they were said on.
+    Each is kept only once its line is made, so a line that cannot be made stays due."""
+    rec, planned = state["desk"], key.get("planned") or {}
+    stopped, week = (key.get("live") or {}).get("stopped"), planned.get("week")
+
+    def stop():
+        """By the brake, or by a look at the live record: either ends the book, and only the owner starts it again."""
+        which = f"{stopped}, epoch {key.get('epoch')}"
+        if stopped and rec.get("stopped") != which:
+            said = str(key.get("status_text") or f"Stopped on {say_day(stopped)}.")
+            said = said[0].lower() + said[1:].replace("Only you can", "Only the owner can")
+            add(DESK, f"DESK paper book {said}", "paper book stopped", -3)
+            rec["stopped"] = which
+
+    def brake():
+        if not stopped:
+            brake_line(rec, key, live_drawdown(key, marks, btc, now, p["panel_xs"]), add)
+
+    def trades():
+        """Once a list, from its freeze to its entry close. A stopped book's way out has trades and no list: stop() tells it."""
+        if week and rec.get("trades") != week and now < midnight(add_days(planned["for_close"], 1)):
+            add(DESK, trades_line(planned), "paper trades", -1)
+            rec["trades"] = week
+
+    def late():
+        """Once a Tuesday, from LIST_DUE_HOUR on, when a list is due and none is frozen."""
+        today = utc_day(now)
+        monday, left = add_days(today, -1), midnight(add_days(today, 1)) - now
+        if date.fromisoformat(today).weekday() != 1 or left > (24 - LIST_DUE_HOUR) * 3600 or rec.get("no_list") == monday:
+            return
+        if stopped or week == monday or os.path.exists(os.path.join(p["results"], "desk_targets", f"{monday}.json")):
+            return
+        if not list_due(read_json(p["desk_config"]), read_json(p["ls2"])):
+            return
+        faults, hours = read_json(p["desk_faults"]) or {}, max(1, round(left / 3600))
+        # what the desk's last run says is in the way, in the words it left for the health check
+        why = "; ".join(str(faults[name].get("why")).split("at 24:00 UTC: ")[-1]
+                        for name in ("list", "config", "score_record", "book") if isinstance(faults.get(name), dict))
+        add(DESK, f"DESK no targets yet, {hours} hour{'s' if hours > 1 else ''} to the close: without a list by 24:00 UTC "
+                  f"the paper book holds nothing this week" + (f". Why: {why[:200]}" if why else ""), "no paper targets", -2)
+        rec["no_list"] = monday
+    return stop, brake, trades, late
+
+
+def list_due(config, study):
+    """Whether a Tuesday should bring a list: the desk is switched on and there is a rule to hold, LS2's once it is scored
+    (research/outside/LS2_PREREG.md, section 15). With a config that cannot be read no list comes, so it counts as due."""
+    config, study = config or {}, study or {}
+    rule = study.get("held_by_desk") if study.get("stage") == "scored" else config.get("first_rule", "not read")
+    return config.get("enabled") is not False and rule is not None
+
+
+def live_drawdown(key, marks, btc, now, panel_dir):
+    """(percent below the peak at the live marks, coins that had one, coins held), or None: nothing held, no marks, or the
+    exit close has passed and the desk has not booked it yet.
+
+    The book since its last booked close: each coin's size at that close, in percent of the book, times its move since, and
+    the BTC hedge the same way. A coin without a mark stays at its last price, as the desk carries it. The day's funding is
+    left out, and the hedge while the panel has no BTC close of that day; the booked close has both."""
+    rows, size, alerts = key.get("positions") or [], key.get("exposure") or {}, key.get("alerts") or {}
+    if not rows or not marks or now >= midnight(add_days(key["exit_date"], 1)):
+        return None
+    parts = [r["weight_pct"] * r["mark"] / r["entry"] for r in rows]
+    scale, made, found = (size["long_pct"] + size["short_pct"]) / sum(parts), 0.0, 0
+    for row, part in zip(rows, parts):
+        mark = marks.get(f"{row['side']} {row['symbol']}")
+        if mark is not None:
+            found += 1
+            made += (1 if row["side"] == "long" else -1) * part * scale * (mark / row["mark"] - 1)
+    if not found:
+        return None
+    hedge = number(size.get("btc_hedge_pct")) or 0.0
+    close = entry_close([os.path.join(panel_dir, "binance_BTCUSDT.csv")], key["as_of"]) if hedge and btc else None
+    if close:
+        made += hedge * (btc / close - 1)
+    return max(0.0, 100 * (1 - alerts["index_last_close"] * (1 + made / 100) / alerts["peak_index"])), found, len(rows)
+
+
+def brake_line(rec, key, live, add):
+    """DESK paper book <x>% below its peak: once each at BRAKE_STEPS of the way to the brake, at live prices or at the booked
+    close, whichever gets there first; a jump over two steps is one line. A close at a new peak, or a new epoch, starts them
+    over. Only a close stops the desk, and that has its own line."""
+    booked, brake = (number((key.get("book") or {}).get(name)) for name in ("drawdown_pct", "brake_pct"))
+    rec["live"] = {"drawdown_pct": round(live[0], 2), "marked": live[1], "held": live[2]} if live else None
+    if not brake or booked is None:
+        return
+    said = rec.get("brake") if isinstance(rec.get("brake"), dict) else {}
+    nav = key.get("nav") or {}
+    top, peak = max(((x, day) for day, x in zip(nav.get("date") or [], nav.get("index") or []) if x is not None),
+                    default=(0.0, ""))
+    peak = peak if top > 100 else ""  # an epoch starts at 100, before its first day: no close has been above that yet
+    said = {"epoch": key.get("epoch"), "said": {step: day for step, day in (said.get("said") or {}).items()
+                                               if said.get("epoch") == key.get("epoch") and peak <= day}}
+    rec["brake"] = said
+    at_live, at_close = (max((step for step in BRAKE_STEPS if down is not None and down >= step * brake / 100 - 1e-9),
+                             default=0) for down in (live[0] if live else None, booked))
+    step = max(at_live, at_close)
+    if not step or str(step) in said["said"]:
+        return
+    said["said"].update({str(s): key["as_of"] for s in BRAKE_STEPS if s <= step})
+    down = live[0] if at_live == step else booked
+    down = f"DESK paper book {math.floor(down * 10 + 1e-6) / 10:.1f}% below its peak"  # cut, so 9.96 is not a 10.0
+    if at_live < step:
+        text = f"{down} at the {say_day(key['as_of'])} close (brake at {brake:g}%)"
+    elif step < 100:
+        text = f"{down} at live prices (brake at {brake:g}%, decided at the daily close)"
+    else:
+        text = (f"{down} at live prices, past the brake at {brake:g}%: if the day closes there, the whole book leaves at the "
+                "next close")
+    if at_live == step and live[1] < live[2]:
+        text += f"; {live[1]} of {live[2]} coins have a live price"
+    add(DESK, text, "paper book below its peak", -2)
+
+
+def trades_line(planned):
+    """The paper trades of a frozen list in words: what comes in, what goes out, what is resized, the BTC hedge, and what of
+    the list is left out. Cut to fewer names a group until it fits TRADES_CHARS; the Desk tab has them all."""
+    groups = {"buy": [], "sell short": [], "close long": [], "cover short": [], "trim": [], "top up": []}
+    hedge, small = None, 0
+    for trade in planned.get("trades") or []:
+        name, was, to = trade["symbol"], number(trade.get("from_pct")) or 0.0, number(trade.get("to_pct")) or 0.0
+        if name == "BTC":
+            hedge = to  # a new epoch closes the old hedge first and then enters its own: the last one stands
+            continue
+        stays = was * to > 0
+        if was and not stays:
+            groups["close long" if was > 0 else "cover short"].append((-abs(was), name))
+        if to and not stays:
+            groups["buy" if to > 0 else "sell short"].append((-abs(to), name))
+        if stays and abs(to - was) < SMALL_TRADE:
+            small += 1
+        elif stays:
+            groups["trim" if abs(to) < abs(was) else "top up"].append((-abs(to), name))
+
+    def words(what, rows, most):
+        rows = sorted(rows, key=lambda row: row[0])  # the largest first, the list's order among equals
+        shown = rows[:most]
+        if what in ("close long", "cover short"):
+            said = ", ".join(name for _, name in shown)
+        else:
+            said = []
+            for size, same in itertools.groupby(shown, key=lambda row: f"{-row[0]:.2f}%"):
+                names = [name for _, name in same]
+                said.append(", ".join(names) + (f" to {size}" if what in ("trim", "top up") else
+                                                f" {size}{' each' if len(names) > 1 else ''}"))
+            said = ", ".join(said)
+        return f"{what} {said}" + (f" and {len(rows) - len(shown)} more" if len(rows) > len(shown) else "")
+
+    def some(rows, most):
+        names = [str(row.get("symbol")) for row in rows]
+        return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+    start = f"DESK paper trades for tonight's close ({say_day(planned['for_close'])}, 24:00 UTC)"
+    if planned.get("label") in RULE_WORDS:
+        start += f", by {RULE_WORDS[planned['label']]}"
+    lost = planned.get("lost") or []
+    left = [row for row in planned.get("dropped") or [] if row.get("symbol") not in {one.get("symbol") for one in lost}]
+    for most in (100, 12, 8, 5, 3, 2, 1):
+        said = [words(what, rows, most) for what, rows in groups.items() if rows]
+        said += [f"{small} kept name{'s' if small > 1 else ''} moved by under {SMALL_TRADE}%"] if small else []
+        said += [f"BTC hedge {'long' if hedge > 0 else 'short'} {abs(hedge):.2f}%" if hedge else "no BTC hedge"] \
+            if hedge is not None else []
+        line = f"{start}: {'; '.join(said) or 'nothing to trade'}. Percent of the paper book."
+        line += f" On the list, not traded: {some(left, min(most, 8))}." if left else ""
+        line += f" Kept out by missing daily bars: {some(lost, min(most, 8))}." if lost else ""
+        line += " All of them: Desk tab." if any(len(rows) > most for rows in groups.values()) else ""
+        if len(line) <= TRADES_CHARS:
+            break
+    return line
+
+
+# ---------------------------------------------------------------- the LS2 study
+def study_lines(state, results, add):
+    """The LS2 lines, once per record: the gates, and then the one verdict. Read from the newest record of scripts/ls2_run.py
+    in results/ that verifies, as the desk and the page do; a record that does not is left to the health check, and looked
+    at again on the next pass, since its line in the ledger is written a moment after the file."""
+    from regime_tester.results_io import verify_result
+
+    for name, words in (("score", verdict_line), ("gates", gates_line)):  # a score makes its gates old news
+        found = sorted(glob.glob(os.path.join(results, f"*_ls2_{name}.json")))
+        if not found:
+            continue
+        record, said = read_json(found[-1]) or {}, state.setdefault("ls2", {})
+        which = f"{os.path.basename(found[-1])} {str((record.get('provenance') or {}).get('payload_sha256'))[:16]}"
+        if said.get(name) != which and not verify_result(found[-1], root=os.path.dirname(results)):
+            line = words(record, os.path.basename(found[-1])[:10])  # first: a record it cannot read stays due
+            said[name] = which
+            add(LS2, line, f"LS2 {name}")
+        return
+
+
+def gates_line(record, day):
+    gates = record["gates"]
+    if record.get("passed") is True:
+        return f"LS2 gates passed: all {len(gates)}, over {record['weeks']} weeks. The study is scored once, on a later night"
+    bad = [f"{one['name']} ({one['detail']})" for one in gates if one.get("ok") is False]
+    return f"LS2 gates failed: {'; '.join(bad)[:400]}. Nothing is scored, and the paper desk keeps its rule"
+
+
+def verdict_line(record, day):
+    """Percent of one side, as the study counts. t as the record has it: its decimals keep it on its side of the bar."""
+    said = [f"{LS2_BOOKS.get(one['id'], one['id'])} {one['verdict']}, {one['mean_pct']:+.3g}% a week, t {one['t']:g}"
+            for one in record["books"]]
+    held = record.get("held_by_desk")
+    verdict = next((one["verdict"] for one in record["books"] if one["id"] == held), None)
+    then = (f"The paper desk's next list is by {LS2_BOOKS.get(held, held)}, labelled "
+            f"{'on trial' if verdict == 'PASS' else 'not proven'}" if held
+            else "The paper desk goes flat when the list it holds ends")
+    return (f"LS2 verdict: {'; '.join(said)}. Scored once, on {day}, over {record['weeks']} weeks; a pass needs a t "
+            f"of {record['bar']:g} and four more conditions. Means are percent of one side, after costs. {then}")
 
 
 # ---------------------------------------------------------------- the risk card
@@ -617,13 +931,18 @@ def watch(state, card, btc, now, cfg, panel_path, add):
 
 # ---------------------------------------------------------------- one run
 def cap(items, max_lines):
-    """The lines in order; past max_lines, the first max_lines - 1 and '+N more: ...' naming the rest."""
+    """The lines in order; past max_lines, the first max_lines - 1 and '+N more: ...' naming the rest. Fewer when they would
+    not fit one Telegram message."""
     items = sorted(items, key=lambda item: (item[0], item[1]))
-    if len(items) <= max_lines:
-        return [item[2] for item in items]
-    rest = items[max_lines - 1:]
-    more = f"+{len(rest)} more: " + ", ".join(item[3] for item in rest)
-    return [item[2] for item in items[:max_lines - 1]] + [more if len(more) <= 300 else more[:297] + "..."]
+    for most in range(max_lines, 1, -1):
+        lines = [item[2] for item in items]
+        if len(items) > most:
+            rest = items[most - 1:]
+            more = f"+{len(rest)} more: " + ", ".join(item[3] for item in rest)
+            lines = lines[:most - 1] + [more if len(more) <= 300 else more[:297] + "..."]
+        if sum(len(line) + 1 for line in lines) <= MESSAGE_CHARS:
+            break
+    return lines
 
 
 def run(now, paths=None, save=True):
@@ -659,11 +978,22 @@ def run(now, paths=None, save=True):
     # None when the ledger could not be read: the book is skipped and the week's record kept as it is, so one run
     # during a checkout (or a decode error) does not reset what was posted and post it all again the run after
     weeks, listed = guarded("ledger", ledger) or (None, {})
+
+    def desk():
+        rec = state.setdefault("desk", {})
+        rec["live"] = None
+        key, rec["key"] = read_desk(p["desk"], now, cfg)
+        return key, paper_book(key)
+    desk_key, paper = (guarded("desk", desk) if cfg["desk_lines"] else None) or (None, None)
+    if paper and weeks is not None:
+        weeks.setdefault(paper["week"], [])  # the desk can hold a list in a week for which the board has none
     open_w = None if weeks is None else pick_weeks(weeks, now)[0]
-    names = sorted({sym for _, sym in (weeks or {}).get(open_w, [])} | {"BTC"})
+    names = {sym for _, sym in (weeks or {}).get(open_w, [])} | {"BTC"}
+    if paper and paper["week"] == open_w:
+        names |= {key.split(" ", 1)[1] for key in paper["legs"]}
 
     def marks():
-        prices, at, source = read_marks(now, cfg, p["marks"], p["store"], names)
+        prices, at, source = read_marks(now, cfg, p["marks"], p["store"], sorted(names))
         age = None if at is None else (now - at) / 60
         fresh = prices is not None and age is not None and age <= cfg["marks_max_age_min"]
         state["marks"] = {"source": source, "as_of": None if at is None else iso(at),
@@ -678,10 +1008,15 @@ def run(now, paths=None, save=True):
                         "they are fresh")
             add(STALE, line, "marks stale")
         return None
-    prices = guarded("marks", marks)
+    prices, taken = guarded("marks", marks), None
     if weeks is not None:
         source = (state.get("marks") or {}).get("source")
-        guarded("book", lambda: book(state, weeks, listed, now, prices, source, cfg, p["panel_xs"], add))
+        taken = guarded("book", lambda: book(state, weeks, listed, now, prices, source, cfg, p["panel_xs"], add, paper))
+    if desk_key is not None:
+        for step in desk_steps(state, desk_key, now, taken, (prices or {}).get("BTC"), p, add):
+            guarded(f"desk {step.__name__}", step)
+    if cfg["desk_lines"]:
+        guarded("ls2", lambda: study_lines(state, p["results"], add))
 
     def risk():
         card = read_json(p["risk"])
@@ -717,7 +1052,7 @@ def summary(state):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Intraday alerts: positions, basket, risk card, BTC watch.")
+    ap = argparse.ArgumentParser(description="Intraday alerts: positions, basket, paper desk, LS2, risk card, BTC watch.")
     ap.add_argument("--dry-run", action="store_true", help="compute and print, save no state")
     a = ap.parse_args(argv)  # exits 2 on a usage error
     lines, state, saved = run(time.time(), save=not a.dry_run)
