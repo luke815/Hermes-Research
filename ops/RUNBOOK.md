@@ -178,3 +178,22 @@ The scheduler runs scripts/refill_panel_xs.py every hour at :25 for at most 7 mi
 remembers a run the vendor had no bar for (ops/refill_panel_xs_nobar.json, 14 days) and is idle once filled. It waits
 (exit 75, a WAITING line) until ops/panel_append_state.json says yesterday is done, since the panel_append daemon
 rewrites the same files with no lock between them.
+
+## data/panel_xs funding
+The scheduler runs scripts/panel_xs_funding.py every hour at :35 for at most 7 minutes (since 2026-12-17; before,
+nothing extended funding_rate on the panel after the A1 swap of 2026-11-20, so every reading ended in mid-November).
+It writes the day's funding sum into rows that have the date and no funding yet, never into a filled cell and never a
+new row, most liquid names first, and is idle once each live file's funding reaches yesterday. It waits (exit 75, a
+WAITING line) for panel_append's day, as the refill does. Lines to read:
+- `SUMMARY panel_xs_funding <day>: ... written (... days, newest <day>), ... current, ... refused, ...`: the run.
+  `left for the next run` above 0 with exit 75 is the 7-minute budget; the next hour goes on.
+- `REFUSED panel_xs_funding <SYMBOL>: <reason>, nothing written` (exit 3): the vendor's sums did not match the saved
+  funding on the overlap days, or too few overlapped. Post the line unedited. Do not pull by hand, do not edit the
+  file: the owner decides.
+- `without saved funding` counts live files with fewer than 5 funding days to check a page against (a new listing, or
+  a file whose funding column A1 removed); their board rows say `no funding on file`.
+To see how far funding reaches per name (read-only, no vendor call): `sh scripts/py scripts/probe_panel_xs_funding.py`
+(`--names ICNT,IDOL` adds names to the table). No live Binance file carries oi_usd; that is not a fault of this job.
+
+The long/short board reads funding only when the reading is at most 3 days old (owner decision 2026-12-17). Its
+`FUND-STALE ls_board` line says how many names had none on the day and which decile names were left unfiltered.

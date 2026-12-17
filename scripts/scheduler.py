@@ -17,6 +17,8 @@ Jobs, UTC:
   06:51  macro pull (exit 2, a source stale and reported, counts as ran)
   every hour at :15  hourly store backfill for the relative-strength board
   every hour at :25  refill of interior holes in data/panel_xs (time-boxed; idle once filled)
+  every hour at :35  funding_rate on data/panel_xs rows without it (time-boxed; idle once current; exit 3, a guard
+                     refusing a name's page, closes the slot as a failure)
   every hour at :05  health check
 
 A daily job may start from its minute until 120 minutes later, the same UTC
@@ -67,6 +69,11 @@ JOBS = [
     # the 2026-11-29..12-08 hole in data/panel_xs (backlog N0e): a few hours of runs, then a read of the files an hour
     {"name": "refill_panel_xs", "at": ":25", "script": "scripts/refill_panel_xs.py", "args": ["--max-seconds", "420"],
      "timeout": 900, "ok_codes": [0, 75]},  # 420 s of new holes, then room for the last call's waits
+    # funding_rate on the live data/panel_xs rows, which nothing extended after the 2026-11-20 A1 swap (2026-12-17 audit):
+    # most liquid names first, idle once each file reaches yesterday. Exit 3 is a guard refusing a name's page: the
+    # hour's slot closes on it, still a failure in the health check until a clean run
+    {"name": "panel_xs_funding", "at": ":35", "script": "scripts/panel_xs_funding.py", "args": ["--max-seconds", "420"],
+     "timeout": 900, "ok_codes": [0, 75], "done_codes": [3]},
     {"name": "health", "at": ":05", "script": None},
 ]
 WINDOW_MIN = 120  # a daily job may start from its minute until this many minutes later, same UTC day
