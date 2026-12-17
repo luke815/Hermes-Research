@@ -1,0 +1,3927 @@
+{
+ "about": "Test data for the page and the alerts. Coins and prices are invented and no figure is a real result, except the three past means of the first rule, which LS2_PREREG.md states. Written by tests/test_desk.py --fixtures; each entry of cases is one whole key.",
+ "cases": {
+  "waiting": {
+   "schema": 1,
+   "as_of": null,
+   "written_at": "2026-12-21T06:36:00Z",
+   "status": "waiting",
+   "status_text": "No book yet. The first list is sized on Tuesday morning and entered at Tuesday's close.",
+   "epoch": 1,
+   "rule": "ALT_LS",
+   "week": null,
+   "entry_date": null,
+   "exit_date": null,
+   "label": "failed_history",
+   "headline": "This rule failed its history test.",
+   "history": {
+    "periods": [
+     {
+      "name": "to Jun 2024",
+      "weeks": 38,
+      "mean_pct": -0.25,
+      "t": -0.22
+     },
+     {
+      "name": "Jul 2024 to Dec 2025",
+      "weeks": 79,
+      "mean_pct": 0.19,
+      "t": 0.18
+     },
+     {
+      "name": "2026",
+      "weeks": 49,
+      "mean_pct": 1.68279,
+      "t": 0.45
+     }
+    ],
+    "notes": [
+     "2026 is -1.31% a week without its best week",
+     "2026 is -0.24% a week without the funding filter"
+    ]
+   },
+   "book": {
+    "index": null,
+    "day_pct": null,
+    "week_pct": null,
+    "start_pct": null,
+    "drawdown_pct": null,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": null,
+    "short_pct": null,
+    "btc_hedge_pct": null
+   },
+   "normal_week_pct": null,
+   "positions": [],
+   "planned": {
+    "for_close": null,
+    "trades": [],
+    "dropped": []
+   },
+   "attribution": {
+    "day": {
+     "long_group": null,
+     "long_pick": null,
+     "short_group": null,
+     "short_pick": null,
+     "btc": null,
+     "funding": null,
+     "costs": null,
+     "total": null
+    },
+    "week": {
+     "long_group": null,
+     "long_pick": null,
+     "short_group": null,
+     "short_pick": null,
+     "btc": null,
+     "funding": null,
+     "costs": null,
+     "total": null
+    },
+    "start": {
+     "long_group": null,
+     "long_pick": null,
+     "short_group": null,
+     "short_pick": null,
+     "btc": null,
+     "funding": null,
+     "costs": null,
+     "total": null
+    }
+   },
+   "stress": [],
+   "live": {
+    "weeks": 0,
+    "missed": 0,
+    "mean_pct": null,
+    "mean_ex_best_pct": null,
+    "t": null,
+    "hit": null,
+    "next_look": {
+     "week": 26,
+     "bar": 4.05
+    },
+    "stopped": null
+   },
+   "alerts": {
+    "week": null,
+    "index_last_close": null,
+    "peak_index": null,
+    "legs": []
+   },
+   "nav": {
+    "date": [],
+    "index": []
+   },
+   "weeks": [],
+   "notes": []
+  },
+  "waiting_for_ls2": {
+   "schema": 1,
+   "as_of": null,
+   "written_at": "2026-12-21T06:36:00Z",
+   "status": "waiting",
+   "status_text": "No book yet: the desk holds nothing until LS2 has a verdict.",
+   "epoch": 1,
+   "rule": null,
+   "week": null,
+   "entry_date": null,
+   "exit_date": null,
+   "label": null,
+   "headline": null,
+   "history": {
+    "periods": [],
+    "notes": []
+   },
+   "book": {
+    "index": null,
+    "day_pct": null,
+    "week_pct": null,
+    "start_pct": null,
+    "drawdown_pct": null,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": null,
+    "short_pct": null,
+    "btc_hedge_pct": null
+   },
+   "normal_week_pct": null,
+   "positions": [],
+   "planned": {
+    "for_close": null,
+    "trades": [],
+    "dropped": []
+   },
+   "attribution": {
+    "day": {
+     "long_group": null,
+     "long_pick": null,
+     "short_group": null,
+     "short_pick": null,
+     "btc": null,
+     "funding": null,
+     "costs": null,
+     "total": null
+    },
+    "week": {
+     "long_group": null,
+     "long_pick": null,
+     "short_group": null,
+     "short_pick": null,
+     "btc": null,
+     "funding": null,
+     "costs": null,
+     "total": null
+    },
+    "start": {
+     "long_group": null,
+     "long_pick": null,
+     "short_group": null,
+     "short_pick": null,
+     "btc": null,
+     "funding": null,
+     "costs": null,
+     "total": null
+    }
+   },
+   "stress": [],
+   "live": {
+    "weeks": 0,
+    "missed": 0,
+    "mean_pct": null,
+    "mean_ex_best_pct": null,
+    "t": null,
+    "hit": null,
+    "next_look": {
+     "week": 26,
+     "bar": 4.05
+    },
+    "stopped": null
+   },
+   "alerts": {
+    "week": null,
+    "index_last_close": null,
+    "peak_index": null,
+    "legs": []
+   },
+   "nav": {
+    "date": [],
+    "index": []
+   },
+   "weeks": [],
+   "notes": []
+  },
+  "running": {
+   "schema": 1,
+   "as_of": "2026-12-24",
+   "written_at": "2026-12-25T06:38:09Z",
+   "status": "running",
+   "status_text": "The list of Mon 21 Dec, held from the Tue 22 Dec close to the Tue 29 Dec close.",
+   "epoch": 1,
+   "rule": "ALT_LS",
+   "week": "2026-12-21",
+   "entry_date": "2026-12-22",
+   "exit_date": "2026-12-29",
+   "label": "failed_history",
+   "headline": "This rule failed its history test.",
+   "history": {
+    "periods": [
+     {
+      "name": "to Jun 2024",
+      "weeks": 38,
+      "mean_pct": -0.25,
+      "t": -0.22
+     },
+     {
+      "name": "Jul 2024 to Dec 2025",
+      "weeks": 79,
+      "mean_pct": 0.19,
+      "t": 0.18
+     },
+     {
+      "name": "2026",
+      "weeks": 49,
+      "mean_pct": 1.68279,
+      "t": 0.45
+     }
+    ],
+    "notes": [
+     "2026 is -1.31% a week without its best week",
+     "2026 is -0.24% a week without the funding filter"
+    ]
+   },
+   "book": {
+    "index": 99.848044,
+    "day_pct": -0.29451,
+    "week_pct": -0.151956,
+    "start_pct": -0.151956,
+    "drawdown_pct": 0.29451,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": 1.301978,
+    "short_pct": 1.439688,
+    "btc_hedge_pct": -0.500561
+   },
+   "normal_week_pct": null,
+   "positions": [
+    {
+     "symbol": "AAA",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 10.0,
+     "mark": 10.4,
+     "mark_date": "2026-12-24",
+     "moved_pct": 4.0,
+     "pnl_pct": 0.045255,
+     "funding_bps_day": 12.0,
+     "funding_estimated": false,
+     "reason": "Up 71% against BTC in 30 days, strongest of 62.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "BBB",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 4.0,
+     "mark": 4.6,
+     "mark_date": "2026-12-24",
+     "moved_pct": 15.0,
+     "pnl_pct": -0.197313,
+     "funding_bps_day": -30.0,
+     "funding_estimated": false,
+     "reason": "Down 54% against BTC in 30 days, 2nd weakest of 62.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    }
+   ],
+   "planned": {
+    "for_close": null,
+    "trades": [],
+    "dropped": [
+     {
+      "symbol": "DDD",
+      "reason": "its 30-day volume is below the floor"
+     }
+    ]
+   },
+   "attribution": {
+    "day": {
+     "long_group": 0.013481,
+     "long_pick": -0.031056,
+     "short_group": -0.011858,
+     "short_pick": -0.256758,
+     "btc": -0.003195,
+     "funding": -0.005124,
+     "costs": 0.0,
+     "total": -0.29451
+    },
+    "week": {
+     "long_group": 0.00725,
+     "long_pick": 0.04515,
+     "short_group": -0.005625,
+     "short_pick": -0.180875,
+     "btc": -0.0032,
+     "funding": -0.008731,
+     "costs": -0.005925,
+     "total": -0.151956
+    },
+    "start": {
+     "long_group": 0.00725,
+     "long_pick": 0.04515,
+     "short_group": -0.005625,
+     "short_pick": -0.180875,
+     "btc": -0.0032,
+     "funding": -0.008731,
+     "costs": -0.005925,
+     "total": -0.151956
+    }
+   },
+   "stress": [
+    {
+     "name": "Largest short rises 800%",
+     "who": "BBB",
+     "pct": -11.517502
+    },
+    {
+     "name": "Every short rises 50%, longs and BTC flat",
+     "who": null,
+     "pct": -0.719844
+    },
+    {
+     "name": "Alts rise 20%, BTC flat",
+     "who": null,
+     "pct": -0.116677
+    },
+    {
+     "name": "Alts fall 20%, BTC flat",
+     "who": null,
+     "pct": 0.116677
+    }
+   ],
+   "live": {
+    "weeks": 0,
+    "missed": 0,
+    "mean_pct": null,
+    "mean_ex_best_pct": null,
+    "t": null,
+    "hit": null,
+    "next_look": {
+     "week": 26,
+     "bar": 4.05
+    },
+    "stopped": null
+   },
+   "alerts": {
+    "week": "2026-12-21",
+    "index_last_close": 99.848044,
+    "peak_index": 100.142975,
+    "legs": [
+     {
+      "symbol": "AAA",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 10.0
+     },
+     {
+      "symbol": "BBB",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 4.0
+     }
+    ]
+   },
+   "nav": {
+    "date": [
+     "2026-12-22",
+     "2026-12-23",
+     "2026-12-24"
+    ],
+    "index": [
+     99.994075,
+     100.142975,
+     99.848044
+    ]
+   },
+   "weeks": [
+    {
+     "week": "2026-12-21",
+     "pct": -0.151956,
+     "status": "open"
+    }
+   ],
+   "notes": []
+  },
+  "running_not_proven": {
+   "schema": 1,
+   "as_of": "2026-12-24",
+   "written_at": "2026-12-25T06:38:09Z",
+   "status": "running",
+   "status_text": "The list of Mon 21 Dec, held from the Tue 22 Dec close to the Tue 29 Dec close.",
+   "epoch": 1,
+   "rule": "LS2_THREE",
+   "week": "2026-12-21",
+   "entry_date": "2026-12-22",
+   "exit_date": "2026-12-29",
+   "label": "not_proven",
+   "headline": "This rule is not proven.",
+   "history": {
+    "periods": [
+     {
+      "name": "to Jun 2024",
+      "weeks": 182,
+      "mean_pct": 0.41,
+      "t": 1.9
+     },
+     {
+      "name": "Jul 2024 to Dec 2025",
+      "weeks": 79,
+      "mean_pct": 0.28,
+      "t": 1.1
+     },
+     {
+      "name": "2026",
+      "weeks": 49,
+      "mean_pct": 0.12,
+      "t": 0.3
+     }
+    ],
+    "notes": []
+   },
+   "book": {
+    "index": 99.848044,
+    "day_pct": -0.29451,
+    "week_pct": -0.151956,
+    "start_pct": -0.151956,
+    "drawdown_pct": 0.29451,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": 1.301978,
+    "short_pct": 1.439688,
+    "btc_hedge_pct": -0.500561
+   },
+   "normal_week_pct": null,
+   "positions": [
+    {
+     "symbol": "AAA",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 10.0,
+     "mark": 10.4,
+     "mark_date": "2026-12-24",
+     "moved_pct": 4.0,
+     "pnl_pct": 0.045255,
+     "funding_bps_day": 12.0,
+     "funding_estimated": false,
+     "reason": "Highest by three rankings averaged.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "BBB",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 4.0,
+     "mark": 4.6,
+     "mark_date": "2026-12-24",
+     "moved_pct": 15.0,
+     "pnl_pct": -0.197313,
+     "funding_bps_day": -30.0,
+     "funding_estimated": false,
+     "reason": "2nd lowest by three rankings averaged.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    }
+   ],
+   "planned": {
+    "for_close": null,
+    "trades": [],
+    "dropped": [
+     {
+      "symbol": "DDD",
+      "reason": "its 30-day volume is below the floor"
+     }
+    ]
+   },
+   "attribution": {
+    "day": {
+     "long_group": 0.013481,
+     "long_pick": -0.031056,
+     "short_group": -0.011858,
+     "short_pick": -0.256758,
+     "btc": -0.003195,
+     "funding": -0.005124,
+     "costs": 0.0,
+     "total": -0.29451
+    },
+    "week": {
+     "long_group": 0.00725,
+     "long_pick": 0.04515,
+     "short_group": -0.005625,
+     "short_pick": -0.180875,
+     "btc": -0.0032,
+     "funding": -0.008731,
+     "costs": -0.005925,
+     "total": -0.151956
+    },
+    "start": {
+     "long_group": 0.00725,
+     "long_pick": 0.04515,
+     "short_group": -0.005625,
+     "short_pick": -0.180875,
+     "btc": -0.0032,
+     "funding": -0.008731,
+     "costs": -0.005925,
+     "total": -0.151956
+    }
+   },
+   "stress": [
+    {
+     "name": "Largest short rises 800%",
+     "who": "BBB",
+     "pct": -11.517502
+    },
+    {
+     "name": "Every short rises 50%, longs and BTC flat",
+     "who": null,
+     "pct": -0.719844
+    },
+    {
+     "name": "Alts rise 20%, BTC flat",
+     "who": null,
+     "pct": -0.116677
+    },
+    {
+     "name": "Alts fall 20%, BTC flat",
+     "who": null,
+     "pct": 0.116677
+    }
+   ],
+   "live": {
+    "weeks": 0,
+    "missed": 0,
+    "mean_pct": null,
+    "mean_ex_best_pct": null,
+    "t": null,
+    "hit": null,
+    "next_look": {
+     "week": 26,
+     "bar": 4.05
+    },
+    "stopped": null
+   },
+   "alerts": {
+    "week": "2026-12-21",
+    "index_last_close": 99.848044,
+    "peak_index": 100.142975,
+    "legs": [
+     {
+      "symbol": "AAA",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 10.0
+     },
+     {
+      "symbol": "BBB",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 4.0
+     }
+    ]
+   },
+   "nav": {
+    "date": [
+     "2026-12-22",
+     "2026-12-23",
+     "2026-12-24"
+    ],
+    "index": [
+     99.994075,
+     100.142975,
+     99.848044
+    ]
+   },
+   "weeks": [
+    {
+     "week": "2026-12-21",
+     "pct": -0.151956,
+     "status": "open"
+    }
+   ],
+   "notes": []
+  },
+  "running_on_trial": {
+   "schema": 1,
+   "as_of": "2026-12-24",
+   "written_at": "2026-12-25T06:38:09Z",
+   "status": "running",
+   "status_text": "The list of Mon 21 Dec, held from the Tue 22 Dec close to the Tue 29 Dec close.",
+   "epoch": 1,
+   "rule": "LS2_THREE",
+   "week": "2026-12-21",
+   "entry_date": "2026-12-22",
+   "exit_date": "2026-12-29",
+   "label": "on_trial",
+   "headline": "This rule passed its history test and is on trial.",
+   "history": {
+    "periods": [
+     {
+      "name": "to Jun 2024",
+      "weeks": 182,
+      "mean_pct": 0.41,
+      "t": 1.9
+     },
+     {
+      "name": "Jul 2024 to Dec 2025",
+      "weeks": 79,
+      "mean_pct": 0.28,
+      "t": 1.1
+     },
+     {
+      "name": "2026",
+      "weeks": 49,
+      "mean_pct": 0.12,
+      "t": 0.3
+     }
+    ],
+    "notes": []
+   },
+   "book": {
+    "index": 99.848044,
+    "day_pct": -0.29451,
+    "week_pct": -0.151956,
+    "start_pct": -0.151956,
+    "drawdown_pct": 0.29451,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": 1.301978,
+    "short_pct": 1.439688,
+    "btc_hedge_pct": -0.500561
+   },
+   "normal_week_pct": null,
+   "positions": [
+    {
+     "symbol": "AAA",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 10.0,
+     "mark": 10.4,
+     "mark_date": "2026-12-24",
+     "moved_pct": 4.0,
+     "pnl_pct": 0.045255,
+     "funding_bps_day": 12.0,
+     "funding_estimated": false,
+     "reason": "Highest by three rankings averaged.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "BBB",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 4.0,
+     "mark": 4.6,
+     "mark_date": "2026-12-24",
+     "moved_pct": 15.0,
+     "pnl_pct": -0.197313,
+     "funding_bps_day": -30.0,
+     "funding_estimated": false,
+     "reason": "2nd lowest by three rankings averaged.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    }
+   ],
+   "planned": {
+    "for_close": null,
+    "trades": [],
+    "dropped": [
+     {
+      "symbol": "DDD",
+      "reason": "its 30-day volume is below the floor"
+     }
+    ]
+   },
+   "attribution": {
+    "day": {
+     "long_group": 0.013481,
+     "long_pick": -0.031056,
+     "short_group": -0.011858,
+     "short_pick": -0.256758,
+     "btc": -0.003195,
+     "funding": -0.005124,
+     "costs": 0.0,
+     "total": -0.29451
+    },
+    "week": {
+     "long_group": 0.00725,
+     "long_pick": 0.04515,
+     "short_group": -0.005625,
+     "short_pick": -0.180875,
+     "btc": -0.0032,
+     "funding": -0.008731,
+     "costs": -0.005925,
+     "total": -0.151956
+    },
+    "start": {
+     "long_group": 0.00725,
+     "long_pick": 0.04515,
+     "short_group": -0.005625,
+     "short_pick": -0.180875,
+     "btc": -0.0032,
+     "funding": -0.008731,
+     "costs": -0.005925,
+     "total": -0.151956
+    }
+   },
+   "stress": [
+    {
+     "name": "Largest short rises 800%",
+     "who": "BBB",
+     "pct": -11.517502
+    },
+    {
+     "name": "Every short rises 50%, longs and BTC flat",
+     "who": null,
+     "pct": -0.719844
+    },
+    {
+     "name": "Alts rise 20%, BTC flat",
+     "who": null,
+     "pct": -0.116677
+    },
+    {
+     "name": "Alts fall 20%, BTC flat",
+     "who": null,
+     "pct": 0.116677
+    }
+   ],
+   "live": {
+    "weeks": 0,
+    "missed": 0,
+    "mean_pct": null,
+    "mean_ex_best_pct": null,
+    "t": null,
+    "hit": null,
+    "next_look": {
+     "week": 26,
+     "bar": 4.05
+    },
+    "stopped": null
+   },
+   "alerts": {
+    "week": "2026-12-21",
+    "index_last_close": 99.848044,
+    "peak_index": 100.142975,
+    "legs": [
+     {
+      "symbol": "AAA",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 10.0
+     },
+     {
+      "symbol": "BBB",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 4.0
+     }
+    ]
+   },
+   "nav": {
+    "date": [
+     "2026-12-22",
+     "2026-12-23",
+     "2026-12-24"
+    ],
+    "index": [
+     99.994075,
+     100.142975,
+     99.848044
+    ]
+   },
+   "weeks": [
+    {
+     "week": "2026-12-21",
+     "pct": -0.151956,
+     "status": "open"
+    }
+   ],
+   "notes": []
+  },
+  "frozen": {
+   "schema": 1,
+   "as_of": null,
+   "written_at": "2026-12-22T01:51:00Z",
+   "status": "waiting",
+   "status_text": "The list of Mon 21 Dec is sized. It is entered at the Tue 22 Dec close.",
+   "epoch": 1,
+   "rule": "ALT_LS",
+   "week": "2026-12-21",
+   "entry_date": "2026-12-22",
+   "exit_date": "2026-12-29",
+   "label": "failed_history",
+   "headline": "This rule failed its history test.",
+   "history": {
+    "periods": [
+     {
+      "name": "to Jun 2024",
+      "weeks": 38,
+      "mean_pct": -0.25,
+      "t": -0.22
+     },
+     {
+      "name": "Jul 2024 to Dec 2025",
+      "weeks": 79,
+      "mean_pct": 0.19,
+      "t": 0.18
+     },
+     {
+      "name": "2026",
+      "weeks": 49,
+      "mean_pct": 1.68279,
+      "t": 0.45
+     }
+    ],
+    "notes": [
+     "2026 is -1.31% a week without its best week",
+     "2026 is -0.24% a week without the funding filter"
+    ]
+   },
+   "book": {
+    "index": null,
+    "day_pct": null,
+    "week_pct": null,
+    "start_pct": null,
+    "drawdown_pct": null,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": null,
+    "short_pct": null,
+    "btc_hedge_pct": null
+   },
+   "normal_week_pct": null,
+   "positions": [],
+   "planned": {
+    "for_close": "2026-12-22",
+    "trades": [
+     {
+      "action": "buy",
+      "symbol": "N00",
+      "from_pct": 0.0,
+      "to_pct": 1.25
+     },
+     {
+      "action": "buy",
+      "symbol": "N01",
+      "from_pct": 0.0,
+      "to_pct": 1.25
+     },
+     {
+      "action": "buy",
+      "symbol": "N02",
+      "from_pct": 0.0,
+      "to_pct": 1.25
+     },
+     {
+      "action": "buy",
+      "symbol": "N03",
+      "from_pct": 0.0,
+      "to_pct": 1.25
+     },
+     {
+      "action": "buy",
+      "symbol": "N04",
+      "from_pct": 0.0,
+      "to_pct": 1.25
+     },
+     {
+      "action": "buy",
+      "symbol": "N05",
+      "from_pct": 0.0,
+      "to_pct": 1.25
+     },
+     {
+      "action": "buy",
+      "symbol": "N06",
+      "from_pct": 0.0,
+      "to_pct": 1.25
+     },
+     {
+      "action": "buy",
+      "symbol": "N07",
+      "from_pct": 0.0,
+      "to_pct": 1.25
+     },
+     {
+      "action": "sell",
+      "symbol": "N08",
+      "from_pct": 0.0,
+      "to_pct": -1.25
+     },
+     {
+      "action": "sell",
+      "symbol": "N09",
+      "from_pct": 0.0,
+      "to_pct": -1.25
+     },
+     {
+      "action": "sell",
+      "symbol": "N10",
+      "from_pct": 0.0,
+      "to_pct": -1.25
+     },
+     {
+      "action": "sell",
+      "symbol": "N11",
+      "from_pct": 0.0,
+      "to_pct": -1.25
+     },
+     {
+      "action": "sell",
+      "symbol": "N12",
+      "from_pct": 0.0,
+      "to_pct": -1.25
+     },
+     {
+      "action": "sell",
+      "symbol": "N13",
+      "from_pct": 0.0,
+      "to_pct": -1.25
+     },
+     {
+      "action": "sell",
+      "symbol": "N14",
+      "from_pct": 0.0,
+      "to_pct": -1.25
+     },
+     {
+      "action": "sell",
+      "symbol": "N15",
+      "from_pct": 0.0,
+      "to_pct": -1.25
+     }
+    ],
+    "dropped": []
+   },
+   "attribution": {
+    "day": {
+     "long_group": null,
+     "long_pick": null,
+     "short_group": null,
+     "short_pick": null,
+     "btc": null,
+     "funding": null,
+     "costs": null,
+     "total": null
+    },
+    "week": {
+     "long_group": null,
+     "long_pick": null,
+     "short_group": null,
+     "short_pick": null,
+     "btc": null,
+     "funding": null,
+     "costs": null,
+     "total": null
+    },
+    "start": {
+     "long_group": null,
+     "long_pick": null,
+     "short_group": null,
+     "short_pick": null,
+     "btc": null,
+     "funding": null,
+     "costs": null,
+     "total": null
+    }
+   },
+   "stress": [],
+   "live": {
+    "weeks": 0,
+    "missed": 0,
+    "mean_pct": null,
+    "mean_ex_best_pct": null,
+    "t": null,
+    "hit": null,
+    "next_look": {
+     "week": 26,
+     "bar": 4.05
+    },
+    "stopped": null
+   },
+   "alerts": {
+    "week": null,
+    "index_last_close": null,
+    "peak_index": null,
+    "legs": []
+   },
+   "nav": {
+    "date": [],
+    "index": []
+   },
+   "weeks": [],
+   "notes": []
+  },
+  "running_with_next_list": {
+   "schema": 1,
+   "as_of": "2026-12-28",
+   "written_at": "2026-12-29T01:51:00Z",
+   "status": "running",
+   "status_text": "The list of Mon 21 Dec, held from the Tue 22 Dec close to the Tue 29 Dec close.",
+   "epoch": 1,
+   "rule": "ALT_LS",
+   "week": "2026-12-21",
+   "entry_date": "2026-12-22",
+   "exit_date": "2026-12-29",
+   "label": "failed_history",
+   "headline": "This rule failed its history test.",
+   "history": {
+    "periods": [
+     {
+      "name": "to Jun 2024",
+      "weeks": 38,
+      "mean_pct": -0.25,
+      "t": -0.22
+     },
+     {
+      "name": "Jul 2024 to Dec 2025",
+      "weeks": 79,
+      "mean_pct": 0.19,
+      "t": 0.18
+     },
+     {
+      "name": "2026",
+      "weeks": 49,
+      "mean_pct": 1.68279,
+      "t": 0.45
+     }
+    ],
+    "notes": [
+     "2026 is -1.31% a week without its best week",
+     "2026 is -0.24% a week without the funding filter"
+    ]
+   },
+   "book": {
+    "index": 99.96769,
+    "day_pct": -0.006812,
+    "week_pct": -0.03231,
+    "start_pct": -0.03231,
+    "drawdown_pct": 0.03231,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": 9.999981,
+    "short_pct": 10.002293,
+    "btc_hedge_pct": 0.0
+   },
+   "normal_week_pct": 0.020151,
+   "positions": [
+    {
+     "symbol": "N00",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 10.003385,
+     "mark": 10.012973,
+     "mark_date": "2026-12-28",
+     "moved_pct": 0.095849,
+     "pnl_pct": -0.002176,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 8th strongest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N01",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 10.010236,
+     "mark": 9.9934213,
+     "mark_date": "2026-12-28",
+     "moved_pct": -0.167978,
+     "pnl_pct": -0.005473,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 5th strongest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N02",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 9.9884371,
+     "mark": 10.006962,
+     "mark_date": "2026-12-28",
+     "moved_pct": 0.185467,
+     "pnl_pct": -0.001058,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 13th strongest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N03",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 10.006415,
+     "mark": 10.004519,
+     "mark_date": "2026-12-28",
+     "moved_pct": -0.018942,
+     "pnl_pct": -0.00361,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 6th strongest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N04",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 10.007557,
+     "mark": 10.001075,
+     "mark_date": "2026-12-28",
+     "moved_pct": -0.064765,
+     "pnl_pct": -0.004183,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 14th strongest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N05",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 9.9875571,
+     "mark": 9.9947792,
+     "mark_date": "2026-12-28",
+     "moved_pct": 0.072311,
+     "pnl_pct": -0.002472,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 2nd strongest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N06",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 10.002781,
+     "mark": 9.9989484,
+     "mark_date": "2026-12-28",
+     "moved_pct": -0.03832,
+     "pnl_pct": -0.003854,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 3rd strongest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N07",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 10.015545,
+     "mark": 9.9831296,
+     "mark_date": "2026-12-28",
+     "moved_pct": -0.323652,
+     "pnl_pct": -0.007419,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 16th strongest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N08",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 10.01961,
+     "mark": 10.001551,
+     "mark_date": "2026-12-28",
+     "moved_pct": -0.180241,
+     "pnl_pct": 0.001875,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 7th weakest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N09",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 10.014507,
+     "mark": 10.0038,
+     "mark_date": "2026-12-28",
+     "moved_pct": -0.106924,
+     "pnl_pct": 0.000959,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 10th weakest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N10",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 9.9932371,
+     "mark": 9.9954396,
+     "mark_date": "2026-12-28",
+     "moved_pct": 0.022041,
+     "pnl_pct": -0.000649,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 2nd weakest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N11",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 9.9994187,
+     "mark": 10.005926,
+     "mark_date": "2026-12-28",
+     "moved_pct": 0.065076,
+     "pnl_pct": -0.001188,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 6th weakest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N12",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 9.9951552,
+     "mark": 10.003873,
+     "mark_date": "2026-12-28",
+     "moved_pct": 0.087222,
+     "pnl_pct": -0.001465,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 8th weakest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N13",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 10.012697,
+     "mark": 9.9934961,
+     "mark_date": "2026-12-28",
+     "moved_pct": -0.191767,
+     "pnl_pct": 0.002021,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 16th weakest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N14",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 9.9918961,
+     "mark": 10.009181,
+     "mark_date": "2026-12-28",
+     "moved_pct": 0.172986,
+     "pnl_pct": -0.002536,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 5th weakest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N15",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 9.9898626,
+     "mark": 9.9955109,
+     "mark_date": "2026-12-28",
+     "moved_pct": 0.056541,
+     "pnl_pct": -0.001081,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 13th weakest of 16.",
+     "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
+     "flags": []
+    }
+   ],
+   "planned": {
+    "for_close": "2026-12-29",
+    "trades": [
+     {
+      "action": "sell",
+      "symbol": "N00",
+      "from_pct": 1.251603,
+      "to_pct": 0.0
+     },
+     {
+      "action": "buy",
+      "symbol": "N01",
+      "from_pct": 1.248304,
+      "to_pct": 1.25
+     },
+     {
+      "action": "sell",
+      "symbol": "N02",
+      "from_pct": 1.252723,
+      "to_pct": 1.25
+     },
+     {
+      "action": "sell",
+      "symbol": "N03",
+      "from_pct": 1.250167,
+      "to_pct": 1.25
+     },
+     {
+      "action": "buy",
+      "symbol": "N04",
+      "from_pct": 1.249594,
+      "to_pct": 1.25
+     },
+     {
+      "action": "sell",
+      "symbol": "N05",
+      "from_pct": 1.251308,
+      "to_pct": 1.25
+     },
+     {
+      "action": "buy",
+      "symbol": "N06",
+      "from_pct": 1.249925,
+      "to_pct": 1.25
+     },
+     {
+      "action": "buy",
+      "symbol": "N07",
+      "from_pct": 1.246357,
+      "to_pct": 1.25
+     },
+     {
+      "action": "buy",
+      "symbol": "N08",
+      "from_pct": -1.24815,
+      "to_pct": -1.09375
+     },
+     {
+      "action": "buy",
+      "symbol": "N09",
+      "from_pct": -1.249067,
+      "to_pct": -1.09375
+     },
+     {
+      "action": "buy",
+      "symbol": "N10",
+      "from_pct": -1.25068,
+      "to_pct": -1.09375
+     },
+     {
+      "action": "buy",
+      "symbol": "N11",
+      "from_pct": -1.251218,
+      "to_pct": -1.09375
+     },
+     {
+      "action": "buy",
+      "symbol": "N12",
+      "from_pct": -1.251495,
+      "to_pct": -1.09375
+     },
+     {
+      "action": "buy",
+      "symbol": "N13",
+      "from_pct": -1.248006,
+      "to_pct": -1.09375
+     },
+     {
+      "action": "buy",
+      "symbol": "N14",
+      "from_pct": -1.252567,
+      "to_pct": -1.09375
+     },
+     {
+      "action": "buy",
+      "symbol": "N15",
+      "from_pct": -1.251111,
+      "to_pct": -1.09375
+     }
+    ],
+    "dropped": [
+     {
+      "symbol": "XYZ",
+      "reason": "no Binance contract of it on file, or not a coin"
+     }
+    ]
+   },
+   "attribution": {
+    "day": {
+     "long_group": -0.001596,
+     "long_pick": -0.003412,
+     "short_group": 0.001595,
+     "short_pick": -0.003398,
+     "btc": 0.0,
+     "funding": -1e-06,
+     "costs": 0.0,
+     "total": -0.006812
+    },
+    "week": {
+     "long_group": -0.002051,
+     "long_pick": -0.0012,
+     "short_group": 0.002058,
+     "short_pick": -0.00112,
+     "btc": 0.0,
+     "funding": 2e-06,
+     "costs": -0.03,
+     "total": -0.03231
+    },
+    "start": {
+     "long_group": -0.002051,
+     "long_pick": -0.0012,
+     "short_group": 0.002058,
+     "short_pick": -0.00112,
+     "btc": 0.0,
+     "funding": 2e-06,
+     "costs": -0.03,
+     "total": -0.03231
+    }
+   },
+   "stress": [
+    {
+     "name": "Largest short rises 800%",
+     "who": "N14",
+     "pct": -10.020536
+    },
+    {
+     "name": "Every short rises 50%, longs and BTC flat",
+     "who": null,
+     "pct": -5.001147
+    },
+    {
+     "name": "Alts rise 20%, BTC flat",
+     "who": null,
+     "pct": -0.575011
+    },
+    {
+     "name": "Alts fall 20%, BTC flat",
+     "who": null,
+     "pct": 0.575011
+    }
+   ],
+   "live": {
+    "weeks": 0,
+    "missed": 0,
+    "mean_pct": null,
+    "mean_ex_best_pct": null,
+    "t": null,
+    "hit": null,
+    "next_look": {
+     "week": 26,
+     "bar": 4.05
+    },
+    "stopped": null
+   },
+   "alerts": {
+    "week": "2026-12-21",
+    "index_last_close": 99.96769,
+    "peak_index": 100.0,
+    "legs": [
+     {
+      "symbol": "N00",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 10.003385
+     },
+     {
+      "symbol": "N01",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 10.010236
+     },
+     {
+      "symbol": "N02",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 9.9884371
+     },
+     {
+      "symbol": "N03",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 10.006415
+     },
+     {
+      "symbol": "N04",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 10.007557
+     },
+     {
+      "symbol": "N05",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 9.9875571
+     },
+     {
+      "symbol": "N06",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 10.002781
+     },
+     {
+      "symbol": "N07",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 10.015545
+     },
+     {
+      "symbol": "N08",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 10.01961
+     },
+     {
+      "symbol": "N09",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 10.014507
+     },
+     {
+      "symbol": "N10",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 9.9932371
+     },
+     {
+      "symbol": "N11",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 9.9994187
+     },
+     {
+      "symbol": "N12",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 9.9951552
+     },
+     {
+      "symbol": "N13",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 10.012697
+     },
+     {
+      "symbol": "N14",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 9.9918961
+     },
+     {
+      "symbol": "N15",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 9.9898626
+     }
+    ]
+   },
+   "nav": {
+    "date": [
+     "2026-12-22",
+     "2026-12-23",
+     "2026-12-24",
+     "2026-12-25",
+     "2026-12-26",
+     "2026-12-27",
+     "2026-12-28"
+    ],
+    "index": [
+     99.97,
+     99.959174,
+     99.963524,
+     99.963839,
+     99.977821,
+     99.974501,
+     99.96769
+    ]
+   },
+   "weeks": [
+    {
+     "week": "2026-12-21",
+     "pct": -0.03231,
+     "status": "open"
+    }
+   ],
+   "notes": []
+  },
+  "running_with_flags": {
+   "schema": 1,
+   "as_of": "2026-12-30",
+   "written_at": "2026-12-31T06:36:00Z",
+   "status": "running",
+   "status_text": "The list of Mon 28 Dec, held from the Tue 29 Dec close to the Tue 5 Jan close.",
+   "epoch": 1,
+   "rule": "ALT_LS",
+   "week": "2026-12-28",
+   "entry_date": "2026-12-29",
+   "exit_date": "2027-01-05",
+   "label": "failed_history",
+   "headline": "This rule failed its history test.",
+   "history": {
+    "periods": [
+     {
+      "name": "to Jun 2024",
+      "weeks": 38,
+      "mean_pct": -0.25,
+      "t": -0.22
+     },
+     {
+      "name": "Jul 2024 to Dec 2025",
+      "weeks": 79,
+      "mean_pct": 0.19,
+      "t": 0.18
+     },
+     {
+      "name": "2026",
+      "weeks": 49,
+      "mean_pct": 1.68279,
+      "t": 0.45
+     }
+    ],
+    "notes": [
+     "2026 is -1.31% a week without its best week",
+     "2026 is -0.24% a week without the funding filter"
+    ]
+   },
+   "book": {
+    "index": 99.971262,
+    "day_pct": 0.006373,
+    "week_pct": 0.002597,
+    "start_pct": -0.028738,
+    "drawdown_pct": 0.028738,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": 8.748705,
+    "short_pct": 8.742333,
+    "btc_hedge_pct": 0.0
+   },
+   "normal_week_pct": 0.017095,
+   "positions": [
+    {
+     "symbol": "N01",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 9.9906042,
+     "mark": 10.002058,
+     "mark_date": "2026-12-30",
+     "moved_pct": 0.114643,
+     "pnl_pct": 0.00118,
+     "funding_bps_day": null,
+     "funding_estimated": true,
+     "reason": "Up 50% against BTC in 30 days, 15th strongest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": [
+      "funding missing on 1 day, charged at the median"
+     ]
+    },
+    {
+     "symbol": "N02",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 9.9928041,
+     "mark": 9.976791,
+     "mark_date": "2026-12-30",
+     "moved_pct": -0.160246,
+     "pnl_pct": -0.002254,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 14th strongest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N03",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 9.9945336,
+     "mark": 10.014583,
+     "mark_date": "2026-12-30",
+     "moved_pct": 0.200606,
+     "pnl_pct": 0.002256,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 10th strongest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N04",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 10.003272,
+     "mark": 9.9855292,
+     "mark_date": "2026-12-30",
+     "moved_pct": -0.177373,
+     "pnl_pct": -0.002467,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 11th strongest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N05",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 10.012497,
+     "mark": 9.9933822,
+     "mark_date": "2026-12-30",
+     "moved_pct": -0.190905,
+     "pnl_pct": -0.002642,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 12th strongest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N06",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 10.00181,
+     "mark": 9.998969,
+     "mark_date": "2026-12-30",
+     "moved_pct": -0.028403,
+     "pnl_pct": -0.000605,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 7th strongest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N07",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 9.9968881,
+     "mark": 10.012513,
+     "mark_date": "2026-12-30",
+     "moved_pct": 0.156294,
+     "pnl_pct": 0.001701,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 16th strongest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N08",
+     "side": "short",
+     "weight_pct": 1.09375,
+     "entry": 10.019891,
+     "mark": 10.004416,
+     "mark_date": "2026-12-30",
+     "moved_pct": -0.154443,
+     "pnl_pct": 0.001673,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 14th weakest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N09",
+     "side": "short",
+     "weight_pct": 1.09375,
+     "entry": 10.011078,
+     "mark": 9.9814584,
+     "mark_date": "2026-12-30",
+     "moved_pct": -0.295869,
+     "pnl_pct": 0.00322,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 11th weakest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N10",
+     "side": "short",
+     "weight_pct": 1.09375,
+     "entry": 9.9980645,
+     "mark": 9.9834931,
+     "mark_date": "2026-12-30",
+     "moved_pct": -0.145742,
+     "pnl_pct": 0.001577,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 15th weakest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N11",
+     "side": "short",
+     "weight_pct": 1.09375,
+     "entry": 9.9997208,
+     "mark": 10.002344,
+     "mark_date": "2026-12-30",
+     "moved_pct": 0.026234,
+     "pnl_pct": -0.000303,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 16th weakest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N12",
+     "side": "short",
+     "weight_pct": 1.09375,
+     "entry": 9.9855196,
+     "mark": 9.9855196,
+     "mark_date": "2026-12-29",
+     "moved_pct": 0.0,
+     "pnl_pct": -1.4e-05,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 9th weakest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": [
+      "no close that day, the last one is carried"
+     ]
+    },
+    {
+     "symbol": "N13",
+     "side": "short",
+     "weight_pct": 1.09375,
+     "entry": 10.001189,
+     "mark": 9.9972462,
+     "mark_date": "2026-12-30",
+     "moved_pct": -0.039425,
+     "pnl_pct": 0.000417,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 4th weakest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N14",
+     "side": "short",
+     "weight_pct": 1.09375,
+     "entry": 10.017985,
+     "mark": 9.9918778,
+     "mark_date": "2026-12-30",
+     "moved_pct": -0.260601,
+     "pnl_pct": 0.002829,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 12th weakest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N15",
+     "side": "short",
+     "weight_pct": 1.09375,
+     "entry": 9.9891343,
+     "mark": 10.008077,
+     "mark_date": "2026-12-30",
+     "moved_pct": 0.189631,
+     "pnl_pct": -0.00209,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 8th weakest of 16.",
+     "exit_text": "Tue 5 Jan close unless Monday's list keeps it",
+     "flags": []
+    }
+   ],
+   "planned": {
+    "for_close": null,
+    "trades": [],
+    "dropped": [
+     {
+      "symbol": "XYZ",
+      "reason": "no Binance contract of it on file, or not a coin"
+     }
+    ]
+   },
+   "attribution": {
+    "day": {
+     "long_group": -0.006698,
+     "long_pick": 0.005631,
+     "short_group": 0.006698,
+     "short_pick": 0.000742,
+     "btc": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "total": 0.006373
+    },
+    "week": {
+     "long_group": -0.006698,
+     "long_pick": 0.005631,
+     "short_group": 0.006698,
+     "short_pick": 0.000742,
+     "btc": 0.0,
+     "funding": 0.0,
+     "costs": -0.003775,
+     "total": 0.002597
+    },
+    "start": {
+     "long_group": -0.006536,
+     "long_pick": 0.004911,
+     "short_group": 0.006542,
+     "short_pick": 0.000116,
+     "btc": 0.0,
+     "funding": 3e-06,
+     "costs": -0.033774,
+     "total": -0.028738
+    }
+   },
+   "stress": [
+    {
+     "name": "Largest short rises 800%",
+     "who": "N15",
+     "pct": -8.766365
+    },
+    {
+     "name": "Every short rises 50%, longs and BTC flat",
+     "who": null,
+     "pct": -4.371167
+    },
+    {
+     "name": "Alts rise 20%, BTC flat",
+     "who": null,
+     "pct": -0.302075
+    },
+    {
+     "name": "Alts fall 20%, BTC flat",
+     "who": null,
+     "pct": 0.302075
+    }
+   ],
+   "live": {
+    "weeks": 1,
+    "missed": 0,
+    "mean_pct": -0.031335,
+    "mean_ex_best_pct": null,
+    "t": null,
+    "hit": 0.0,
+    "next_look": {
+     "week": 26,
+     "bar": 4.05
+    },
+    "stopped": null
+   },
+   "alerts": {
+    "week": "2026-12-28",
+    "index_last_close": 99.971262,
+    "peak_index": 100.0,
+    "legs": [
+     {
+      "symbol": "N01",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 9.9906042
+     },
+     {
+      "symbol": "N02",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 9.9928041
+     },
+     {
+      "symbol": "N03",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 9.9945336
+     },
+     {
+      "symbol": "N04",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 10.003272
+     },
+     {
+      "symbol": "N05",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 10.012497
+     },
+     {
+      "symbol": "N06",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 10.00181
+     },
+     {
+      "symbol": "N07",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 9.9968881
+     },
+     {
+      "symbol": "N08",
+      "side": "short",
+      "weight_pct": 1.09375,
+      "entry": 10.019891
+     },
+     {
+      "symbol": "N09",
+      "side": "short",
+      "weight_pct": 1.09375,
+      "entry": 10.011078
+     },
+     {
+      "symbol": "N10",
+      "side": "short",
+      "weight_pct": 1.09375,
+      "entry": 9.9980645
+     },
+     {
+      "symbol": "N11",
+      "side": "short",
+      "weight_pct": 1.09375,
+      "entry": 9.9997208
+     },
+     {
+      "symbol": "N12",
+      "side": "short",
+      "weight_pct": 1.09375,
+      "entry": 9.9855196
+     },
+     {
+      "symbol": "N13",
+      "side": "short",
+      "weight_pct": 1.09375,
+      "entry": 10.001189
+     },
+     {
+      "symbol": "N14",
+      "side": "short",
+      "weight_pct": 1.09375,
+      "entry": 10.017985
+     },
+     {
+      "symbol": "N15",
+      "side": "short",
+      "weight_pct": 1.09375,
+      "entry": 9.9891343
+     }
+    ]
+   },
+   "nav": {
+    "date": [
+     "2026-12-22",
+     "2026-12-23",
+     "2026-12-24",
+     "2026-12-25",
+     "2026-12-26",
+     "2026-12-27",
+     "2026-12-28",
+     "2026-12-29",
+     "2026-12-30"
+    ],
+    "index": [
+     99.97,
+     99.959174,
+     99.963524,
+     99.963839,
+     99.977821,
+     99.974501,
+     99.96769,
+     99.964891,
+     99.971262
+    ]
+   },
+   "weeks": [
+    {
+     "week": "2026-12-21",
+     "pct": -0.031335,
+     "status": "closed"
+    },
+    {
+     "week": "2026-12-28",
+     "pct": 0.002597,
+     "status": "open"
+    }
+   ],
+   "notes": []
+  },
+  "missed": {
+   "schema": 1,
+   "as_of": "2026-12-30",
+   "written_at": "2026-12-31T06:36:00Z",
+   "status": "missed",
+   "status_text": "No book this week: the list was not ready before the close.",
+   "epoch": 1,
+   "rule": "ALT_LS",
+   "week": "2026-12-28",
+   "entry_date": null,
+   "exit_date": null,
+   "label": "failed_history",
+   "headline": "This rule failed its history test.",
+   "history": {
+    "periods": [
+     {
+      "name": "to Jun 2024",
+      "weeks": 38,
+      "mean_pct": -0.25,
+      "t": -0.22
+     },
+     {
+      "name": "Jul 2024 to Dec 2025",
+      "weeks": 79,
+      "mean_pct": 0.19,
+      "t": 0.18
+     },
+     {
+      "name": "2026",
+      "weeks": 49,
+      "mean_pct": 1.68279,
+      "t": 0.45
+     }
+    ],
+    "notes": [
+     "2026 is -1.31% a week without its best week",
+     "2026 is -0.24% a week without the funding filter"
+    ]
+   },
+   "book": {
+    "index": 99.938665,
+    "day_pct": 0.0,
+    "week_pct": null,
+    "start_pct": -0.061335,
+    "drawdown_pct": 0.061335,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": 0.0,
+    "short_pct": 0.0,
+    "btc_hedge_pct": 0.0
+   },
+   "normal_week_pct": null,
+   "positions": [],
+   "planned": {
+    "for_close": null,
+    "trades": [],
+    "dropped": []
+   },
+   "attribution": {
+    "day": {
+     "long_group": 0.0,
+     "long_pick": 0.0,
+     "short_group": 0.0,
+     "short_pick": 0.0,
+     "btc": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "total": 0.0
+    },
+    "week": {
+     "long_group": null,
+     "long_pick": null,
+     "short_group": null,
+     "short_pick": null,
+     "btc": null,
+     "funding": null,
+     "costs": null,
+     "total": null
+    },
+    "start": {
+     "long_group": 0.00016,
+     "long_pick": -0.000718,
+     "short_group": -0.000153,
+     "short_pick": -0.000626,
+     "btc": 0.0,
+     "funding": 3e-06,
+     "costs": -0.06,
+     "total": -0.061335
+    }
+   },
+   "stress": [],
+   "live": {
+    "weeks": 1,
+    "missed": 1,
+    "mean_pct": -0.061335,
+    "mean_ex_best_pct": null,
+    "t": null,
+    "hit": 0.0,
+    "next_look": {
+     "week": 26,
+     "bar": 4.05
+    },
+    "stopped": null
+   },
+   "alerts": {
+    "week": null,
+    "index_last_close": 99.938665,
+    "peak_index": 100.0,
+    "legs": []
+   },
+   "nav": {
+    "date": [
+     "2026-12-22",
+     "2026-12-23",
+     "2026-12-24",
+     "2026-12-25",
+     "2026-12-26",
+     "2026-12-27",
+     "2026-12-28",
+     "2026-12-29",
+     "2026-12-30"
+    ],
+    "index": [
+     99.97,
+     99.959174,
+     99.963524,
+     99.963839,
+     99.977821,
+     99.974501,
+     99.96769,
+     99.938665,
+     99.938665
+    ]
+   },
+   "weeks": [
+    {
+     "week": "2026-12-21",
+     "pct": -0.061335,
+     "status": "closed"
+    },
+    {
+     "week": "2026-12-28",
+     "pct": null,
+     "status": "missed"
+    }
+   ],
+   "notes": []
+  },
+  "flat": {
+   "schema": 1,
+   "as_of": "2026-12-30",
+   "written_at": "2026-12-31T06:36:00Z",
+   "status": "flat",
+   "status_text": "Flat: both LS2 books failed their history test.",
+   "epoch": 1,
+   "rule": null,
+   "week": "2026-12-28",
+   "entry_date": null,
+   "exit_date": null,
+   "label": null,
+   "headline": null,
+   "history": {
+    "periods": [],
+    "notes": []
+   },
+   "book": {
+    "index": 99.938665,
+    "day_pct": 0.0,
+    "week_pct": null,
+    "start_pct": -0.061335,
+    "drawdown_pct": 0.061335,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": 0.0,
+    "short_pct": 0.0,
+    "btc_hedge_pct": 0.0
+   },
+   "normal_week_pct": null,
+   "positions": [],
+   "planned": {
+    "for_close": null,
+    "trades": [],
+    "dropped": []
+   },
+   "attribution": {
+    "day": {
+     "long_group": 0.0,
+     "long_pick": 0.0,
+     "short_group": 0.0,
+     "short_pick": 0.0,
+     "btc": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "total": 0.0
+    },
+    "week": {
+     "long_group": null,
+     "long_pick": null,
+     "short_group": null,
+     "short_pick": null,
+     "btc": null,
+     "funding": null,
+     "costs": null,
+     "total": null
+    },
+    "start": {
+     "long_group": 0.00016,
+     "long_pick": -0.000718,
+     "short_group": -0.000153,
+     "short_pick": -0.000626,
+     "btc": 0.0,
+     "funding": 3e-06,
+     "costs": -0.06,
+     "total": -0.061335
+    }
+   },
+   "stress": [],
+   "live": {
+    "weeks": 1,
+    "missed": 0,
+    "mean_pct": -0.061335,
+    "mean_ex_best_pct": null,
+    "t": null,
+    "hit": 0.0,
+    "next_look": {
+     "week": 26,
+     "bar": 4.05
+    },
+    "stopped": null
+   },
+   "alerts": {
+    "week": null,
+    "index_last_close": 99.938665,
+    "peak_index": 100.0,
+    "legs": []
+   },
+   "nav": {
+    "date": [
+     "2026-12-22",
+     "2026-12-23",
+     "2026-12-24",
+     "2026-12-25",
+     "2026-12-26",
+     "2026-12-27",
+     "2026-12-28",
+     "2026-12-29",
+     "2026-12-30"
+    ],
+    "index": [
+     99.97,
+     99.959174,
+     99.963524,
+     99.963839,
+     99.977821,
+     99.974501,
+     99.96769,
+     99.938665,
+     99.938665
+    ]
+   },
+   "weeks": [
+    {
+     "week": "2026-12-21",
+     "pct": -0.061335,
+     "status": "closed"
+    },
+    {
+     "week": "2026-12-28",
+     "pct": null,
+     "status": "flat"
+    }
+   ],
+   "notes": []
+  },
+  "stopped_leaving": {
+   "schema": 1,
+   "as_of": "2027-01-09",
+   "written_at": "2027-01-10T06:36:00Z",
+   "status": "stopped",
+   "status_text": "Stopped on Sat 9 Jan: the book was 11.2% below its peak. Everything leaves at the Sun 10 Jan close. Only you can restart it.",
+   "epoch": 1,
+   "rule": "ALT_LS",
+   "week": "2027-01-04",
+   "entry_date": "2027-01-05",
+   "exit_date": "2027-01-10",
+   "label": "failed_history",
+   "headline": "This rule failed its history test.",
+   "history": {
+    "periods": [
+     {
+      "name": "to Jun 2024",
+      "weeks": 38,
+      "mean_pct": -0.25,
+      "t": -0.22
+     },
+     {
+      "name": "Jul 2024 to Dec 2025",
+      "weeks": 79,
+      "mean_pct": 0.19,
+      "t": 0.18
+     },
+     {
+      "name": "2026",
+      "weeks": 49,
+      "mean_pct": 1.68279,
+      "t": 0.45
+     }
+    ],
+    "notes": [
+     "2026 is -1.31% a week without its best week",
+     "2026 is -0.24% a week without the funding filter"
+    ]
+   },
+   "book": {
+    "index": 88.81439,
+    "day_pct": -4.912102,
+    "week_pct": -11.149033,
+    "start_pct": -11.18561,
+    "drawdown_pct": 11.18561,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": 9.850714,
+    "short_pct": 22.391756,
+    "btc_hedge_pct": 0.0
+   },
+   "normal_week_pct": 3.453951,
+   "positions": [
+    {
+     "symbol": "N00",
+     "side": "long",
+     "weight_pct": 1.09375,
+     "entry": 10.017102,
+     "mark": 10.0,
+     "mark_date": "2027-01-09",
+     "moved_pct": -0.170729,
+     "pnl_pct": -0.004382,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 10th strongest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N01",
+     "side": "long",
+     "weight_pct": 1.09375,
+     "entry": 9.9851878,
+     "mark": 10.0,
+     "mark_date": "2027-01-09",
+     "moved_pct": 0.148342,
+     "pnl_pct": 0.000513,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 11th strongest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N02",
+     "side": "long",
+     "weight_pct": 1.09375,
+     "entry": 9.9889029,
+     "mark": 10.0,
+     "mark_date": "2027-01-09",
+     "moved_pct": 0.111094,
+     "pnl_pct": 0.000106,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 3rd strongest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N03",
+     "side": "long",
+     "weight_pct": 1.09375,
+     "entry": 10.009266,
+     "mark": 10.0,
+     "mark_date": "2027-01-09",
+     "moved_pct": -0.092578,
+     "pnl_pct": -0.002124,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 15th strongest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N04",
+     "side": "long",
+     "weight_pct": 1.09375,
+     "entry": 10.010207,
+     "mark": 10.0,
+     "mark_date": "2027-01-09",
+     "moved_pct": -0.10197,
+     "pnl_pct": -0.002225,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 9th strongest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N05",
+     "side": "long",
+     "weight_pct": 1.09375,
+     "entry": 9.9872446,
+     "mark": 10.0,
+     "mark_date": "2027-01-09",
+     "moved_pct": 0.127717,
+     "pnl_pct": 0.000291,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, strongest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N06",
+     "side": "long",
+     "weight_pct": 1.09375,
+     "entry": 9.9910545,
+     "mark": 10.0,
+     "mark_date": "2027-01-09",
+     "moved_pct": 0.089535,
+     "pnl_pct": -0.000129,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 13th strongest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N07",
+     "side": "long",
+     "weight_pct": 1.09375,
+     "entry": 9.9887133,
+     "mark": 10.0,
+     "mark_date": "2027-01-09",
+     "moved_pct": 0.112994,
+     "pnl_pct": 0.000127,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Up 50% against BTC in 30 days, 14th strongest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N08",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 10.005768,
+     "mark": 22.75,
+     "mark_date": "2027-01-09",
+     "moved_pct": 127.368852,
+     "pnl_pct": -1.59106,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 11th weakest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N09",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 9.9936769,
+     "mark": 22.75,
+     "mark_date": "2027-01-09",
+     "moved_pct": 127.643941,
+     "pnl_pct": -1.594498,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 14th weakest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N10",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 10.014516,
+     "mark": 22.75,
+     "mark_date": "2027-01-09",
+     "moved_pct": 127.170242,
+     "pnl_pct": -1.588574,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 12th weakest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N11",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 10.007967,
+     "mark": 22.75,
+     "mark_date": "2027-01-09",
+     "moved_pct": 127.3189,
+     "pnl_pct": -1.590432,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 4th weakest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N13",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 10.002267,
+     "mark": 22.75,
+     "mark_date": "2027-01-09",
+     "moved_pct": 127.448439,
+     "pnl_pct": -1.592052,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 10th weakest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N14",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 10.005681,
+     "mark": 22.75,
+     "mark_date": "2027-01-09",
+     "moved_pct": 127.370821,
+     "pnl_pct": -1.591085,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 8th weakest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    },
+    {
+     "symbol": "N15",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 10.008705,
+     "mark": 22.75,
+     "mark_date": "2027-01-09",
+     "moved_pct": 127.30214,
+     "pnl_pct": -1.590221,
+     "funding_bps_day": 2.0,
+     "funding_estimated": false,
+     "reason": "Down 50% against BTC in 30 days, 9th weakest of 15.",
+     "exit_text": "Sun 10 Jan close: the desk is stopped",
+     "flags": []
+    }
+   ],
+   "planned": {
+    "for_close": "2027-01-10",
+    "trades": [
+     {
+      "action": "sell",
+      "symbol": "N00",
+      "from_pct": 1.228892,
+      "to_pct": 0.0
+     },
+     {
+      "action": "sell",
+      "symbol": "N01",
+      "from_pct": 1.23282,
+      "to_pct": 0.0
+     },
+     {
+      "action": "sell",
+      "symbol": "N02",
+      "from_pct": 1.232361,
+      "to_pct": 0.0
+     },
+     {
+      "action": "sell",
+      "symbol": "N03",
+      "from_pct": 1.229854,
+      "to_pct": 0.0
+     },
+     {
+      "action": "sell",
+      "symbol": "N04",
+      "from_pct": 1.229739,
+      "to_pct": 0.0
+     },
+     {
+      "action": "sell",
+      "symbol": "N05",
+      "from_pct": 1.232566,
+      "to_pct": 0.0
+     },
+     {
+      "action": "sell",
+      "symbol": "N06",
+      "from_pct": 1.232096,
+      "to_pct": 0.0
+     },
+     {
+      "action": "sell",
+      "symbol": "N07",
+      "from_pct": 1.232385,
+      "to_pct": 0.0
+     },
+     {
+      "action": "buy",
+      "symbol": "N08",
+      "from_pct": -3.198739,
+      "to_pct": 0.0
+     },
+     {
+      "action": "buy",
+      "symbol": "N09",
+      "from_pct": -3.202609,
+      "to_pct": 0.0
+     },
+     {
+      "action": "buy",
+      "symbol": "N10",
+      "from_pct": -3.195945,
+      "to_pct": 0.0
+     },
+     {
+      "action": "buy",
+      "symbol": "N11",
+      "from_pct": -3.198036,
+      "to_pct": 0.0
+     },
+     {
+      "action": "buy",
+      "symbol": "N13",
+      "from_pct": -3.199859,
+      "to_pct": 0.0
+     },
+     {
+      "action": "buy",
+      "symbol": "N14",
+      "from_pct": -3.198767,
+      "to_pct": 0.0
+     },
+     {
+      "action": "buy",
+      "symbol": "N15",
+      "from_pct": -3.197801,
+      "to_pct": 0.0
+     }
+    ],
+    "dropped": [
+     {
+      "symbol": "N12",
+      "reason": "it did not trade on every day it has to have"
+     }
+    ]
+   },
+   "attribution": {
+    "day": {
+     "long_group": 1.311357,
+     "long_pick": -1.311357,
+     "short_group": -2.292968,
+     "short_pick": -2.620535,
+     "btc": 0.0,
+     "funding": 0.001402,
+     "costs": 0.0,
+     "total": -4.912102
+    },
+    "week": {
+     "long_group": 3.879316,
+     "long_pick": -3.876862,
+     "short_group": -5.202445,
+     "short_pick": -5.942847,
+     "btc": 0.0,
+     "funding": 0.002007,
+     "costs": -0.008203,
+     "total": -11.149033
+    },
+    "start": {
+     "long_group": 3.876401,
+     "long_pick": -3.878479,
+     "short_group": -5.198977,
+     "short_pick": -5.944588,
+     "btc": 0.0,
+     "funding": 0.002007,
+     "costs": -0.041974,
+     "total": -11.18561
+    }
+   },
+   "stress": [
+    {
+     "name": "Largest short rises 800%",
+     "who": "N09",
+     "pct": -25.620874
+    },
+    {
+     "name": "Every short rises 50%, longs and BTC flat",
+     "who": null,
+     "pct": -11.195878
+    },
+    {
+     "name": "Alts rise 20%, BTC flat",
+     "who": null,
+     "pct": -2.899786
+    },
+    {
+     "name": "Alts fall 20%, BTC flat",
+     "who": null,
+     "pct": 2.899786
+    }
+   ],
+   "live": {
+    "weeks": 2,
+    "missed": 0,
+    "mean_pct": -0.020585,
+    "mean_ex_best_pct": -0.031335,
+    "t": -1.914938,
+    "hit": 0.0,
+    "next_look": {
+     "week": 26,
+     "bar": 4.05
+    },
+    "stopped": "2027-01-09"
+   },
+   "alerts": {
+    "week": "2027-01-04",
+    "index_last_close": 88.81439,
+    "peak_index": 100.0,
+    "legs": [
+     {
+      "symbol": "N00",
+      "side": "long",
+      "weight_pct": 1.09375,
+      "entry": 10.017102
+     },
+     {
+      "symbol": "N01",
+      "side": "long",
+      "weight_pct": 1.09375,
+      "entry": 9.9851878
+     },
+     {
+      "symbol": "N02",
+      "side": "long",
+      "weight_pct": 1.09375,
+      "entry": 9.9889029
+     },
+     {
+      "symbol": "N03",
+      "side": "long",
+      "weight_pct": 1.09375,
+      "entry": 10.009266
+     },
+     {
+      "symbol": "N04",
+      "side": "long",
+      "weight_pct": 1.09375,
+      "entry": 10.010207
+     },
+     {
+      "symbol": "N05",
+      "side": "long",
+      "weight_pct": 1.09375,
+      "entry": 9.9872446
+     },
+     {
+      "symbol": "N06",
+      "side": "long",
+      "weight_pct": 1.09375,
+      "entry": 9.9910545
+     },
+     {
+      "symbol": "N07",
+      "side": "long",
+      "weight_pct": 1.09375,
+      "entry": 9.9887133
+     },
+     {
+      "symbol": "N08",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 10.005768
+     },
+     {
+      "symbol": "N09",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 9.9936769
+     },
+     {
+      "symbol": "N10",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 10.014516
+     },
+     {
+      "symbol": "N11",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 10.007967
+     },
+     {
+      "symbol": "N13",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 10.002267
+     },
+     {
+      "symbol": "N14",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 10.005681
+     },
+     {
+      "symbol": "N15",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 10.008705
+     }
+    ]
+   },
+   "nav": {
+    "date": [
+     "2026-12-22",
+     "2026-12-23",
+     "2026-12-24",
+     "2026-12-25",
+     "2026-12-26",
+     "2026-12-27",
+     "2026-12-28",
+     "2026-12-29",
+     "2026-12-30",
+     "2026-12-31",
+     "2027-01-01",
+     "2027-01-02",
+     "2027-01-03",
+     "2027-01-04",
+     "2027-01-05",
+     "2027-01-06",
+     "2027-01-07",
+     "2027-01-08",
+     "2027-01-09"
+    ],
+    "index": [
+     99.97,
+     99.959174,
+     99.963524,
+     99.963839,
+     99.977821,
+     99.974501,
+     99.96769,
+     99.964891,
+     99.971262,
+     99.964226,
+     99.968149,
+     99.967983,
+     99.962915,
+     99.966207,
+     99.950633,
+     99.957902,
+     96.461267,
+     93.402411,
+     88.81439
+    ]
+   },
+   "weeks": [
+    {
+     "week": "2026-12-21",
+     "pct": -0.031335,
+     "status": "closed"
+    },
+    {
+     "week": "2026-12-28",
+     "pct": -0.009835,
+     "status": "closed"
+    },
+    {
+     "week": "2027-01-04",
+     "pct": -11.149033,
+     "status": "open"
+    }
+   ],
+   "notes": []
+  },
+  "stopped": {
+   "schema": 1,
+   "as_of": "2027-01-12",
+   "written_at": "2027-01-13T06:36:00Z",
+   "status": "stopped",
+   "status_text": "Stopped on Sat 9 Jan: the book was 11.2% below its peak. Only you can restart it.",
+   "epoch": 1,
+   "rule": "ALT_LS",
+   "week": null,
+   "entry_date": null,
+   "exit_date": null,
+   "label": "failed_history",
+   "headline": "This rule failed its history test.",
+   "history": {
+    "periods": [
+     {
+      "name": "to Jun 2024",
+      "weeks": 38,
+      "mean_pct": -0.25,
+      "t": -0.22
+     },
+     {
+      "name": "Jul 2024 to Dec 2025",
+      "weeks": 79,
+      "mean_pct": 0.19,
+      "t": 0.18
+     },
+     {
+      "name": "2026",
+      "weeks": 49,
+      "mean_pct": 1.68279,
+      "t": 0.45
+     }
+    ],
+    "notes": [
+     "2026 is -1.31% a week without its best week",
+     "2026 is -0.24% a week without the funding filter"
+    ]
+   },
+   "book": {
+    "index": 88.773663,
+    "day_pct": 0.0,
+    "week_pct": null,
+    "start_pct": -11.226337,
+    "drawdown_pct": 11.226337,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": 0.0,
+    "short_pct": 0.0,
+    "btc_hedge_pct": 0.0
+   },
+   "normal_week_pct": null,
+   "positions": [],
+   "planned": {
+    "for_close": null,
+    "trades": [],
+    "dropped": []
+   },
+   "attribution": {
+    "day": {
+     "long_group": 0.0,
+     "long_pick": 0.0,
+     "short_group": 0.0,
+     "short_pick": 0.0,
+     "btc": 0.0,
+     "funding": 0.0,
+     "costs": 0.0,
+     "total": 0.0
+    },
+    "week": {
+     "long_group": null,
+     "long_pick": null,
+     "short_group": null,
+     "short_pick": null,
+     "btc": null,
+     "funding": null,
+     "costs": null,
+     "total": null
+    },
+    "start": {
+     "long_group": 3.876401,
+     "long_pick": -3.878479,
+     "short_group": -5.198977,
+     "short_pick": -5.944588,
+     "btc": 0.0,
+     "funding": 0.004234,
+     "costs": -0.084928,
+     "total": -11.226337
+    }
+   },
+   "stress": [],
+   "live": {
+    "weeks": 3,
+    "missed": 0,
+    "mean_pct": -3.743649,
+    "mean_ex_best_pct": -5.610556,
+    "t": -1.005528,
+    "hit": 0.0,
+    "next_look": {
+     "week": 26,
+     "bar": 4.05
+    },
+    "stopped": "2027-01-09"
+   },
+   "alerts": {
+    "week": null,
+    "index_last_close": 88.773663,
+    "peak_index": 100.0,
+    "legs": []
+   },
+   "nav": {
+    "date": [
+     "2026-12-22",
+     "2026-12-23",
+     "2026-12-24",
+     "2026-12-25",
+     "2026-12-26",
+     "2026-12-27",
+     "2026-12-28",
+     "2026-12-29",
+     "2026-12-30",
+     "2026-12-31",
+     "2027-01-01",
+     "2027-01-02",
+     "2027-01-03",
+     "2027-01-04",
+     "2027-01-05",
+     "2027-01-06",
+     "2027-01-07",
+     "2027-01-08",
+     "2027-01-09",
+     "2027-01-10",
+     "2027-01-11",
+     "2027-01-12"
+    ],
+    "index": [
+     99.97,
+     99.959174,
+     99.963524,
+     99.963839,
+     99.977821,
+     99.974501,
+     99.96769,
+     99.964891,
+     99.971262,
+     99.964226,
+     99.968149,
+     99.967983,
+     99.962915,
+     99.966207,
+     99.950633,
+     99.957902,
+     96.461267,
+     93.402411,
+     88.81439,
+     88.773663,
+     88.773663,
+     88.773663
+    ]
+   },
+   "weeks": [
+    {
+     "week": "2026-12-21",
+     "pct": -0.031335,
+     "status": "closed"
+    },
+    {
+     "week": "2026-12-28",
+     "pct": -0.009835,
+     "status": "closed"
+    },
+    {
+     "week": "2027-01-04",
+     "pct": -11.189776,
+     "status": "closed"
+    }
+   ],
+   "notes": []
+  },
+  "running_confirmed": {
+   "schema": 1,
+   "as_of": "2027-06-25",
+   "written_at": "2027-06-26T06:36:00Z",
+   "status": "running",
+   "status_text": "The list of Mon 21 Jun, held from the Tue 22 Jun close to the Tue 29 Jun close.",
+   "epoch": 1,
+   "rule": "LS2_THREE",
+   "week": "2027-06-21",
+   "entry_date": "2027-06-22",
+   "exit_date": "2027-06-29",
+   "label": "confirmed",
+   "headline": "This rule passed its history test and its live test.",
+   "history": {
+    "periods": [
+     {
+      "name": "to Jun 2024",
+      "weeks": 182,
+      "mean_pct": 0.41,
+      "t": 1.9
+     },
+     {
+      "name": "Jul 2024 to Dec 2025",
+      "weeks": 79,
+      "mean_pct": 0.28,
+      "t": 1.1
+     },
+     {
+      "name": "2026",
+      "weeks": 49,
+      "mean_pct": 0.12,
+      "t": 0.3
+     }
+    ],
+    "notes": []
+   },
+   "book": {
+    "index": 102.892574,
+    "day_pct": 0.007753,
+    "week_pct": 0.024586,
+    "start_pct": 2.892574,
+    "drawdown_pct": 0.0,
+    "brake_pct": 10
+   },
+   "exposure": {
+    "long_pct": 2.568408,
+    "short_pct": 2.543506,
+    "btc_hedge_pct": 0.0
+   },
+   "normal_week_pct": 0.065542,
+   "positions": [
+    {
+     "symbol": "N00",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 27.238268,
+     "mark": 28.019461,
+     "mark_date": "2027-06-25",
+     "moved_pct": 2.868001,
+     "pnl_pct": 0.035348,
+     "funding_bps_day": 1.0,
+     "funding_estimated": false,
+     "reason": "On the list of Mon 21 Jun.",
+     "exit_text": "Tue 29 Jun close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N01",
+     "side": "long",
+     "weight_pct": 1.25,
+     "entry": 28.47425,
+     "mark": 29.230291,
+     "mark_date": "2027-06-25",
+     "moved_pct": 2.655176,
+     "pnl_pct": 0.032749,
+     "funding_bps_day": 1.0,
+     "funding_estimated": false,
+     "reason": "On the list of Mon 21 Jun.",
+     "exit_text": "Tue 29 Jun close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N02",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 7.7991444,
+     "mark": 8.075013,
+     "mark_date": "2027-06-25",
+     "moved_pct": 3.537164,
+     "pnl_pct": -0.043904,
+     "funding_bps_day": 1.0,
+     "funding_estimated": false,
+     "reason": "On the list of Mon 21 Jun.",
+     "exit_text": "Tue 29 Jun close unless Monday's list keeps it",
+     "flags": []
+    },
+    {
+     "symbol": "N03",
+     "side": "short",
+     "weight_pct": 1.25,
+     "entry": 7.9674667,
+     "mark": 7.9669373,
+     "mark_date": "2027-06-25",
+     "moved_pct": -0.006644,
+     "pnl_pct": 0.000392,
+     "funding_bps_day": 1.0,
+     "funding_estimated": false,
+     "reason": "On the list of Mon 21 Jun.",
+     "exit_text": "Tue 29 Jun close unless Monday's list keeps it",
+     "flags": []
+    }
+   ],
+   "planned": {
+    "for_close": null,
+    "trades": [],
+    "dropped": []
+   },
+   "attribution": {
+    "day": {
+     "long_group": 0.010476,
+     "long_pick": 0.003907,
+     "short_group": -0.010406,
+     "short_pick": 0.003777,
+     "btc": 0.0,
+     "funding": -2e-06,
+     "costs": 0.0,
+     "total": 0.007753
+    },
+    "week": {
+     "long_group": 0.056606,
+     "long_pick": 0.012434,
+     "short_group": -0.05645,
+     "short_pick": 0.012318,
+     "btc": 0.0,
+     "funding": -4e-06,
+     "costs": -0.000319,
+     "total": 0.024586
+    },
+    "start": {
+     "long_group": 1.185046,
+     "long_pick": 1.454505,
+     "short_group": -1.163945,
+     "short_pick": 1.431202,
+     "btc": 0.0,
+     "funding": -0.000752,
+     "costs": -0.013482,
+     "total": 2.892574
+    }
+   },
+   "stress": [
+    {
+     "name": "Largest short rises 800%",
+     "who": "N02",
+     "pct": -10.351172
+    },
+    {
+     "name": "Every short rises 50%, longs and BTC flat",
+     "who": null,
+     "pct": -1.271753
+    },
+    {
+     "name": "Alts rise 20%, BTC flat",
+     "who": null,
+     "pct": 0.116654
+    },
+    {
+     "name": "Alts fall 20%, BTC flat",
+     "who": null,
+     "pct": -0.116654
+    }
+   ],
+   "live": {
+    "weeks": 26,
+    "missed": 0,
+    "mean_pct": 0.108807,
+    "mean_ex_best_pct": 0.104582,
+    "t": 8.882344,
+    "hit": 1.0,
+    "next_look": {
+     "week": 52,
+     "bar": 2.86
+    },
+    "stopped": null
+   },
+   "alerts": {
+    "week": "2027-06-21",
+    "index_last_close": 102.892574,
+    "peak_index": 102.892574,
+    "legs": [
+     {
+      "symbol": "N00",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 27.238268
+     },
+     {
+      "symbol": "N01",
+      "side": "long",
+      "weight_pct": 1.25,
+      "entry": 28.47425
+     },
+     {
+      "symbol": "N02",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 7.7991444
+     },
+     {
+      "symbol": "N03",
+      "side": "short",
+      "weight_pct": 1.25,
+      "entry": 7.9674667
+     }
+    ]
+   },
+   "nav": {
+    "date": [
+     "2026-12-22",
+     "2026-12-23",
+     "2026-12-24",
+     "2026-12-25",
+     "2026-12-26",
+     "2026-12-27",
+     "2026-12-28",
+     "2026-12-29",
+     "2026-12-30",
+     "2026-12-31",
+     "2027-01-01",
+     "2027-01-02",
+     "2027-01-03",
+     "2027-01-04",
+     "2027-01-05",
+     "2027-01-06",
+     "2027-01-07",
+     "2027-01-08",
+     "2027-01-09",
+     "2027-01-10",
+     "2027-01-11",
+     "2027-01-12",
+     "2027-01-13",
+     "2027-01-14",
+     "2027-01-15",
+     "2027-01-16",
+     "2027-01-17",
+     "2027-01-18",
+     "2027-01-19",
+     "2027-01-20",
+     "2027-01-21",
+     "2027-01-22",
+     "2027-01-23",
+     "2027-01-24",
+     "2027-01-25",
+     "2027-01-26",
+     "2027-01-27",
+     "2027-01-28",
+     "2027-01-29",
+     "2027-01-30",
+     "2027-01-31",
+     "2027-02-01",
+     "2027-02-02",
+     "2027-02-03",
+     "2027-02-04",
+     "2027-02-05",
+     "2027-02-06",
+     "2027-02-07",
+     "2027-02-08",
+     "2027-02-09",
+     "2027-02-10",
+     "2027-02-11",
+     "2027-02-12",
+     "2027-02-13",
+     "2027-02-14",
+     "2027-02-15",
+     "2027-02-16",
+     "2027-02-17",
+     "2027-02-18",
+     "2027-02-19",
+     "2027-02-20",
+     "2027-02-21",
+     "2027-02-22",
+     "2027-02-23",
+     "2027-02-24",
+     "2027-02-25",
+     "2027-02-26",
+     "2027-02-27",
+     "2027-02-28",
+     "2027-03-01",
+     "2027-03-02",
+     "2027-03-03",
+     "2027-03-04",
+     "2027-03-05",
+     "2027-03-06",
+     "2027-03-07",
+     "2027-03-08",
+     "2027-03-09",
+     "2027-03-10",
+     "2027-03-11",
+     "2027-03-12",
+     "2027-03-13",
+     "2027-03-14",
+     "2027-03-15",
+     "2027-03-16",
+     "2027-03-17",
+     "2027-03-18",
+     "2027-03-19",
+     "2027-03-20",
+     "2027-03-21",
+     "2027-03-22",
+     "2027-03-23",
+     "2027-03-24",
+     "2027-03-25",
+     "2027-03-26",
+     "2027-03-27",
+     "2027-03-28",
+     "2027-03-29",
+     "2027-03-30",
+     "2027-03-31",
+     "2027-04-01",
+     "2027-04-02",
+     "2027-04-03",
+     "2027-04-04",
+     "2027-04-05",
+     "2027-04-06",
+     "2027-04-07",
+     "2027-04-08",
+     "2027-04-09",
+     "2027-04-10",
+     "2027-04-11",
+     "2027-04-12",
+     "2027-04-13",
+     "2027-04-14",
+     "2027-04-15",
+     "2027-04-16",
+     "2027-04-17",
+     "2027-04-18",
+     "2027-04-19",
+     "2027-04-20",
+     "2027-04-21",
+     "2027-04-22",
+     "2027-04-23",
+     "2027-04-24",
+     "2027-04-25",
+     "2027-04-26",
+     "2027-04-27",
+     "2027-04-28",
+     "2027-04-29",
+     "2027-04-30",
+     "2027-05-01",
+     "2027-05-02",
+     "2027-05-03",
+     "2027-05-04",
+     "2027-05-05",
+     "2027-05-06",
+     "2027-05-07",
+     "2027-05-08",
+     "2027-05-09",
+     "2027-05-10",
+     "2027-05-11",
+     "2027-05-12",
+     "2027-05-13",
+     "2027-05-14",
+     "2027-05-15",
+     "2027-05-16",
+     "2027-05-17",
+     "2027-05-18",
+     "2027-05-19",
+     "2027-05-20",
+     "2027-05-21",
+     "2027-05-22",
+     "2027-05-23",
+     "2027-05-24",
+     "2027-05-25",
+     "2027-05-26",
+     "2027-05-27",
+     "2027-05-28",
+     "2027-05-29",
+     "2027-05-30",
+     "2027-05-31",
+     "2027-06-01",
+     "2027-06-02",
+     "2027-06-03",
+     "2027-06-04",
+     "2027-06-05",
+     "2027-06-06",
+     "2027-06-07",
+     "2027-06-08",
+     "2027-06-09",
+     "2027-06-10",
+     "2027-06-11",
+     "2027-06-12",
+     "2027-06-13",
+     "2027-06-14",
+     "2027-06-15",
+     "2027-06-16",
+     "2027-06-17",
+     "2027-06-18",
+     "2027-06-19",
+     "2027-06-20",
+     "2027-06-21",
+     "2027-06-22",
+     "2027-06-23",
+     "2027-06-24",
+     "2027-06-25"
+    ],
+    "index": [
+     99.9925,
+     99.957711,
+     100.016814,
+     99.991003,
+     100.00199,
+     100.064418,
+     100.110301,
+     100.126577,
+     100.165612,
+     100.150478,
+     100.197744,
+     100.178281,
+     100.162744,
+     100.169781,
+     100.229435,
+     100.209704,
+     100.227469,
+     100.213029,
+     100.207669,
+     100.220806,
+     100.252127,
+     100.279034,
+     100.286179,
+     100.291756,
+     100.283899,
+     100.249839,
+     100.299787,
+     100.277883,
+     100.300182,
+     100.30526,
+     100.357967,
+     100.348404,
+     100.378554,
+     100.394583,
+     100.462743,
+     100.492276,
+     100.496431,
+     100.539799,
+     100.53717,
+     100.578592,
+     100.592551,
+     100.617783,
+     100.63754,
+     100.656633,
+     100.681683,
+     100.699559,
+     100.703022,
+     100.750172,
+     100.745555,
+     100.756357,
+     100.747006,
+     100.702994,
+     100.713604,
+     100.727076,
+     100.751547,
+     100.753341,
+     100.805439,
+     100.824618,
+     100.787221,
+     100.848414,
+     100.890836,
+     100.951936,
+     100.968258,
+     100.981465,
+     101.015502,
+     101.03398,
+     101.067005,
+     101.117727,
+     101.12645,
+     101.134933,
+     101.180036,
+     101.165336,
+     101.208767,
+     101.226089,
+     101.287782,
+     101.310407,
+     101.346351,
+     101.331436,
+     101.316523,
+     101.310729,
+     101.318625,
+     101.356261,
+     101.330937,
+     101.322496,
+     101.332293,
+     101.360697,
+     101.38133,
+     101.369183,
+     101.368404,
+     101.384313,
+     101.402324,
+     101.413204,
+     101.4415,
+     101.476213,
+     101.518507,
+     101.530572,
+     101.593099,
+     101.589252,
+     101.630539,
+     101.630206,
+     101.651771,
+     101.665561,
+     101.628871,
+     101.643342,
+     101.621135,
+     101.676332,
+     101.687235,
+     101.704333,
+     101.689699,
+     101.708925,
+     101.671314,
+     101.69489,
+     101.705012,
+     101.724995,
+     101.766454,
+     101.758033,
+     101.811574,
+     101.835713,
+     101.865289,
+     101.883618,
+     101.91726,
+     101.961877,
+     101.984281,
+     101.995645,
+     102.02192,
+     102.063031,
+     102.049484,
+     102.035014,
+     102.011223,
+     102.019665,
+     102.033576,
+     102.068637,
+     102.113779,
+     102.120288,
+     102.124952,
+     102.142465,
+     102.122445,
+     102.162472,
+     102.179708,
+     102.205763,
+     102.216218,
+     102.239395,
+     102.25092,
+     102.297071,
+     102.286379,
+     102.297964,
+     102.32419,
+     102.291115,
+     102.338072,
+     102.361993,
+     102.397633,
+     102.422597,
+     102.388894,
+     102.380948,
+     102.431421,
+     102.405136,
+     102.409757,
+     102.402446,
+     102.377472,
+     102.396716,
+     102.41377,
+     102.440519,
+     102.483546,
+     102.541695,
+     102.54051,
+     102.557469,
+     102.605255,
+     102.61937,
+     102.620855,
+     102.628866,
+     102.650366,
+     102.62519,
+     102.664534,
+     102.672706,
+     102.72244,
+     102.742482,
+     102.764341,
+     102.76731,
+     102.795925,
+     102.830294,
+     102.774042,
+     102.803013,
+     102.866955,
+     102.88619,
+     102.884597,
+     102.892574
+    ]
+   },
+   "weeks": [
+    {
+     "week": "2026-12-21",
+     "pct": 0.126779,
+     "status": "closed"
+    },
+    {
+     "week": "2026-12-28",
+     "pct": 0.102867,
+     "status": "closed"
+    },
+    {
+     "week": "2027-01-04",
+     "pct": 0.049311,
+     "status": "closed"
+    },
+    {
+     "week": "2027-01-11",
+     "pct": 0.020983,
+     "status": "closed"
+    },
+    {
+     "week": "2027-01-18",
+     "pct": 0.191747,
+     "status": "closed"
+    },
+    {
+     "week": "2027-01-25",
+     "pct": 0.144584,
+     "status": "closed"
+    },
+    {
+     "week": "2027-02-01",
+     "pct": 0.117923,
+     "status": "closed"
+    },
+    {
+     "week": "2027-02-08",
+     "pct": 0.04861,
+     "status": "closed"
+    },
+    {
+     "week": "2027-02-15",
+     "pct": 0.174807,
+     "status": "closed"
+    },
+    {
+     "week": "2027-02-22",
+     "pct": 0.196686,
+     "status": "closed"
+    },
+    {
+     "week": "2027-03-01",
+     "pct": 0.149634,
+     "status": "closed"
+    },
+    {
+     "week": "2027-03-08",
+     "pct": 0.000754,
+     "status": "closed"
+    },
+    {
+     "week": "2027-03-15",
+     "pct": 0.079834,
+     "status": "closed"
+    },
+    {
+     "week": "2027-03-22",
+     "pct": 0.214428,
+     "status": "closed"
+    },
+    {
+     "week": "2027-03-29",
+     "pct": 0.044923,
+     "status": "closed"
+    },
+    {
+     "week": "2027-04-05",
+     "pct": 0.028202,
+     "status": "closed"
+    },
+    {
+     "week": "2027-04-12",
+     "pct": 0.175702,
+     "status": "closed"
+    },
+    {
+     "week": "2027-04-19",
+     "pct": 0.162783,
+     "status": "closed"
+    },
+    {
+     "week": "2027-04-26",
+     "pct": 0.06929,
+     "status": "closed"
+    },
+    {
+     "week": "2027-05-03",
+     "pct": 0.094113,
+     "status": "closed"
+    },
+    {
+     "week": "2027-05-10",
+     "pct": 0.073086,
+     "status": "closed"
+    },
+    {
+     "week": "2027-05-17",
+     "pct": 0.137241,
+     "status": "closed"
+    },
+    {
+     "week": "2027-05-24",
+     "pct": 0.008717,
+     "status": "closed"
+    },
+    {
+     "week": "2027-05-31",
+     "pct": 0.176253,
+     "status": "closed"
+    },
+    {
+     "week": "2027-06-07",
+     "pct": 0.118475,
+     "status": "closed"
+    },
+    {
+     "week": "2027-06-14",
+     "pct": 0.121239,
+     "status": "closed"
+    },
+    {
+     "week": "2027-06-21",
+     "pct": 0.024586,
+     "status": "open"
+    }
+   ],
+   "notes": []
+  }
+ }
+}
