@@ -1,6 +1,7 @@
 """Alt long/short board: the pre-registered ranking (research/outside/ALT_LS_PREREG.md), its weekly ledger and its
-measured history. Writes dashboard/keys/ls_board.json (the assembler copies it into data.json), appends to
-results/ls_ledger.csv, and writes a stamped results file through write_result when regime_tester is importable.
+measured history. Writes dashboard/keys/ls_board.json (the assembler copies it into data.json), appends each week's
+lists to results/ls_ledger.csv once (frozen at the first write, see update_ledger), and writes a stamped results file
+through write_result when regime_tester is importable.
 
 Rule (fixed before any number was computed, see the pre-registration):
   universe   names in data/panel_xs with 365 closes, crypto only, liquid AT EACH DATE (point in time, so the history
@@ -54,6 +55,13 @@ LEDGER = os.path.join(ROOT, "results", "ls_ledger.csv")
 PERIODS = {"train": (None, "2024-06-30"), "validation": ("2024-07-01", "2025-12-31"), "test": ("2026-01-01", None)}
 COST_RT = 0.003  # 30 bps round trip per name, the alt tier
 HOLD = 7
+LEDGER_FIELDS = ["week", "side", "symbol", "rs30", "fund_pct", "rel_ret_7d", "abs_ret_7d", "filled_at", "listed_at"]
+# Rows written after their week's entry close, kept in results/ls_ledger.csv as the record of what happened and never
+# filled or scored. (week, side, symbol):
+#   2026-12-14 long RIVER: appended on 2026-12-17 (commit 1b92cf6) by a recompute of Monday 2026-12-14 after the
+#   week's list was first written on 2026-12-15 (commit 565445d) and after its 2026-12-15 entry close; refilled
+#   panel_xs rows had made RIVER eligible. Since then a week's list is frozen at its first write (update_ledger).
+LATE = {("2026-12-14", "long", "RIVER")}
 TRADFI = re.compile(r"^(XYZ:|.*(SPX|SP500|NDX|GOLD|XAU|XAG|OIL|CL|NATGAS|TSLA|NVDA|AAPL|MSTR|COIN|HOOD|AMZN|GOOG|META|EUR|GBP|JPY)$)")
 
 
@@ -325,21 +333,31 @@ def write_atomic(path, write):
         raise
 
 
-def update_ledger(asof, longs, shorts, closes, fund, btc):
-    """Append this week's lists; fill realized outcomes for rows whose hold has ended."""
+def update_ledger(asof, longs, shorts, closes, fund, btc, today=None):
+    """Append this week's lists once; fill realized outcomes for rows whose hold has ended.
+
+    A week's lists are frozen at their first write: when the ledger already has any row for `asof`, nothing is
+    appended for it, so a recompute later in the week (refilled panel rows can change who is eligible) cannot add a
+    name after the entry close. New rows carry listed_at, the UTC date of the run that wrote them; rows written
+    before the column existed keep it empty. Rows in LATE stay in the file but are never filled or scored, and the
+    returned dict names them. first_week is the ledger's first Monday, next_fill_close the exit close (Monday + 8
+    days) of the earliest week still open.
+    """
     os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
+    today = today or datetime.now(timezone.utc).date().isoformat()
     rows = []
     if os.path.exists(LEDGER):
         with open(LEDGER) as fh:
             rows = list(csv.DictReader(fh))
-    have = {(r["week"], r["side"], r["symbol"]) for r in rows}
-    for side, names in (("long", longs), ("short", shorts)):
-        for sym, r in names.iterrows():
-            if (asof, side, sym) not in have:
+    if not any(r["week"] == asof for r in rows):
+        for side, names in (("long", longs), ("short", shorts)):
+            for sym, r in names.iterrows():
                 rows.append({"week": asof, "side": side, "symbol": sym, "rs30": f"{r['rs30']:.4f}", "fund_pct": "" if pd.isna(r.get("fund_pct", np.nan)) else f"{r['fund_pct']:.3f}",
-                             "rel_ret_7d": "", "abs_ret_7d": "", "filled_at": ""})
+                             "rel_ret_7d": "", "abs_ret_7d": "", "filled_at": "", "listed_at": today})
+    def late(r):
+        return (r["week"], r["side"], r["symbol"]) in LATE
     for r in rows:
-        if r["rel_ret_7d"]:
+        if r["rel_ret_7d"] or late(r):
             continue
         t = pd.Timestamp(r["week"])
         if t not in closes.index or r["symbol"] not in closes.columns:
@@ -349,19 +367,25 @@ def update_ledger(asof, longs, shorts, closes, fund, btc):
             continue
         pos = closes.index.get_loc(t)
         c = closes[r["symbol"]]
+        exit_close = c.iloc[pos + 1:pos + 2 + HOLD].ffill().iloc[-1]  # the exit forward_rel uses for rel_ret_7d
         r["rel_ret_7d"] = f"{rel[r['symbol']]:.4f}"
-        r["abs_ret_7d"] = f"{c.iloc[pos + 1 + HOLD] / c.iloc[pos + 1] - 1:.4f}"
+        r["abs_ret_7d"] = f"{exit_close / c.iloc[pos + 1] - 1:.4f}"
         r["filled_at"] = closes.index[pos + 1 + HOLD].date().isoformat()
     def write(fh):
-        w = csv.DictWriter(fh, fieldnames=["week", "side", "symbol", "rs30", "fund_pct", "rel_ret_7d", "abs_ret_7d", "filled_at"])
+        w = csv.DictWriter(fh, fieldnames=LEDGER_FIELDS)
         w.writeheader(); w.writerows(rows)
     write_atomic(LEDGER, write)  # the live record: a truncated rewrite would lose every past week
-    filled = [r for r in rows if r["rel_ret_7d"]]
+    filled = [r for r in rows if r["rel_ret_7d"] and not late(r)]
     def side_stats(side):
         v = [float(r["rel_ret_7d"]) * (1 if side == "long" else -1) for r in filled if r["side"] == side]
         return {"n": len(v), "mean_rel": float(np.mean(v)) if v else None, "hit": float(np.mean([x > 0 for x in v])) if v else None}
     weeks = sorted({r["week"] for r in filled})
-    return {"rows": len(rows), "filled": len(filled), "weeks_filled": len(weeks), "long": side_stats("long"), "short": side_stats("short")}
+    open_weeks = sorted({r["week"] for r in rows if not r["rel_ret_7d"] and not late(r)})
+    return {"rows": len(rows), "filled": len(filled), "weeks_filled": len(weeks), "long": side_stats("long"), "short": side_stats("short"),
+            "first_week": min((r["week"] for r in rows), default=None),
+            "next_fill_close": (pd.Timestamp(open_weeks[0]) + pd.Timedelta(days=1 + HOLD)).date().isoformat() if open_weeks else None,
+            "late": [{"week": r["week"], "side": r["side"], "symbol": r["symbol"], "listed_at": r.get("listed_at") or None}
+                     for r in rows if late(r)]}
 
 
 def write_board(payload, mode):
