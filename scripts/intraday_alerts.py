@@ -48,14 +48,21 @@ Lines (thresholds in ops/alerts.json; DEFAULTS below for a missing key)
   DESK paper trades for tonight's close (<day>, 24:00 UTC), by <what its test said of the rule>: ...
       Once a list, from the run after the desk froze it until its entry close. In percent of the paper book, at most
       TRADES_CHARS long: with more names than fit, each group names its largest and counts the rest.
+  DESK paper book entered the list of <Monday> at the <Tuesday> close, by ...: <n> long, <n> short ...
+      Instead, for a list no run saw before its close (frozen by the desk's 23:50 run, or the box down then): once, from
+      the run after the desk booked the entry until it books the next close.
   DESK paper book <x>% below its peak at live prices | at the <day> close (brake at <y>%)
       Once each at 50, 75 and 100 percent of the way to the brake, again only after a close at a new peak or in a new
-      epoch. Live is an estimate: the booked close, moved by each coin's and BTC's price since. The close decides.
+      epoch; never while the book holds nothing. Live is an estimate: the booked close, moved by each coin's and BTC's
+      price since. The close decides.
   DESK paper book stopped on <day>: ...
       Once a stop, by the brake or by a look at the live record.
   DESK no targets yet, 6 hours to the close: ...
       Once a Tuesday from 18:00 UTC, when a list is due (the desk is on, has a rule and is not stopped) and none is
       frozen. The health check posts the same fault later, as a job that needs repair.
+  DESK no paper list was entered at the <Tuesday> close: ...
+      Once a week whose list a run on its Monday or Tuesday saw due and which was not frozen, on the first run after its
+      close, also when the box was down over it; not when the desk was switched off or stopped since.
   LS2 gates passed | LS2 gates failed: <gate> (<why>) | LS2 verdict: ...
       Once per record. The verdict has each book's t, its weekly mean and the weeks, and what the desk does next.
   ALERT risk state <a> -> <b> (dial <x> -> <y>), card <as_of>  or  ALERT risk dial <x> -> <y> (state <s>), card <as_of>
@@ -573,10 +580,11 @@ def paper_note(key, mark, legs):
 
 def desk_steps(state, key, now, marks, btc, p, add):
     """The DESK lines as steps of their own, so that one that fails does not hold back the others. state['desk'] keeps what
-    was said: the stop, the Monday of the trades and of the late list, and the brake steps with the close they were said on.
-    Each is kept only once its line is made, so a line that cannot be made stays due."""
+    was said: the stop, the Monday of the trades and of the late list, the Monday whose list is due, and the brake steps with
+    the close they were said on. Each is kept only once its line is made, so a line that cannot be made stays due."""
     rec, planned = state["desk"], key.get("planned") or {}
     stopped, week = (key.get("live") or {}).get("stopped"), planned.get("week")
+    held = (key.get("alerts") or {}).get("week")
 
     def stop():
         """By the brake, or by a look at the live record: either ends the book, and only the owner starts it again."""
@@ -588,14 +596,20 @@ def desk_steps(state, key, now, marks, btc, p, add):
             rec["stopped"] = which
 
     def brake():
-        if not stopped:
+        """Not for a book that holds nothing: after a restart the key still has the stopped record's drawdown."""
+        if not stopped and key.get("positions"):
             brake_line(rec, key, live_drawdown(key, marks, btc, now, p["panel_xs"]), add)
 
     def trades():
-        """Once a list, from its freeze to its entry close. A stopped book's way out has trades and no list: stop() tells it."""
+        """Once a list, from its freeze to its entry close. A stopped book's way out has trades and no list: stop() tells it.
+        A list that no pass saw before its close (frozen by the 23:50 run, say) is told as entered, once the desk has booked
+        its entry and until it books the next close."""
         if week and rec.get("trades") != week and now < midnight(add_days(planned["for_close"], 1)):
             add(DESK, trades_line(planned), "paper trades", -1)
             rec["trades"] = week
+        elif held and not week and not stopped and rec.get("trades") != held and key.get("as_of") == key.get("entry_date"):
+            add(DESK, entered_line(key), "paper trades", -1)
+            rec["trades"] = held
 
     def late():
         """Once a Tuesday, from LIST_DUE_HOUR on, when a list is due and none is frozen."""
@@ -607,14 +621,44 @@ def desk_steps(state, key, now, marks, btc, p, add):
             return
         if not list_due(read_json(p["desk_config"]), read_json(p["ls2"])):
             return
-        faults, hours = read_json(p["desk_faults"]) or {}, max(1, round(left / 3600))
-        # what the desk's last run says is in the way, in the words it left for the health check
-        why = "; ".join(str(faults[name].get("why")).split("at 24:00 UTC: ")[-1]
+        faults, hours = read_json(p["desk_faults"]) or {}, round(left / 3600)
+        # what the desk's last run says is in the way, in the words it left for the health check, without what a script
+        # it ran printed (after the first '; ')
+        why = "; ".join(str(faults[name].get("why")).split("at 24:00 UTC: ")[-1].split("; ")[0]
                         for name in ("list", "config", "score_record", "book") if isinstance(faults.get(name), dict))
-        add(DESK, f"DESK no targets yet, {hours} hour{'s' if hours > 1 else ''} to the close: without a list by 24:00 UTC "
-                  f"the paper book holds nothing this week" + (f". Why: {why[:200]}" if why else ""), "no paper targets", -2)
+        hours = f"{hours} hours" if hours > 1 else "1 hour" if hours else "under 1 hour"
+        add(DESK, f"DESK no targets yet, {hours} to the close: without a list by 24:00 UTC the paper book holds nothing this "
+                  f"week" + (f". Why: {why[:200]}" if why else ""), "no paper targets", -2)
         rec["no_list"] = monday
-    return stop, brake, trades, late
+
+    def missed():
+        """Once a list that was due and was not frozen, on the first pass after its entry close: the book holds nothing that
+        week (section 16), and before its first list the desk has no record to count it in. Due is what a pass on the
+        Monday or the Tuesday saw (a list due, the book not stopped), kept in rec['due'] so that a box down over the close
+        still says it when it is back; a desk switched off or stopped since says nothing."""
+        today, config, study = utc_day(now), read_json(p["desk_config"]), read_json(p["ls2"])
+        due, day = rec.get("due"), date.fromisoformat(today).weekday()
+        if due and now >= midnight(add_days(due, 2)):
+            frozen = due in (week, held) or os.path.exists(os.path.join(p["results"], "desk_targets", f"{due}.json"))
+            if not (stopped or frozen) and list_due(config, study):
+                add(DESK, f"DESK no paper list was entered at the {say_day(add_days(due, 1))} close: the paper book holds "
+                          f"nothing this week, and the next list is entered at the {say_day(add_days(due, 8))} close at the "
+                          "earliest", "paper week missed", -2)
+            del rec["due"]
+        if day <= 1 and not stopped and list_due(config, study):
+            rec["due"] = add_days(today, -day)
+    return stop, brake, trades, late, missed
+
+
+def entered_line(key):
+    """A list entered at its close whose trades no pass told: what the paper book holds now, from the desk's key."""
+    sides = [row.get("side") for row in key.get("positions") or []]
+    hedge = number((key.get("exposure") or {}).get("btc_hedge_pct"))
+    return (f"DESK paper book entered the list of {say_day(key['alerts']['week'])} at the {say_day(key['entry_date'])} close"
+            + (f", by {RULE_WORDS[key.get('label')]}" if key.get("label") in RULE_WORDS else "")
+            + f": {sides.count('long')} long, {sides.count('short')} short"
+            + (f", BTC hedge {'long' if hedge > 0 else 'short'} {abs(hedge):.2f}% of the paper book" if hedge else "")
+            + ". Its trades were not posted before that close; all of them are on the Desk tab")
 
 
 def list_due(config, study):
@@ -705,7 +749,7 @@ def trades_line(planned):
         if stays and abs(to - was) < SMALL_TRADE:
             small += 1
         elif stays:
-            groups["trim" if abs(to) < abs(was) else "top up"].append((-abs(to), name))
+            groups["trim" if abs(to) < abs(was) else "top up"].append((-abs(to), f"{'long' if to > 0 else 'short'} {name}"))
 
     def words(what, rows, most):
         rows = sorted(rows, key=lambda row: row[0])  # the largest first, the list's order among equals
@@ -780,7 +824,7 @@ def verdict_line(record, day):
     verdict = next((one["verdict"] for one in record["books"] if one["id"] == held), None)
     then = (f"The paper desk's next list is by {LS2_BOOKS.get(held, held)}, labelled "
             f"{'on trial' if verdict == 'PASS' else 'not proven'}" if held
-            else "The paper desk goes flat when the list it holds ends")
+            else "The paper desk takes no new list; a list it holds runs to its exit")
     return (f"LS2 verdict: {'; '.join(said)}. Scored once, on {day}, over {record['weeks']} weeks; a pass needs a t "
             f"of {record['bar']:g} and four more conditions. Means are percent of one side, after costs. {then}")
 

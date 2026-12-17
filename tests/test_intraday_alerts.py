@@ -856,6 +856,16 @@ class Brake(Desk):
         self.desk(key)
         self.assertEqual(len(self.down(self.at(later + 2 * 86400))), 1)
 
+    def test_a_book_that_holds_nothing_has_no_brake_line(self):
+        # the 2026-12-18 review: after the owner raised the epoch of a stopped book, the key is waiting with the old record's
+        # drawdown, and a step never said at live prices before the stop came out as news about a book that is gone
+        key = copy.deepcopy(DESK_CASES["stopped"])
+        key.update(status="waiting", status_text="Last record ...", as_of="2026-12-28", written_at="2026-12-29T09:50:00Z")
+        key["live"]["stopped"] = None
+        key["book"]["drawdown_pct"] = 10.7
+        self.desk(key)
+        self.assertEqual(self.down(self.at(at("2026-12-29T10:00:00Z"))), [])
+
     def test_the_booked_close_posts_when_no_live_price_said_it_first(self):
         self.desk(paper_key(["INIT"], ["ZRO", "JCT"], down=5.04))
         self.box.marks({"BTC": 90000}, fetched_at=HELD - 3600)  # stale
@@ -936,8 +946,8 @@ class PaperTrades(Desk):
                     dropped=[{"symbol": "XYZ", "reason": "r"}, {"symbol": "GGG", "reason": "r"}],
                     lost=[{"symbol": "GGG", "reason": "r"}])
         want = ("DESK paper trades for tonight's close (Tue 29 Dec, 24:00 UTC), by a rule that is not proven: buy AAA 1.25%, FFF "
-                "1.00%, BBB 0.98%; sell short CCC, DDD 1.25% each; cover short FFF, JCT; trim INIT to 1.25%; top up ZRO to "
-                "1.25%; 1 kept name moved by under 0.05%; BTC hedge long 0.20%. Percent of the paper book. On the list, not "
+                "1.00%, BBB 0.98%; sell short CCC, DDD 1.25% each; cover short FFF, JCT; trim long INIT to 1.25%; top up short "
+                "ZRO to 1.25%; 1 kept name moved by under 0.05%; BTC hedge long 0.20%. Percent of the paper book. On the list, not "
                 "traded: XYZ. Kept out by missing daily bars: GGG.")
         self.assertEqual(self.at(self.NOW), [want])
         self.assertEqual(self.at(self.NOW + 900), [])
@@ -954,6 +964,26 @@ class PaperTrades(Desk):
         os.remove(self.box.paths["state"])
         self.freeze([trade("INIT", 1.3, 0), trade("BTC", -0.5, 0)])
         self.assertIn(": close long INIT; no BTC hedge. Percent", self.at(self.NOW)[0])
+
+    def test_a_list_frozen_after_the_last_pass_before_its_close_is_told_as_entered(self):
+        # the 2026-12-18 review: the desk's 23:50 run froze the list, the 23:45 pass came before it and the 00:00 pass after
+        # the close, so no trades line was ever posted while the page showed the book
+        self.desk({**DESK_CASES["waiting"], "written_at": "2026-12-22T22:50:00Z"})
+        self.assertEqual(self.at(at("2026-12-22T23:45:00Z"))[0][:20], "DESK no targets yet,")
+        self.desk({**DESK_CASES["frozen"], "written_at": "2026-12-22T23:52:00Z"})
+        self.assertEqual(self.at(at("2026-12-23T00:00:00Z")), [])
+        booked = paper_key(["INIT"], ["ZRO", "JCT"], as_of=NEXT_ENTRY)
+        booked["exposure"]["btc_hedge_pct"] = -0.41
+        self.desk(booked)
+        entered = ("DESK paper book entered the list of Mon 21 Dec at the Tue 22 Dec close, by a rule that failed its history "
+                   "test: 1 long, 2 short, BTC hedge short 0.41% of the paper book. Its trades were not posted before that "
+                   "close; all of them are on the Desk tab")
+        self.assertEqual(self.at(at("2026-12-23T01:00:00Z")), [entered])
+        self.assertEqual(self.at(at("2026-12-23T01:15:00Z")), [])
+        # once the next close is booked it is not told any more: a state lost later in the week does not post it again
+        os.remove(self.box.paths["state"])
+        self.desk(paper_key(["INIT"], ["ZRO", "JCT"], as_of="2026-12-23"))
+        self.assertEqual([line for line in self.at(at("2026-12-24T01:00:00Z")) if line.startswith("DESK")], [])
 
     def test_not_after_the_close_and_not_for_a_stopped_book_s_way_out(self):
         self.freeze([trade("INIT", 1.3, 0)])
@@ -1015,6 +1045,41 @@ class NoTargets(Desk):
     def test_a_later_first_run_says_the_hours_that_are_left(self):
         self.assertEqual(self.at(at("2026-12-29T22:45:00Z")), [
             "DESK no targets yet, 1 hour to the close: without a list by 24:00 UTC the paper book holds nothing this week"])
+
+    def test_half_an_hour_before_the_close_is_under_an_hour(self):
+        self.assertEqual(self.at(at("2026-12-29T23:30:00Z")), [
+            "DESK no targets yet, under 1 hour to the close: without a list by 24:00 UTC the paper book holds nothing this "
+            "week"])
+
+    def test_a_list_that_was_not_entered_is_said_after_its_close(self):
+        # the 2026-12-18 review: after a Tuesday without its list nothing said that the week was lost, and before the first
+        # list the desk has no record to show it either
+        missed = ("DESK no paper list was entered at the Tue 22 Dec close: the paper book holds nothing this week, and the "
+                  "next list is entered at the Tue 29 Dec close at the earliest")
+        self.box.ledger([])
+        self.desk({**DESK_CASES["waiting"], "written_at": "2026-12-21T21:50:00Z"})
+        self.assertEqual(self.at(at("2026-12-21T22:00:00Z")), [])  # the Monday: the list is due
+        # the box was down from then until Wednesday: the first pass back says it, once
+        self.desk({**DESK_CASES["waiting"], "written_at": "2026-12-23T01:50:00Z"})
+        self.assertEqual(self.at(at("2026-12-23T02:00:00Z")), [missed])
+        self.assertEqual(self.at(at("2026-12-23T02:15:00Z")), [])
+        self.assertNotIn("due", self.box.state()["desk"])
+
+    def test_no_missed_week_when_the_list_was_frozen_or_none_was_due(self):
+        self.desk({**DESK_CASES["waiting"], "written_at": "2026-12-28T21:50:00Z"})
+        targets = Path(self.box.paths["results"], "desk_targets", "2026-12-28.json")
+        cases = {"frozen": lambda: targets.write_text("{}"), "switched off": lambda: self.box.write(
+            "desk_config", {"enabled": False, "epoch": 1, "first_rule": "ALT_LS", "side_pct": 10, "brake_pct": 10}),
+                 "the next list not due yet": lambda: None}
+        for case, change in cases.items():
+            with self.subTest(case=case):
+                Path(self.box.paths["state"]).unlink(missing_ok=True)
+                targets.parent.mkdir(parents=True, exist_ok=True)
+                if case != "the next list not due yet":
+                    self.at(at("2026-12-28T22:00:00Z"))
+                change()
+                self.assertEqual([line for line in self.at(at("2026-12-30T02:00:00Z")) if line.startswith("DESK")], [])
+                targets.unlink(missing_ok=True)
 
     def test_the_first_tuesday_of_all(self):
         self.box.ledger([])
@@ -1103,7 +1168,7 @@ class Study(Base):
         self.assertTrue(line.endswith("The paper desk's next list is by Three rankings averaged, labelled on trial"), line)
         self.record("score", "2026-12-25", "scored_fail")
         line, = self.at(15)
-        self.assertTrue(line.endswith("The paper desk goes flat when the list it holds ends"), line)
+        self.assertTrue(line.endswith("The paper desk takes no new list; a list it holds runs to its exit"), line)
 
     def test_a_t_just_below_its_bar_is_not_rounded_up_to_it(self):
         books = copy.deepcopy(LS2_CASES["scored_not_proven"]["books"])
@@ -1180,9 +1245,10 @@ class TheRealFiles(unittest.TestCase):
                 said += [(day, hhmm, line) for line in self.post(box.root, at(f"2026-06-{day:02d}T{hhmm}:00Z"), prices)]
         desk = [one for one in said if one[2].startswith("DESK")]
         self.assertEqual([(day, hhmm, line[:40]) for day, hhmm, line in desk], [
-            (2, "02:00", "DESK paper trades for tonight's close (T"), (9, "18:00", "DESK no targets yet, 6 hours to the clos")])
+            (2, "02:00", "DESK paper trades for tonight's close (T"), (9, "18:00", "DESK no targets yet, 6 hours to the clos"),
+            (10, "00:15", "DESK no paper list was entered at the Tu")])
         self.assertIn("buy C001, C002, C003 1.25% each; sell short C004, C005, C006 1.25% each; BTC hedge", desk[0][2])
-        self.assertTrue(desk[1][2].endswith("Why: there is no list for 2026-06-08; alt_ls_board.py exit 0: made nothing new"), desk)
+        self.assertTrue(desk[1][2].endswith("Why: there is no list for 2026-06-08"), desk)  # not what the script printed
         moves = [one for one in said if one[2].startswith(("ALERT long", "ALERT short"))]
         self.assertGreater(len(moves), 3)
         self.assertEqual([one for one in moves if "% of the paper book, " not in one[2] or not 3 <= one[0] <= 9], [])
