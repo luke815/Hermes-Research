@@ -1,0 +1,681 @@
+{
+ "about": "Test data for the page and the alerts. Coins and prices are invented and no figure is a real result, except the three past means of the first rule, which LS2_PREREG.md states. Written by tests/test_desk.py --fixtures; each entry of cases is one whole key.",
+ "cases": {
+  "data": {
+   "schema": 1,
+   "as_of": "2026-12-20",
+   "stage": "data",
+   "data": {
+    "done": 410,
+    "total": 820
+   },
+   "gates": [],
+   "weeks": null,
+   "first_week": null,
+   "last_week": null,
+   "bar": 3.6,
+   "held_by_desk": null,
+   "books": [],
+   "singles": []
+  },
+  "gates_passed": {
+   "schema": 1,
+   "as_of": "2026-12-28",
+   "stage": "gates_passed",
+   "data": {
+    "done": 820,
+    "total": 820
+   },
+   "gates": [
+    {
+     "name": "Data",
+     "ok": true,
+     "detail": "812 contracts, 301 Mondays with 40 or more names"
+    },
+    {
+     "name": "Look-ahead",
+     "ok": true,
+     "detail": "20 Mondays, nothing changed"
+    },
+    {
+     "name": "Placebo",
+     "ok": true,
+     "detail": "2,000 random books: 4.9% beyond 1.96, none beyond 3.6 after costs"
+    },
+    {
+     "name": "Planted edge",
+     "ok": true,
+     "detail": "+2.00 points where it has to be, 0.00 before and after"
+    }
+   ],
+   "weeks": null,
+   "first_week": null,
+   "last_week": null,
+   "bar": 3.6,
+   "held_by_desk": null,
+   "books": [],
+   "singles": []
+  },
+  "gates_failed": {
+   "schema": 1,
+   "as_of": "2026-12-28",
+   "stage": "gates_failed",
+   "data": {
+    "done": 820,
+    "total": 820
+   },
+   "gates": [
+    {
+     "name": "Data",
+     "ok": true,
+     "detail": "812 contracts, 301 Mondays with 40 or more names"
+    },
+    {
+     "name": "Look-ahead",
+     "ok": true,
+     "detail": "20 Mondays, nothing changed"
+    },
+    {
+     "name": "Placebo",
+     "ok": false,
+     "detail": "11.2% of the random books are beyond 1.96, and at most 9% may be"
+    }
+   ],
+   "weeks": null,
+   "first_week": null,
+   "last_week": null,
+   "bar": 3.6,
+   "held_by_desk": null,
+   "books": [],
+   "singles": []
+  },
+  "scored_pass": {
+   "schema": 1,
+   "as_of": "2026-12-28",
+   "stage": "scored",
+   "data": {
+    "done": 820,
+    "total": 820
+   },
+   "gates": [
+    {
+     "name": "Data",
+     "ok": true,
+     "detail": "812 contracts, 301 Mondays with 40 or more names"
+    },
+    {
+     "name": "Look-ahead",
+     "ok": true,
+     "detail": "20 Mondays, nothing changed"
+    },
+    {
+     "name": "Placebo",
+     "ok": true,
+     "detail": "2,000 random books: 4.9% beyond 1.96, none beyond 3.6 after costs"
+    },
+    {
+     "name": "Planted edge",
+     "ok": true,
+     "detail": "+2.00 points where it has to be, 0.00 before and after"
+    }
+   ],
+   "weeks": 310,
+   "first_week": "2021-01-04",
+   "last_week": "2026-12-07",
+   "bar": 3.6,
+   "held_by_desk": "three",
+   "books": [
+    {
+     "id": "three",
+     "name": "Three signals",
+     "verdict": "PASS",
+     "mean_pct": 0.92,
+     "ci_pct": [
+      0.502,
+      1.338
+     ],
+     "t": 4.4,
+     "sharpe": 1.79,
+     "sd_pct": 3.7,
+     "worst_week_pct": -14.8,
+     "cost_pct": 0.25,
+     "periods": [
+      {
+       "name": "to Jun 2024",
+       "weeks": 182,
+       "mean_pct": 1.0,
+       "t": 3.6
+      },
+      {
+       "name": "Jul 2024 to Dec 2025",
+       "weeks": 79,
+       "mean_pct": 0.85,
+       "t": 2.1
+      },
+      {
+       "name": "2026",
+       "weeks": 49,
+       "mean_pct": 0.74,
+       "t": 1.4
+      }
+     ],
+     "conditions": [
+      {
+       "text": "t over all weeks is at least 3.6",
+       "ok": true
+      },
+      {
+       "text": "t over the weeks from July 2024 on is at least 2.0",
+       "ok": true
+      },
+      {
+       "text": "The mean of 2026 is above 0",
+       "ok": true
+      },
+      {
+       "text": "The mean stays above 0 without the best 3 weeks, and without the best coin",
+       "ok": true
+      },
+      {
+       "text": "t of what BTC and the alts do not explain is at least 2.0",
+       "ok": true
+      }
+     ],
+     "split": {
+      "long_group": -0.3,
+      "long_pick": 0.75,
+      "short_group": 0.3,
+      "short_pick": 0.55,
+      "btc": 0.02,
+      "funding": -0.15,
+      "costs": -0.25
+     },
+     "quintiles_pct": [
+      -0.45,
+      -0.2,
+      -0.05,
+      0.1,
+      0.25
+     ]
+    },
+    {
+     "id": "funding",
+     "name": "Funding alone",
+     "verdict": "FAIL",
+     "mean_pct": -0.12,
+     "ci_pct": [
+      -0.52,
+      0.28
+     ],
+     "t": -0.6,
+     "sharpe": -0.25,
+     "sd_pct": 3.4,
+     "worst_week_pct": -13.6,
+     "cost_pct": 0.25,
+     "periods": [
+      {
+       "name": "to Jun 2024",
+       "weeks": 182,
+       "mean_pct": 0.1,
+       "t": 0.4
+      },
+      {
+       "name": "Jul 2024 to Dec 2025",
+       "weeks": 79,
+       "mean_pct": -0.38,
+       "t": -0.9
+      },
+      {
+       "name": "2026",
+       "weeks": 49,
+       "mean_pct": -0.52,
+       "t": -0.8
+      }
+     ],
+     "conditions": [
+      {
+       "text": "t over all weeks is at least 3.6",
+       "ok": false
+      },
+      {
+       "text": "t over the weeks from July 2024 on is at least 2.0",
+       "ok": false
+      },
+      {
+       "text": "The mean of 2026 is above 0",
+       "ok": false
+      },
+      {
+       "text": "The mean stays above 0 without the best 3 weeks, and without the best coin",
+       "ok": false
+      },
+      {
+       "text": "t of what BTC and the alts do not explain is at least 2.0",
+       "ok": false
+      }
+     ],
+     "split": {
+      "long_group": -0.3,
+      "long_pick": 0.0,
+      "short_group": 0.3,
+      "short_pick": 0.0,
+      "btc": 0.0,
+      "funding": 0.13,
+      "costs": -0.25
+     },
+     "quintiles_pct": [
+      -0.45,
+      -0.2,
+      -0.05,
+      0.1,
+      0.25
+     ]
+    }
+   ],
+   "singles": [
+    {
+     "name": "Low volatility",
+     "mean_pct": 0.31,
+     "t": 1.4
+    },
+    {
+     "name": "Listing age",
+     "mean_pct": 0.12,
+     "t": 0.6
+    }
+   ]
+  },
+  "scored_not_proven": {
+   "schema": 1,
+   "as_of": "2026-12-28",
+   "stage": "scored",
+   "data": {
+    "done": 820,
+    "total": 820
+   },
+   "gates": [
+    {
+     "name": "Data",
+     "ok": true,
+     "detail": "812 contracts, 301 Mondays with 40 or more names"
+    },
+    {
+     "name": "Look-ahead",
+     "ok": true,
+     "detail": "20 Mondays, nothing changed"
+    },
+    {
+     "name": "Placebo",
+     "ok": true,
+     "detail": "2,000 random books: 4.9% beyond 1.96, none beyond 3.6 after costs"
+    },
+    {
+     "name": "Planted edge",
+     "ok": true,
+     "detail": "+2.00 points where it has to be, 0.00 before and after"
+    }
+   ],
+   "weeks": 310,
+   "first_week": "2021-01-04",
+   "last_week": "2026-12-07",
+   "bar": 3.6,
+   "held_by_desk": "three",
+   "books": [
+    {
+     "id": "three",
+     "name": "Three signals",
+     "verdict": "NOT PROVEN",
+     "mean_pct": 0.34,
+     "ci_pct": [
+      -0.06,
+      0.74
+     ],
+     "t": 1.7,
+     "sharpe": 0.68,
+     "sd_pct": 3.6,
+     "worst_week_pct": -14.4,
+     "cost_pct": 0.25,
+     "periods": [
+      {
+       "name": "to Jun 2024",
+       "weeks": 182,
+       "mean_pct": 0.41,
+       "t": 1.5
+      },
+      {
+       "name": "Jul 2024 to Dec 2025",
+       "weeks": 79,
+       "mean_pct": 0.28,
+       "t": 0.7
+      },
+      {
+       "name": "2026",
+       "weeks": 49,
+       "mean_pct": 0.17,
+       "t": 0.3
+      }
+     ],
+     "conditions": [
+      {
+       "text": "t over all weeks is at least 3.6",
+       "ok": false
+      },
+      {
+       "text": "t over the weeks from July 2024 on is at least 2.0",
+       "ok": false
+      },
+      {
+       "text": "The mean of 2026 is above 0",
+       "ok": true
+      },
+      {
+       "text": "The mean stays above 0 without the best 3 weeks, and without the best coin",
+       "ok": true
+      },
+      {
+       "text": "t of what BTC and the alts do not explain is at least 2.0",
+       "ok": true
+      }
+     ],
+     "split": {
+      "long_group": -0.3,
+      "long_pick": 0.4,
+      "short_group": 0.3,
+      "short_pick": 0.4,
+      "btc": 0.0,
+      "funding": -0.21,
+      "costs": -0.25
+     },
+     "quintiles_pct": [
+      -0.45,
+      -0.2,
+      -0.05,
+      0.1,
+      0.25
+     ]
+    },
+    {
+     "id": "funding",
+     "name": "Funding alone",
+     "verdict": "FAIL",
+     "mean_pct": -0.12,
+     "ci_pct": [
+      -0.52,
+      0.28
+     ],
+     "t": -0.6,
+     "sharpe": -0.25,
+     "sd_pct": 3.4,
+     "worst_week_pct": -13.6,
+     "cost_pct": 0.25,
+     "periods": [
+      {
+       "name": "to Jun 2024",
+       "weeks": 182,
+       "mean_pct": 0.1,
+       "t": 0.4
+      },
+      {
+       "name": "Jul 2024 to Dec 2025",
+       "weeks": 79,
+       "mean_pct": -0.38,
+       "t": -0.9
+      },
+      {
+       "name": "2026",
+       "weeks": 49,
+       "mean_pct": -0.52,
+       "t": -0.8
+      }
+     ],
+     "conditions": [
+      {
+       "text": "t over all weeks is at least 3.6",
+       "ok": false
+      },
+      {
+       "text": "t over the weeks from July 2024 on is at least 2.0",
+       "ok": false
+      },
+      {
+       "text": "The mean of 2026 is above 0",
+       "ok": false
+      },
+      {
+       "text": "The mean stays above 0 without the best 3 weeks, and without the best coin",
+       "ok": false
+      },
+      {
+       "text": "t of what BTC and the alts do not explain is at least 2.0",
+       "ok": false
+      }
+     ],
+     "split": {
+      "long_group": -0.3,
+      "long_pick": 0.0,
+      "short_group": 0.3,
+      "short_pick": 0.0,
+      "btc": 0.0,
+      "funding": 0.13,
+      "costs": -0.25
+     },
+     "quintiles_pct": [
+      -0.45,
+      -0.2,
+      -0.05,
+      0.1,
+      0.25
+     ]
+    }
+   ],
+   "singles": [
+    {
+     "name": "Low volatility",
+     "mean_pct": 0.31,
+     "t": 1.4
+    },
+    {
+     "name": "Listing age",
+     "mean_pct": 0.12,
+     "t": 0.6
+    }
+   ]
+  },
+  "scored_fail": {
+   "schema": 1,
+   "as_of": "2026-12-28",
+   "stage": "scored",
+   "data": {
+    "done": 820,
+    "total": 820
+   },
+   "gates": [
+    {
+     "name": "Data",
+     "ok": true,
+     "detail": "812 contracts, 301 Mondays with 40 or more names"
+    },
+    {
+     "name": "Look-ahead",
+     "ok": true,
+     "detail": "20 Mondays, nothing changed"
+    },
+    {
+     "name": "Placebo",
+     "ok": true,
+     "detail": "2,000 random books: 4.9% beyond 1.96, none beyond 3.6 after costs"
+    },
+    {
+     "name": "Planted edge",
+     "ok": true,
+     "detail": "+2.00 points where it has to be, 0.00 before and after"
+    }
+   ],
+   "weeks": 310,
+   "first_week": "2021-01-04",
+   "last_week": "2026-12-07",
+   "bar": 3.6,
+   "held_by_desk": null,
+   "books": [
+    {
+     "id": "three",
+     "name": "Three signals",
+     "verdict": "FAIL",
+     "mean_pct": -0.21,
+     "ci_pct": [
+      -0.592,
+      0.172
+     ],
+     "t": -1.1,
+     "sharpe": -0.43,
+     "sd_pct": 3.5,
+     "worst_week_pct": -14.0,
+     "cost_pct": 0.25,
+     "periods": [
+      {
+       "name": "to Jun 2024",
+       "weeks": 182,
+       "mean_pct": 0.05,
+       "t": 0.2
+      },
+      {
+       "name": "Jul 2024 to Dec 2025",
+       "weeks": 79,
+       "mean_pct": -0.45,
+       "t": -1.2
+      },
+      {
+       "name": "2026",
+       "weeks": 49,
+       "mean_pct": -0.79,
+       "t": -1.2
+      }
+     ],
+     "conditions": [
+      {
+       "text": "t over all weeks is at least 3.6",
+       "ok": false
+      },
+      {
+       "text": "t over the weeks from July 2024 on is at least 2.0",
+       "ok": false
+      },
+      {
+       "text": "The mean of 2026 is above 0",
+       "ok": false
+      },
+      {
+       "text": "The mean stays above 0 without the best 3 weeks, and without the best coin",
+       "ok": false
+      },
+      {
+       "text": "t of what BTC and the alts do not explain is at least 2.0",
+       "ok": false
+      }
+     ],
+     "split": {
+      "long_group": -0.3,
+      "long_pick": 0.1,
+      "short_group": 0.3,
+      "short_pick": 0.15,
+      "btc": -0.01,
+      "funding": -0.2,
+      "costs": -0.25
+     },
+     "quintiles_pct": [
+      -0.45,
+      -0.2,
+      -0.05,
+      0.1,
+      0.25
+     ]
+    },
+    {
+     "id": "funding",
+     "name": "Funding alone",
+     "verdict": "FAIL",
+     "mean_pct": -0.12,
+     "ci_pct": [
+      -0.52,
+      0.28
+     ],
+     "t": -0.6,
+     "sharpe": -0.25,
+     "sd_pct": 3.4,
+     "worst_week_pct": -13.6,
+     "cost_pct": 0.25,
+     "periods": [
+      {
+       "name": "to Jun 2024",
+       "weeks": 182,
+       "mean_pct": 0.1,
+       "t": 0.4
+      },
+      {
+       "name": "Jul 2024 to Dec 2025",
+       "weeks": 79,
+       "mean_pct": -0.38,
+       "t": -0.9
+      },
+      {
+       "name": "2026",
+       "weeks": 49,
+       "mean_pct": -0.52,
+       "t": -0.8
+      }
+     ],
+     "conditions": [
+      {
+       "text": "t over all weeks is at least 3.6",
+       "ok": false
+      },
+      {
+       "text": "t over the weeks from July 2024 on is at least 2.0",
+       "ok": false
+      },
+      {
+       "text": "The mean of 2026 is above 0",
+       "ok": false
+      },
+      {
+       "text": "The mean stays above 0 without the best 3 weeks, and without the best coin",
+       "ok": false
+      },
+      {
+       "text": "t of what BTC and the alts do not explain is at least 2.0",
+       "ok": false
+      }
+     ],
+     "split": {
+      "long_group": -0.3,
+      "long_pick": 0.0,
+      "short_group": 0.3,
+      "short_pick": 0.0,
+      "btc": 0.0,
+      "funding": 0.13,
+      "costs": -0.25
+     },
+     "quintiles_pct": [
+      -0.45,
+      -0.2,
+      -0.05,
+      0.1,
+      0.25
+     ]
+    }
+   ],
+   "singles": [
+    {
+     "name": "Low volatility",
+     "mean_pct": 0.31,
+     "t": 1.4
+    },
+    {
+     "name": "Listing age",
+     "mean_pct": 0.12,
+     "t": 0.6
+    }
+   ]
+  }
+ }
+}
