@@ -239,7 +239,7 @@ def cycle(ctx, today=None):
     queues, not_retried, waiting = {}, {}, {}
     for exchange in ("binance", "bybit", "okx"):
         listed = universe[(universe.exchange == exchange) & (universe.delisted == 0)]
-        needed = [s for s in listed.symbol if needs_pull(exchange, s)]
+        needed = [s for s in dict.fromkeys(listed.symbol) if needs_pull(exchange, s)]  # a name listed twice is one name
         days = {s: failed.get(f"{exchange}_{s}", []) for s in needed}
         queues[exchange] = [s for s in needed if len(days[s]) < FAIL_DAYS and today not in days[s]]
         not_retried[exchange] = sum(1 for s in needed if len(days[s]) >= FAIL_DAYS)

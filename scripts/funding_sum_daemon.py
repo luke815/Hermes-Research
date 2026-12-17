@@ -26,8 +26,8 @@ def pending():
     universe = pd.read_csv(os.path.join(ROOT, "data", "universe.csv"))
     live = universe[universe.delisted == 0]
     have = set(os.listdir(OUT)) if os.path.isdir(OUT) else set()
-    return [(row.exchange, row.symbol) for row in live.itertuples()
-            if f"{row.exchange}_{row.symbol}.csv" not in have]
+    names = dict.fromkeys((row.exchange, row.symbol) for row in live.itertuples())  # a name listed twice is one name
+    return [(exchange, symbol) for exchange, symbol in names if f"{exchange}_{symbol}.csv" not in have]
 
 
 def cycle(ctx):
