@@ -173,6 +173,27 @@ The no-agent jobs go on: daemons are restarted within five minutes and the data 
 stop until the credit returns or the owner pins those jobs to another provider (`hermes cron edit <id> --provider
 <name> --model <model>`); that is the owner's decision.
 
+## The Binance universe
+The scheduler runs scripts/universe_refresh.py daily at 04:10 UTC (since 2026-12-17; before, data/universe.csv was
+frozen at about 2026-11-02). One exchangeInfo call says which USDT perps trade and which settled. A settled name is
+marked delisted with the last day it traded, once data/panel_xs (or Binance's klines) shows no volume after its
+settlement day; a new coin perp is added 7 days after its listing. It never removes a name, and the panel files stay.
+Lines to read:
+- `REFUSED universe_refresh <day>: <reason>; nothing written` (exit 3): the listing failed, came back short, or the run
+  would change more names than a day explains. Post it unedited. The slot tries three times, then
+  again the next day. If the reason ends with
+  `--allow-retire N`, check the names in results/<day>_binance_listing.json (found.ended) against Binance's delisting
+  announcements first; the owner decides.
+- `RETIRED`, `ADDED`: what changed. The backlog of the freeze (about 139 names) leaves 20 a day, for about a week:
+  faster would make the long/short board and the internals read the day as a partial refresh. While it runs, breadth
+  and universe counts fall as names that had not traded for months drop out; that is the repair, not a market move.
+- `HELD`: the exchange and the panel do not agree; the name stays live. `FLAT`: trading per the exchange, no volume for
+  3 days. `RELISTED`: a new contract under a delisted symbol; it is not joined to the old file, the owner decides.
+- `ENDS-SOON`: a live name with a settlement date set by the exchange.
+Perps on stocks, indices, FX and commodities are not added; data/binance_listings.csv has every USDT perp with its type,
+listing date and status. The files before a change are in data/universe_history/. Do not run build_universe_csv.py to
+refresh: it builds from the span files, and refuses when the Binance one is old.
+
 ## data/panel_xs holes
 The scheduler runs scripts/refill_panel_xs.py every hour at :25 for at most 7 minutes. It asks only for interior holes,
 remembers a run the vendor had no bar for (ops/refill_panel_xs_nobar.json, 14 days) and is idle once filled. It waits
