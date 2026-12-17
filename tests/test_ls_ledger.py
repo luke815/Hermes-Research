@@ -73,7 +73,9 @@ class Ledger(unittest.TestCase):
                              closes=self.closes.loc[:"2026-12-16"])
         rows = self.rows()
         self.assertEqual(list(rows[0]), board.LEDGER_FIELDS)
-        self.assertEqual(board.LEDGER_FIELDS[-1], "listed_at")  # appended last: column positions do not move
+        # each new column is appended last (listed_at, then fund_rule on 2026-12-17): no column position moves
+        self.assertEqual(board.LEDGER_FIELDS[:9], ["week", "side", "symbol", "rs30", "fund_pct", "rel_ret_7d",
+                                                   "abs_ret_7d", "filled_at", "listed_at"])
         old = rows[0]
         self.assertEqual((old["week"], old["symbol"], old["listed_at"]), ("2026-12-07", "AAA", ""))
         self.assertTrue(old["rel_ret_7d"])  # an old row without the column is still filled

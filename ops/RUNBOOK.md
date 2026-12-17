@@ -178,3 +178,29 @@ The scheduler runs scripts/refill_panel_xs.py every hour at :25 for at most 7 mi
 remembers a run the vendor had no bar for (ops/refill_panel_xs_nobar.json, 14 days) and is idle once filled. It waits
 (exit 75, a WAITING line) until ops/panel_append_state.json says yesterday is done, since the panel_append daemon
 rewrites the same files with no lock between them.
+
+## data/panel_xs funding
+The scheduler runs scripts/panel_xs_funding.py every hour at :35 for at most 7 minutes (since 2026-12-17; before, no
+committed writer extended funding_rate on the panel after the A1 swap of 2026-11-20). It writes the day's funding sum
+into rows that have the date and no funding yet, never into a filled cell and never a new row, whole days only, most
+liquid names first, and is idle once each live file's funding reaches yesterday. It waits (exit 75, a WAITING line)
+for panel_append's day, as the refill does. Lines to read:
+- `SUMMARY panel_xs_funding <day>: ... written (... days, newest <day>), ... current, ... refused, ...`: the run.
+  `left for the next run` above 0 with exit 75 is the 7-minute budget; the next hour goes on.
+- `REFUSED panel_xs_funding <SYMBOL>: <reason>, nothing written` (exit 3): the vendor's sums did not match the saved
+  funding on the overlap days, or too few overlapped. Post the line unedited. Do not pull by hand, do not edit the
+  file: the owner decides.
+- `REFUSED panel_xs_funding: N name(s) still refused since <date>, ...` (exit 3): a refusal from an earlier run that
+  this run did not pass (it waited, or stopped before the name). It stands in ops/panel_xs_funding_refused.json until a
+  run asks the name again and its page passes, so the health line stays one standing line. Do not edit that file.
+- `without saved funding` counts live files with fewer than 5 funding days to check a page against (a new listing, or
+  a file whose funding column A1 removed). On the board their rows have fund_pct null, and fund_note says why: `no
+  funding on file`, `funding stale since <date>`, or `funding history too short for the percentile`.
+To see how far funding and OI reach per name (read-only, no vendor call):
+`sh scripts/py scripts/probe_panel_xs_funding.py` (`--names ICNT,IDOL` adds names to the table). This job does not
+write oi_usd. Feeding OI is still open (the owner's call: it switches on the $20M OI floor), so post the probe's
+`oi_usd` figures as they are, whatever they show.
+
+The long/short board reads funding only when the reading is at most 3 days old (owner decision 2026-12-17), from the
+next week's basket on; past weeks in the ledger and in the history keep the reading they had. Its
+`FUND-STALE ls_board` line says how many names had none on the day and which decile names were left unfiltered.
