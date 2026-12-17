@@ -280,9 +280,9 @@ class Relisted(Base):
     def test_a_moved_listing_date_retires_no_coin_that_traded_through_it(self):
         self.name("MOVEDUSDT", onboard="2026-12-10")
         self.name("TODAYUSDT", onboard="2026-12-17")
-        self.name("OLDJOINUSDT", first="2022-10-06", onboard="2026-09-20", traded_to="2026-09-10")
+        self.name("OLDJOINUSDT", first="2022-10-06", onboard="2026-09-15", traded_to="2026-09-10")
         frame = pd.read_csv(ap.path_for("OLDJOINUSDT"))
-        more = [{"date": d, "close": 9.0, "volume_base": 5.0, "volume_usd": 10.0} for d in days("2026-09-20", YESTERDAY)]
+        more = [{"date": d, "close": 9.0, "volume_base": 5.0, "volume_usd": 10.0} for d in days("2026-09-15", YESTERDAY)]
         pd.concat([frame, pd.DataFrame(more)]).to_csv(ap.path_for("OLDJOINUSDT"), index=False)
         self.write()
         code, text = self.go()
