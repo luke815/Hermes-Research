@@ -1,11 +1,12 @@
 """The long/short board's funding filter reads only a fresh reading (owner decision 2026-12-17).
 
 The 2026-12-17 audit found fund_pct identical for every name across the 2026-12-07 and 2026-12-14 weeks and the
-2026-12-16 board: pct_rank_last ranked the last funding value on file however old it was, and no reading in
-data/panel_xs was newer than mid-November. Now a reading dated more than FUND_MAX_AGE_DAYS (3) before the list's date
-gives fund_pct NaN, which the filter treats as before (not excluded), and the row says why. Weeks already in the
-ledger keep their lists; new rows carry fund_rule; the board key logs the change and the history says which rule it
-used. No network and no box data: every panel and ledger here is written to a temporary folder.
+2026-12-16 board: pct_rank_last ranked the last funding value on file however old it was, and no committed writer had
+extended the funding column since 2026-11-20. Now a reading dated more than FUND_MAX_AGE_DAYS (3) before the list's
+date gives fund_pct NaN, which the filter treats as before (not excluded), and the row says why. From the next week's
+basket on: weeks already in the ledger keep their lists, new rows carry fund_rule, the history keeps the old reading on
+Mondays up to 2026-12-17, and the board key logs the change. No network and no box data: every panel and ledger here
+is written to a temporary folder.
 """
 
 import contextlib
@@ -259,17 +260,44 @@ class BoardKey(unittest.TestCase):
         with open(board.KEY) as fh:
             self.assertEqual(json.load(fh)["rule_changes"][0]["first_week"], "2026-12-14")
 
-    def test_the_history_uses_the_cut_and_names_the_weeks_the_old_reading_changes(self):
+    def test_past_weeks_keep_the_old_reading_and_the_cut_is_shown_beside_them(self):
+        # owner decision 2026-12-17: from the next week's basket on, past weeks unchanged
         payload, _ = self.run_board()
         hist = payload["history"]
-        self.assertIn("at most 3 days old", hist["fund_rule"])
-        old = hist["old_rule"]
-        # the Mondays whose newest N11/N00 reading is more than 3 days old; before, the frozen reading removed them
-        self.assertEqual(old["changed_weeks"], ["2026-11-23", "2026-11-30", "2026-12-07"])
-        self.assertEqual(old["weeks_changed"], 3)
-        self.assertEqual(old["periods"]["test"]["weeks_changed"], 3)
-        self.assertEqual(old["periods"]["test"]["weeks"], hist["periods"]["test"]["weeks"])
-        self.assertNotEqual(old["periods"]["test"]["spread_mean"], hist["periods"]["test"]["spread_mean"])
+        self.assertIn("any age up to 2026-12-17", hist["fund_rule"])
+        self.assertNotIn("old_rule", hist)
+        cut = hist["cut_every_week"]
+        # the Mondays whose newest N11/N00 reading is more than 3 days old: the record keeps the old reading there, and
+        # the cut, which would have kept both names, is summed beside it
+        self.assertEqual(cut["changed_weeks"], ["2026-11-23", "2026-11-30", "2026-12-07"])
+        self.assertEqual((cut["weeks_changed"], cut["periods"]["test"]["weeks_changed"]), (3, 3))
+        self.assertEqual(cut["periods"]["test"]["weeks"], hist["periods"]["test"]["weeks"])
+        self.assertNotEqual(cut["periods"]["test"]["spread_mean"], hist["periods"]["test"]["spread_mean"])
+        # with the cut on every Monday the record would be what cut_every_week shows
+        with mock.patch.object(board, "FUND_CUT_DATE", "2000-01-01"):
+            every, _ = self.run_board()
+        for key in ("spread_mean", "spread_t", "long_mean", "short_mean"):
+            self.assertEqual(every["history"]["periods"]["test"][key], cut["periods"]["test"][key], key)
+        self.assertEqual(every["history"]["cut_every_week"]["changed_weeks"], [])
+        # a Monday after the cut date reads the cut: with the date moved to 11-24, only 11-23 keeps the old reading
+        with mock.patch.object(board, "FUND_CUT_DATE", "2026-11-24"):
+            moved, _ = self.run_board()
+        self.assertEqual(moved["history"]["cut_every_week"]["changed_weeks"], ["2026-11-23"])
+
+    def test_an_unstamped_reason_comes_before_fund_stale_and_stays_whole_in_recovers_detail(self):
+        import recover  # tail() only: no step is run
+        printed = io.StringIO()
+        with mock.patch.object(results_io, "write_result", side_effect=OSError("x" * 191)), \
+                contextlib.redirect_stdout(printed), self.assertRaises(SystemExit) as stop:
+            board.main()
+        self.assertEqual(stop.exception.code, 3)
+        out = printed.getvalue()
+        reason = "OSError: " + "x" * 191  # 200 characters, write_board's cut
+        self.assertEqual(out.strip().splitlines()[-2], f"UNSTAMPED ls_board: {reason}")
+        self.assertTrue(out.strip().splitlines()[-1].startswith("FUND-STALE ls_board 2026-12-16: "))
+        # recover's step detail as recover.run builds it for a script with no SUMMARY line: the last 3 lines, cut at 400
+        detail = f"exit 3, 1 attempt(s): {recover.tail(out, 3)}"[:400]
+        self.assertIn(f"UNSTAMPED ls_board: {reason} | FUND-STALE", detail)
 
     def test_a_week_already_in_the_ledger_keeps_its_list(self):
         os.makedirs(os.path.dirname(self.ledger))

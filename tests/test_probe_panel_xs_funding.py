@@ -1,8 +1,8 @@
 """probe_panel_xs_funding says how far funding_rate and oi_usd reach per live name, and changes nothing.
 
-It is the read-only check Hermes runs on the box (2026-12-17) to confirm that panel_xs funding stops in mid-November
-and that no live Binance file carries oi_usd. Here it reads a fake repository folder; every file's bytes are compared
-before and after.
+It is the read-only check Hermes runs on the box (2026-12-17) to see where panel_xs funding and oi_usd stop: the code
+says funding about 2026-11-18 and no daily oi_usd writer for a live name, and the probe says what the files hold. Here
+it reads a fake repository folder; every file's bytes are compared before and after.
 """
 
 import contextlib
