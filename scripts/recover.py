@@ -61,6 +61,7 @@ DASH = ROOT / "dashboard"
 REMOTES = {"research": "https://github.com/luke815/Hermes-Research.git",
            "dashboard": "https://github.com/luke815/Hermes-Dashboard-1.git"}
 KEYS = ("GITHUB_TOKEN", "COINALYZE_API_KEY", "LAEVITAS_API_KEY")
+REDACTED = (*KEYS, "TELEGRAM_BOT_TOKEN")  # masked in every line and record; recover itself needs only KEYS
 REG = ROOT / "ops" / "daemons.json"
 DEFAULT_REG = ROOT / "ops" / "daemons.default.json"
 MAX_PANEL_AGE = 2  # days; the same bound as hourly_health.MAX_AGE
@@ -190,10 +191,11 @@ def ensure_interpreter() -> tuple:
 
 # ---------------------------------------------------------------- secrets
 def env_values() -> dict:
-    """Values of the known keys, from the process env first, then /opt/data/.env. Used only for redaction and auth."""
+    """Values of the REDACTED names, from the process env first, then /opt/data/.env. Used only for redaction and
+    auth."""
     out = {}
     lines = ENV.read_text().splitlines() if ENV.exists() else []
-    for name in KEYS:
+    for name in REDACTED:
         if os.environ.get(name):
             out[name] = os.environ[name]
             continue
@@ -789,6 +791,10 @@ def check_git(repair: bool) -> None:
 
 DIGEST = "_regime-daily-digest.json"
 DIGEST_WRITERS = ("scripts/write_daily_digest.py", "scripts/record_daily_digest.py")
+# Tokens known by their shape, whatever name they have in the env file: GitHub, Telegram bot, 'sk-' and 'xai-' API keys,
+# Fly.io. No ordinary word in a digest looks like one (a job name, a path, a hash and a time do not).
+TOKEN_SHAPE = re.compile(r"\b(?:gh[oprsu]|github_pat)_[A-Za-z0-9_]{16,}|(?<!\d)\d{6,}:[A-Za-z0-9_-]{30,}"
+                         r"|\b(?:sk|xai)-[A-Za-z0-9_-]{20,}|\bf[mo]\d[a-z]?_[A-Za-z0-9+/=_-]{16,}")
 
 
 def research_files(today: str) -> list:
@@ -819,23 +825,45 @@ def digest_records() -> list:
 
     What the two digest scripts write is this repository's own: the heat numbers, daemon names and states, counts of
     cron runs by job name (no prompt and no delivery target), headings of research/log.md, the last recover record's
-    outcome, and write_result's stamp. But a model runs the job, and the files from before write_daily_digest.py
-    (2026-11-22) carry no stamp, so one that neither script stamped stays on the box: what it holds is unknown. So does
-    one that cannot be read, and one that holds a key's value, which is a FAIL step."""
-    out = []
-    for f in sorted((ROOT / "results").glob(f"*{DIGEST}")):
+    outcome, and write_result's stamp. But a model runs the job, so a file goes out only as a script wrote it:
+      - one that neither script stamped (all from before 2026-11-22), or that cannot be read, stays on the box;
+      - one changed since, whose payload no longer has the hash in its stamp, stays too, and a digest_record line names
+        it: an outside check would otherwise take the missing file for a digest that did not run;
+      - one that holds a secret stays and is a FAIL step. A secret is the value of a REDACTED name or anything shaped
+        like a token (TOKEN_SHAPE). A key with neither, under another name in the env file, is not recognised.
+    The hash covers the payload, not the stamp, and shows an edit, not a forgery: whoever recomputes it passes."""
+    out, changed, files = [], [], sorted((ROOT / "results").glob(f"*{DIGEST}"))
+    if not files:
+        return out
+    try:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from regime_tester.results_io import payload_sha256
+    except ImportError as exc:
+        record("digest_record", False, f"no digest committed, its hash cannot be checked: {exc}")
+        return out
+    for f in files:
         try:
             text = f.read_text()
-            stamp = json.loads(text).get("provenance")
-        except (OSError, ValueError, AttributeError):
+            payload = json.loads(text)
+            stamp = payload.pop("provenance", None)
+        except (OSError, ValueError, AttributeError, TypeError):  # cut short, or not an object
             continue
         if not isinstance(stamp, dict) or stamp.get("script") not in DIGEST_WRITERS:
             continue
-        if redact(text) != text:
-            record("digest_record", False, f"results/{f.name} holds the value of a key in {ENV}; not committed, tell "
-                   "the owner")
-            continue
-        out.append(f"results/{f.name}")
+        intact = False
+        with contextlib.suppress(ValueError):  # a NaN: write_result never writes one
+            intact = stamp.get("payload_sha256") == payload_sha256(payload)
+        if redact(text) != text or TOKEN_SHAPE.search(text):
+            record("digest_record", False, f"results/{f.name} holds a key or token (a value in {ENV}, or the shape of "
+                   "one); not committed, tell the owner")
+        elif intact:
+            out.append(f"results/{f.name}")
+        else:
+            changed.append(f.name)
+    if changed:  # not a failure of this run, and the file stays: a FAIL here would come back every day
+        record("digest_record", True, f"{len(changed)} left on the box, changed after the script wrote it: "
+               + ", ".join(reversed(changed)))
     return out
 
 

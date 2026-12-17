@@ -180,7 +180,9 @@ Two kinds, in ops/cron/:
   verbatim. An installed prompt that still says $(cat ops/python_path) is an old one. The digest's record,
   results/<date>_regime-daily-digest.json, goes to GitHub with the next recover run, at the latest the next day's
   06:35 refresh. Once that day's recover record is there and the day before's digest is not, the digest did not run
-  its script (a record no committed script stamped stays on the box).
+  its script, unless the recover record has a digest_record step. 'OK   digest_record N left on the box, changed after
+  the script wrote it: <files>' means someone edited the file after the script; the digest did run. 'FAIL digest_record'
+  means the file holds a key or token: tell the owner and do not post the file. Never edit a digest record by hand.
 The hourly job posts only what hourly_health.py marks POST, so a quiet channel means nothing changed.
 
 ## The model's credit runs out

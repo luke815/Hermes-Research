@@ -14,7 +14,8 @@ ran older code.
 2. Code that arrives after the daemons were restarted (the push-time merge) is a FAIL code_after_push naming the
    commits, the files and the code of the daemons the next run restarts, and the SUMMARY line and exit code say so.
 3. results/<date>_l10_refresh.json, which the N10 notice cites, is committed with the record, an earlier day's left
-   behind too, and is box-owned. So is results/<date>_regime-daily-digest.json, when a committed script wrote it.
+   behind too, and is box-owned. So is results/<date>_regime-daily-digest.json, as a committed script wrote it: not
+   one edited since, nor one holding a key or token.
 
 No network and no vendor call: git runs only in temporary repositories, and os.execve is mocked except in the one
 test that execs a second python to check the lock.
@@ -39,6 +40,7 @@ sys.path.insert(0, SCRIPTS)
 
 import code_since  # noqa: E402
 import recover  # noqa: E402
+from regime_tester.results_io import payload_sha256, write_result  # noqa: E402
 
 
 def git(repo, *args):
@@ -583,8 +585,9 @@ class TheDigestRecordIsCommitted(Repo):
 
     def digest(self, day, script="scripts/write_daily_digest.py", **payload):
         path = self.repo / "results" / f"{day}_regime-daily-digest.json"
-        path.write_text(json.dumps({"job": "regime-daily-digest", **payload,
-                                    **({"provenance": {"script": script}} if script else {})}))
+        payload = {"job": "regime-daily-digest", **payload}
+        stamp = {"script": script, "payload_sha256": payload_sha256(payload)}
+        path.write_text(json.dumps({**payload, **({"provenance": stamp} if script else {})}))
         return f"results/{path.name}"
 
     def committed(self):
@@ -620,15 +623,54 @@ class TheDigestRecordIsCommitted(Repo):
         self.assertEqual(self.committed(), [good])
         self.assertEqual(recover.STEPS, [])
 
-    def test_one_that_holds_a_key_is_a_fail_and_is_not_committed(self):
+    def test_one_edited_after_the_script_wrote_it_stays_and_is_named(self):
+        # a model runs the digest job: a note it adds to the file afterwards is not the script's, whatever the stamp says
+        commit(self.repo, "scripts/write_daily_digest.py", "x = 1\n")
+        payload = {"job": "regime-daily-digest", "heat": 0.1, "heat_raw": 0.1 + 0.2, "heat_prior": None, "zone": "middle",
+                   "cycle_key_present": True, "legs": {"oi": -1e-07}, "tested_last_day": "2026-12-03 token unlocks: scored",
+                   "runs": {"by_job": {"desk-" + "morning-brief-for-everyone": 2}, "other": {}}}
+        paths = []
+        for day in ("2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"):
+            paths.append(write_result("regime-daily-digest", payload, inputs=["scripts/procmgr.py"], date=day,
+                                      root=str(self.repo), argv0=str(self.repo / "scripts" / "write_daily_digest.py")))
+        for path, change in zip(paths[1:3], ({"note": "added by hand"}, {"heat": float("nan")})):
+            with open(path) as fh:
+                body = json.load(fh)
+            with open(path, "w") as fh:
+                json.dump({**body, **change}, fh)
         head = self.head()
-        self.digest("2026-12-04", tested_last_day="pull with ghp_notarealtoken0123")
-        with mock.patch.object(recover, "env_values", return_value={"GITHUB_TOKEN": "ghp_notarealtoken0123"}):
-            recover.commit_research("recover refresh", "2026-12-16")
-        self.assertEqual(self.head(), head)
-        self.assertEqual([(s["step"], s["ok"]) for s in recover.STEPS], [("digest_record", False)])
-        self.assertIn("results/2026-12-04_regime-daily-digest.json holds the value of a key", recover.STEPS[0]["detail"])
-        self.assertNotIn("notarealtoken", json.dumps(recover.STEPS))
+        recover.commit_research("recover refresh", "2026-12-16")
+        self.assertNotEqual(self.head(), head)
+        self.assertEqual(self.committed(), ["results/2026-12-03_regime-daily-digest.json",
+                                            "results/2026-12-06_regime-daily-digest.json"])
+        self.assertEqual([(s["step"], s["ok"], s["detail"]) for s in recover.STEPS],
+                         [("digest_record", True, "2 left on the box, changed after the script wrote it: "
+                           "2026-12-05_regime-daily-digest.json, 2026-12-04_regime-daily-digest.json")])
+
+    def test_one_that_holds_a_key_is_a_fail_and_is_not_committed(self):
+        # the scripts read cron job names and headings of research/log.md, which a model writes: an intact file too
+        head = self.head()
+        shaped = {"telegram": "123456789:" + "AAnotarealtoken" * 3, "github": "ghp_" + "notarealtoken0" * 3,
+                  "url": "https://api.telegram.org/bot123456789:" + "AAnotarealtoken" * 3 + "/getMe",
+                  "model": "sk-ant-" + "notarealkey0" * 3, "fly": "FlyV1 fm2_" + "notarealtoken0" * 3}
+        with mock.patch.object(recover, "ENV", self.repo / "env"), mock.patch.dict(os.environ):
+            for name in recover.REDACTED:
+                os.environ.pop(name, None)
+            (self.repo / "env").write_text("".join(f"{name}=plain-{i}-notarealvalue\n"
+                                                   for i, name in enumerate(recover.REDACTED)))
+            cases = {**{name: f"plain-{i}-notarealvalue" for i, name in enumerate(recover.REDACTED)}, **shaped}
+            for what, secret in cases.items():
+                with self.subTest(what):
+                    recover.STEPS.clear()
+                    self.digest("2026-12-04", tested_last_day=f"pull with {secret}")
+                    recover.commit_research("recover refresh", "2026-12-16")
+                    self.assertEqual(self.head(), head)
+                    self.assertEqual([(s["step"], s["ok"]) for s in recover.STEPS], [("digest_record", False)])
+                    self.assertIn("results/2026-12-04_regime-daily-digest.json holds a key or token",
+                                  recover.STEPS[0]["detail"])
+                    self.assertNotIn("notareal", json.dumps(recover.STEPS))
+        self.assertIn("TELEGRAM_BOT_TOKEN", recover.REDACTED)
+        self.assertNotIn("TELEGRAM_BOT_TOKEN", recover.env_presence())  # the keys line lists what recover needs
 
 
 class ARelaunchedRunIsOneRunInTheLog(unittest.TestCase):
