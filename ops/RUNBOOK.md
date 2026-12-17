@@ -53,17 +53,20 @@ both pushes succeed.
   rewrites a saved day: a line '<stem>: kept the saved row on N overlap days the vendor now reports differently' is a
   vendor revision it did not take, and a 'restated' or 'filled' line names days it wrote that held another quantity
   or nothing. Both are history changes: post them to the owner. results/<date>_l10_refresh.json lists every day;
-  recover commits it with its own record.
+  recover commits it with its own record, and any earlier day's still uncommitted.
 - GitHub behind or ahead: merged, never reset or forced. A conflict is aborted and reported, except on
   dashboard/data.json, where the box's freshly built copy wins.
-- Code merged at the start: a running process keeps the code it started with. When the first sync brings Python
-  (scripts/*.py, regime_tester/*.py, recover.py itself included), it prints 'relaunch: merged <old>..<new> with
-  code changes to N files; re-launching recover.py on <new>' and starts again on the merged code, once, holding
-  its lock throughout. The new start line is 'recover all relaunched ...', its steps follow 'OK   relaunch', and
-  the SUMMARY says relaunched=<old>..<new>. 'FAIL relaunch ... does not start' means the merged recover.py
-  cannot start: the run went on with the old code; post the line to the owner.
+- Code merged at the start: a running process keeps the code it started with. When the first sync (or a git
+  repair at the git step) brings Python (scripts/*.py, regime_tester/*.py, recover.py itself included), it prints
+  'relaunch: merged <old>..<new> with code changes to N files; re-launching recover.py on <new>' ('git repair
+  moved' in place of 'merged' after a repair) and starts again on that code, once, holding its lock throughout,
+  before the registry step. The new start line is 'recover all relaunched <time> with <python> on <new> (merged
+  <old>..<new>)', its steps follow 'OK   relaunch', and the SUMMARY says relaunched=<old>..<new>. A FAIL relaunch
+  line means the run went on with the old code: '... does not start' (the merged recover.py is broken: post the
+  line to the owner) or '... does not take over a re-launched run' (an older recover.py, after a revert: run
+  recover.py once more).
 - Push rejected: the repo is merged with GitHub once and pushed again. If that merge brought Python, the line is
-  'FAIL code_after_push N commits with daemon code arrived during this run (<files>); daemons run <version>; run
+  'FAIL code_after_push N commits with code arrived during this run (<files>); daemons run <version>; run
   recover.py again', the SUMMARY says code_after_push=N and the exit is 1. Nothing was restarted onto that
   code: run `sh scripts/py scripts/recover.py` once more; it restarts the daemons onto it and rebuilds with it.
 - It cannot fix: a missing key (GITHUB_TOKEN, COINALYZE_API_KEY, LAEVITAS_API_KEY in /opt/data/.env), a full disk,
