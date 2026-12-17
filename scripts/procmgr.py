@@ -19,8 +19,10 @@ Rules this enforces:
     restart of the whole box, which kills every process at once; that is why supervise runs every 5 minutes.
   - stdout/stderr go to ops/logs/NAME.log, unbuffered.
   - The registry (ops/daemons.json) remembers each NAME's command, so supervise and restart need no arguments.
-  - status reports the git hash the process started from (ops/pids/NAME.version) next to HEAD, so a
-    daemon running stale code is visible.
+  - status reports the git hash the process started from (ops/pids/NAME.version) next to HEAD, and stale_code: true
+    when code (scripts/*.py, regime_tester/*.py) changed between the two (code_since.stale). The box commits its own
+    results several times a day, so a version that is not HEAD alone says nothing: until 2026-12-17 it was the rule,
+    and every daemon read stale minutes after a restart.
   - A pid is checked against ops/pids/NAME.id (the boot it started in, PID 1's start, and its own start time). After
     a box restart pids start again from low numbers, so an old pidfile can name an unrelated process: that one is
     not running, and stop never signals it. A pidfile without an identity file is checked as before.
@@ -53,6 +55,10 @@ try:
     import boxfacts  # scripts/boxfacts.py: the platform, image and memory facts check_boot keeps in ops/boot.json
 except Exception:  # noqa: BLE001 - those facts are extra; the boot check and the supervise pass work without them
     boxfacts = None
+try:
+    import code_since  # scripts/code_since.py: whether code changed since a daemon started, recover.py's rule too
+except Exception:  # noqa: BLE001 - status must print without it; _stale_code then falls back to version != HEAD
+    code_since = None
 
 ROOT = os.getcwd()
 OPS = os.path.join(ROOT, "ops")
@@ -861,6 +867,12 @@ def stop(n, timeout=20, by=None):
     return 0
 
 
+def _stale_code(ver, head):
+    """Code changed between a daemon's version and HEAD (code_since.stale). Without that module any other commit
+    counts, as it did until 2026-12-17: a restart too many, never a daemon left on old code."""
+    return ver not in ("?", head) if code_since is None else code_since.stale(ROOT, ver, head)
+
+
 def status(names=None):
     r = _reg()
     names = names or sorted(r.keys())
@@ -892,7 +904,7 @@ def status(names=None):
             ver = "?"
         row = {"name": n, "pid": pid, "alive": alive, "uptime_s": up, "heartbeat_age_s": hb_age,
                "phase": hb.get("phase"), "cycles": hb.get("cycles"), "last_error": hb.get("last_error"),
-               "version": ver, "head": head, "stale_code": alive and ver not in ("?", head),
+               "version": ver, "head": head, "stale_code": alive and _stale_code(ver, head),
                "disabled": is_disabled(n), "lock": lock, "holder_pid": holder_pid}
         if lock == "orphan":
             row["holder_cmd"] = " ".join(_masked(holder.get("argv")))[:200] or None

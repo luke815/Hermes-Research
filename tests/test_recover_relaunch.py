@@ -37,6 +37,7 @@ SCRIPTS = os.path.join(ROOT, "scripts")
 sys.path.insert(0, ROOT)
 sys.path.insert(0, SCRIPTS)
 
+import code_since  # noqa: E402
 import recover  # noqa: E402
 
 
@@ -477,10 +478,10 @@ class TheTierRelaunchComposes(unittest.TestCase):
 
 class CodeAfterPush(Repo):
     def rows(self, *versions):
-        """procmgr status rows as it prints them now: stale_code is set for a live daemon whose version file names
-        another commit than HEAD, never for one with no version file ('?')."""
+        """procmgr status rows as it prints them now: stale_code is set for a live daemon when code changed between
+        its version file's commit and HEAD, never for one with no version file ('?')."""
         now = git(self.repo, "rev-parse", "--short", "HEAD")
-        return [{"name": f"d{i}", "alive": True, "version": v, "stale_code": v not in ("?", now)}
+        return [{"name": f"d{i}", "alive": True, "version": v, "stale_code": code_since.stale(self.repo, v, now)}
                 for i, v in enumerate(versions)] + \
                [{"name": "sweep_xs", "alive": False, "disabled": True, "version": "0000000", "stale_code": False}]
 
@@ -538,7 +539,6 @@ class CodeAfterPush(Repo):
         names = []
         with mock.patch.object(recover, "run", side_effect=lambda name, cmd, **kw: names.append(name)), \
                 mock.patch.object(recover, "daemon_rows", return_value=rows), \
-                mock.patch.object(recover, "code_changed", return_value=True), \
                 mock.patch.object(recover, "record"):
             recover.supervise()
         self.assertEqual(names, ["supervise", "restart:live"])

@@ -394,6 +394,19 @@ def load_from_root(relpath: str, name: str):
     return mod
 
 
+_BESIDE: dict = {}
+
+
+def beside(name: str):
+    """scripts/<name>.py from beside this file, not from ROOT: the tests run the report over a fake tree."""
+    if name not in _BESIDE:
+        spec = importlib.util.spec_from_file_location(f"box_report_{name}", Path(__file__).resolve().parent / f"{name}.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _BESIDE[name] = mod
+    return _BESIDE[name]
+
+
 # ---------------------------------------------------------------- /proc (Linux); every reader returns nothing elsewhere
 def pids() -> list:
     try:
@@ -1604,8 +1617,8 @@ def sec_daemons(say):
         except (OSError, ValueError, AttributeError):
             hb, hb_age = {}, None
         ver = first_line(ops / "pids" / f"{name}.version") or "?"
-        # both are git's --short hash, whose length grows with the repository: compare as prefixes
-        stale = up and "?" not in (ver, head) and not (head.startswith(ver) or ver.startswith(head))
+        # STALE: code changed between the two, procmgr status's stale_code; the box's commits of results do not count
+        stale = up and head != "?" and beside("code_since").stale(ROOT, ver, head)
         _, start = proc_start(pid) if up else (None, None)
         # a pending list can hold hundreds of names: its length, so the line keeps its last fields
         extra = {k: len(hb[k]) if isinstance(hb[k], (list, dict)) else hb[k]
@@ -1653,18 +1666,11 @@ HERMES_TAILS = ("default-plugins.log", "container-boot.log")  # their last 5 lin
 HERMES_STAMPED = ("agent.log", "errors.log")  # their lines from the 10 minutes before this boot came up
 STAMP = re.compile(r"^\[?(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})")
 BEFORE_UP = 600
-_BOXFACTS: list = []
 
 
 def boxfacts():
-    """scripts/boxfacts.py from beside this file, not from ROOT: the tests run the report over a fake tree. It is
-    procmgr's reader too, so the report and ops/boot.json read the platform and the image the same way."""
-    if not _BOXFACTS:
-        spec = importlib.util.spec_from_file_location("box_report_boxfacts", Path(__file__).resolve().parent / "boxfacts.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _BOXFACTS.append(mod)
-    return _BOXFACTS[0]
+    """procmgr's reader too, so the report and ops/boot.json read the platform and the image the same way."""
+    return beside("boxfacts")
 
 
 def hermes_logs() -> Path:

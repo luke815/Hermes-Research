@@ -52,6 +52,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import code_since  # beside this file, stdlib only: whether code changed between two commits, procmgr's rule too
+
 ROOT = Path(os.environ.get("HERMES_ROOT", "/opt/data/workspace/regime-tester"))
 ENV = Path(os.environ.get("HERMES_ENV", "/opt/data/.env"))
 DATA_ROOT = Path(os.environ.get("HERMES_DATA_ROOT", "/opt/data"))
@@ -288,11 +290,11 @@ def git(repo: Path, *args: str, auth: bool = False, timeout: int = 300,
 
 
 BOX_LOCAL = ("ops/python_path",)  # box state, gitignored; a checkout that still tracks one stops tracking it here
-# The repository's Python: this script, what it imports in-process (push.py, env_token.py, repair_git.py,
-# regime_tester/results_io.py) and every script and daemon it starts. A process keeps the code it loaded, so a merge
-# that changes any of it leaves this run, and each daemon, on the old code until it starts again. scripts/py is not
-# here: a re-launch execs this interpreter directly, so a new launcher takes effect at the next run anyway.
-CODE = ("scripts/*.py", "regime_tester/*.py")
+# The repository's Python: this script, what it imports in-process (code_since.py, push.py, env_token.py,
+# repair_git.py, regime_tester/results_io.py) and every script and daemon it starts. A process keeps the code it loaded,
+# so a merge that changes any of it leaves this run, and each daemon, on the old code until it starts again. scripts/py
+# is not here: a re-launch execs this interpreter directly, so a new launcher takes effect at the next run anyway.
+CODE = code_since.CODE
 
 
 def head(repo: Path | None = None) -> str:
@@ -303,8 +305,7 @@ def head(repo: Path | None = None) -> str:
 
 def code_files(old: str, new: str) -> list | None:
     """The files under CODE that differ between two commits of the research checkout; None when git cannot say."""
-    r = git(ROOT, "diff", "--name-only", old, new, "--", *CODE)
-    return [ln for ln in r.stdout.splitlines() if ln.strip()] if r.returncode == 0 else None
+    return code_since.code_files(ROOT, old, new)
 
 
 def untrack_box_local(repo: Path) -> None:
@@ -569,14 +570,6 @@ def check_registry() -> None:
                "procmgr.py register NAME -- CMD (the scripts are in scripts/*daemon*.py and scheduler.py), then rerun")
 
 
-def code_changed(since: str) -> bool:
-    """Daemon code (a .py under scripts/ or regime_tester/) differs between the commit a daemon started from and HEAD.
-    Unknown counts as changed. This run's own commits of results and data.json move HEAD every run, so HEAD alone
-    would restart every daemon on every run."""
-    r = git(ROOT, "diff", "--name-only", since, "HEAD", "--", *CODE)
-    return r.returncode != 0 or bool(r.stdout.strip())
-
-
 def daemon_rows() -> list:
     """procmgr status, one dict per registered daemon (lines that are not JSON skipped)."""
     p = subprocess.run(script("procmgr.py") + ["status"], cwd=str(ROOT), capture_output=True, text=True, timeout=120)
@@ -592,12 +585,11 @@ def daemon_rows() -> list:
 
 
 def restart_due(row: dict) -> bool:
-    """supervise()'s rule: a live daemon is restarted when it started on another commit (procmgr's stale_code, never
-    set for a daemon with no version file, '?') and is the supervisor or the scheduler (they import procmgr and
-    hourly_health once), or its code changed since its start (code_changed)."""
-    if not row.get("stale_code") or row.get("disabled"):
-        return False
-    return row.get("name") in ("supervisor", "scheduler") or code_changed(str(row.get("version")))
+    """supervise()'s rule: a live daemon is restarted when code changed since it started (procmgr's stale_code, from
+    code_since.stale; never set for a daemon with no version file, '?'). The supervisor and the scheduler too: until
+    2026-12-17 they were restarted whenever HEAD moved, because they import procmgr and hourly_health once, but both
+    files are in CODE, and this run's own commits of results move HEAD every time."""
+    return bool(row.get("stale_code")) and not row.get("disabled")
 
 
 def code_after_push(since: str) -> str:
@@ -662,7 +654,7 @@ def supervise() -> None:
     ok, detail, extra = daemons_step(rows)
     record("daemons", ok, detail, **extra)
     # a long-running daemon keeps the code it started with until restarted, so after a merge restart every one that
-    # started on an older commit and whose code changed since, the supervisor and the scheduler on any (restart_due)
+    # started before code changed (restart_due); a commit of results alone restarts nothing
     for r in rows:
         if restart_due(r):
             run(f"restart:{r['name']}", script("procmgr.py") + ["restart", r["name"]], timeout=120)

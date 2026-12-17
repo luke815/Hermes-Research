@@ -28,12 +28,15 @@ pandas (PYTHONPATH set or not, PYTHONUSERBASE, HOME, user site), and is committe
 both pushes succeed.
 
 ## What the steps fix, and what they cannot
-- Daemons dead: procmgr supervise restarts everything in ops/daemons.json. A daemon whose Python code changed since
-  it started is restarted onto the new code; the supervisor and the scheduler are restarted whenever HEAD moved. If
-  the registry is empty or unreadable it is restored from ops/daemons.default.json, which procmgr writes beside every
-  good save; commit it whenever it changes. Why they died is in ops/daemons.log: a BOOT line means the whole box
-  restarted (every process killed at once; see "The box restarted" below for why), a DEAD line names each daemon a
-  pass found not running (boot=previous: it died with the box), and START/STOP lines say who started or stopped what.
+- Daemons dead: procmgr supervise restarts everything in ops/daemons.json. A daemon, the supervisor and the scheduler
+  included, is restarted onto the new code when Python (scripts/*.py, regime_tester/*.py) changed since it started:
+  stale_code in procmgr status, STALE in box_report. The box's own commits of results move HEAD several times a day
+  and restart nothing (until 2026-12-17 they restarted those two on every run), so a version that differs from head
+  with stale_code false is the normal state. A version git cannot read counts as changed. If the registry is empty or
+  unreadable it is restored from ops/daemons.default.json, which procmgr writes beside every good save; commit it
+  whenever it changes. Why they died is in ops/daemons.log: a BOOT line means the whole box restarted (every process
+  killed at once; see "The box restarted" below for why), a DEAD line names each daemon a pass found not running
+  (boot=previous: it died with the box), and START/STOP lines say who started or stopped what.
   `python3 scripts/box_report.py --only box` prints them with the box's uptime, memory and OOM counters.
 - A daemon's pidfile and lock disagree: procmgr status prints lock (own, pidfile_stale, orphan, free, held) and
   holder_pid. pidfile_stale (the daemon runs under another pid, e.g. after two starts at once) is repaired by the next
