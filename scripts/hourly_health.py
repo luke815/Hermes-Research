@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -287,10 +288,14 @@ def post_line(check: dict, supervised: str, caught: str | None) -> None:
         line += f" WARN source_lag={lag_text(lag)}"
     if check.get("no_pandas"):
         line += f" no_pandas={sys.executable} ops/python_path={check.get('interpreter_repair')}"
-    started = any(f"{w} [" in supervised and f"{w} []" not in supervised for w in ("dead", "started")) \
-        or "box restarted" in supervised  # a daemon was dead or restarted, or the whole box came up again
+    started = any(f"{w} [" in supervised and f"{w} []" not in supervised
+                  for w in ("dead", "started", "pidfile repaired")) \
+        or "box restarted" in supervised  # a daemon was dead, restarted or re-found, or the whole box came up again
+    # a blocked daemon (its lock held by a process that is not the daemon) stays blocked until someone acts: posted
+    # when the blocked list changes, not every hour; the supervise line names each holder's pid and command
+    blocked = re.search(r", blocked (\[[^\]]*\])", supervised)
     key = (f"{st} {check.get('panel_end')}" + (f" source_lag={lag_text(lag)}" if lag else "")
-           + (" no_pandas" if check.get("no_pandas") else ""))
+           + (" no_pandas" if check.get("no_pandas") else "") + (f" blocked={blocked.group(1)}" if blocked else ""))
     path = ROOT / "ops" / "hourly_last_post"
     try:
         prev = path.read_text().strip() if path.exists() else ""

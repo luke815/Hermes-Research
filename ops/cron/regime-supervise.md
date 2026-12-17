@@ -16,9 +16,12 @@ Install (once, from /opt/data/workspace/regime-tester; check `hermes cron create
 What it does: ops/cron/scripts/regime_supervise.sh runs `PROCMGR_BY=cron-supervise sh scripts/py scripts/procmgr.py
 supervise` and prints procmgr's one line, `supervise: checked N, dead [...], started [...], skipped disabled [...]`,
 only when a daemon was dead or the box restarted (the line then ends with "; box restarted at <time> (previous boot
-last seen <time>)"). A routine pass prints nothing, and Hermes posts nothing for an empty stdout. A run without that
-line prints "regime_supervise crashed: <last line>" ("no output, exit <code>" when it printed nothing). It always
-exits 0.
+last seen <time>)"). Since 2026-12-17 (evening) the line can also carry ", pidfile repaired [...] (<name> <old pid>
+-> <new pid>)" (a daemon that ran under another pid than its pidfile's, now pointed at) and ", blocked [...] (<name>
+lock held by pid P '<command>', not its daemon; not started, not killed)"; each appears only when non-empty, and a
+line with either is posted. A routine pass prints nothing, and Hermes posts nothing for an empty stdout. A run
+without that line prints "regime_supervise crashed: <last line>" ("no output, exit <code>" when it printed nothing).
+It always exits 0.
 
 The same news is posted at most once every six hours. ops/supervise_last_post (box-local, gitignored) holds when the
 last post went out and what it named: the dead list and what would not start, or the crash line. So a daemon that

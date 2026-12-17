@@ -34,14 +34,16 @@ post() {
 
 out=$(PROCMGR_BY=cron-supervise sh scripts/py scripts/procmgr.py supervise 2>&1); code=$?
 line=$(printf '%s\n' "$out" | grep '^supervise: checked ' | tail -n 1)
-# what the pass found, without who started what: the dead list, and what would not start
-key=$(printf '%s\n' "$line" | sed -n 's/^.*\(dead \[[^]]*\]\).*$/\1/p')$(printf '%s\n' "$line" \
-  | sed -n 's/^.*\(, still not running \[[^]]*\]\).*$/\1/p')
+# what the pass found, without who started what: the dead list, what would not start, a pidfile pointed at the running
+# daemon, and a daemon blocked by a process holding its lock (both clauses appear only when non-empty, since 12-17)
+field() { printf '%s\n' "$line" | sed -n "s/^.*\($1 \[[^]]*\]\).*\$/\1/p"; }
+key=$(field 'dead')$(field ', still not running')$(field ', pidfile repaired')$(field ', blocked')
 case "$line" in
   "") end=$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-300)
       crash="regime_supervise crashed: ${end:-no output, exit $code}"
       post "$crash" "$crash" ;;
   *"box restarted"*) post "$line" "$key" always ;;
+  *", pidfile repaired ["*|*", blocked ["*) post "$line" "$key" ;;
   *", dead [], "*) : ;;
   *) post "$line" "$key" ;;
 esac

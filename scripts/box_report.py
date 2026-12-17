@@ -1640,7 +1640,7 @@ def sec_daemons(say):
 
 
 # ---------------------------------------------------------------- the box itself: did it restart, and why might it have
-LIFECYCLE = r"^\S+ (START|STOP|DEAD|BOOT|SUPERVISE) "  # procmgr's lines in ops/daemons.log since 2026-12-17
+LIFECYCLE = r"^\S+ (START|STOP|DEAD|BOOT|SUPERVISE|PIDFILE) "  # procmgr's lines in ops/daemons.log since 2026-12-17
 
 
 def cgroup_bytes(name: str) -> str:
@@ -1693,7 +1693,8 @@ def sec_box(say):
     dlog = ROOT / "ops" / "daemons.log"
     if dlog.exists():
         n, last = grep_tail(dlog, LIFECYCLE, 15)
-        say(f"ops/daemons.log START/STOP/DEAD/BOOT/SUPERVISE lines: {n}" + (f", last {len(last)}:" if last else ""))
+        say(f"ops/daemons.log START/STOP/DEAD/BOOT/SUPERVISE/PIDFILE lines: {n}"
+            + (f", last {len(last)}:" if last else ""))
         for line in last:
             say(f"  {line}")
     else:

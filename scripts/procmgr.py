@@ -30,8 +30,23 @@ Rules this enforces:
     since the last pass; ops/boot.json holds the boot last seen) and SUPERVISE (a pass that found something).
     supervise writes its own record to ops/supervise_last.json; ops/supervisor_heartbeat is the supervisor
     daemon's alone.
+  - The pidfile and the lock can disagree (2026-12-17: liq_history and liq_daily_sum read dead by pidfile all day while
+    supervise found their locks held and started nothing). On Linux /proc/locks names the process that holds NAME's
+    lock, and status reports it as lock: own (the pidfile's process runs), pidfile_stale (the pidfile's process is gone
+    and a process running NAME's registered command holds the lock: it is the daemon, alive, and supervise points the
+    pidfile at it, logging PIDFILE), orphan (the lock is held by something else, such as a child that kept a copy of
+    the lock's fd: NAME's daemon is not running and cannot start, and supervise reports it as blocked; nothing is
+    killed automatically), free (nothing runs it), or held (held by a process this system cannot name: no /proc/locks,
+    as on macOS, or on Linux no /proc/locks line and no readable process with the file open, as for a holder in
+    another pid namespace sharing ops/ or another user's process; counted as running, as before, and the status row
+    carries a holder_note that says so).
+  - stop signals the process group of a daemon start() made: the group holds that daemon and its children only. A
+    holder supervise adopted was started by someone else (a hand start shares its shell's group), so its group is
+    signalled only when every process in it is the holder or the holder's descendant; else the pid alone.
+  - What procmgr prints of another process's command line goes to Telegram and the recover record, so values that look
+    like keys are masked first.
 """
-import fcntl, json, os, select, signal, subprocess, sys, time
+import fcntl, json, os, re, select, signal, subprocess, sys, time
 
 ROOT = os.getcwd()
 OPS = os.path.join(ROOT, "ops")
@@ -39,6 +54,7 @@ REG = os.path.join(OPS, "daemons.json")
 DLOG = os.path.join(OPS, "daemons.log")
 PROC = "/proc"  # Linux only; without it (macOS) the boot and identity checks are skipped. Tests point it elsewhere.
 STARTING = 4  # start's exit code when another process holds NAME's start lock
+BLOCKED = 5  # start's exit code when NAME's lock is held by a process that is not NAME's daemon
 
 
 def _dirs():
@@ -53,8 +69,8 @@ def _dlog(line):
 
 
 def _event(line):
-    """A lifecycle line (START, STOP, DEAD, BOOT, SUPERVISE) in ops/daemons.log. Best effort: a full disk must not end
-    a supervise pass half way, with the daemons after this one still dead."""
+    """A lifecycle line (START, STOP, DEAD, BOOT, SUPERVISE, PIDFILE) in ops/daemons.log. Best effort: a full disk must
+    not end a supervise pass half way, with the daemons after this one still dead."""
     try:
         _dlog(line)
     except OSError:
@@ -181,14 +197,18 @@ def _disabled():
     return out
 
 
+def _script(cmd, base=None):
+    """What names a daemon's command: the real path of the first .py it runs (relative to base, the repo root unless
+    given), else the whole command."""
+    for part in cmd or []:
+        if str(part).endswith(".py"):
+            return os.path.realpath(os.path.join(base or ROOT, part))
+    return tuple(cmd or [])
+
+
 def _same_cmd(a, b):
     """Two commands are the same daemon if they run the same script file."""
-    def key(cmd):
-        for part in cmd or []:
-            if str(part).endswith(".py"):
-                return os.path.realpath(os.path.join(ROOT, part))
-        return tuple(cmd or [])
-    return bool(a) and bool(b) and key(a) == key(b)
+    return bool(a) and bool(b) and _script(a) == _script(b)
 
 
 def is_disabled(n, cmd=None):
@@ -216,7 +236,9 @@ def disable(n, reason=""):
     with open(_disabledfile(n), "w") as f:
         json.dump({"name": n, "cmd": _reg().get(n, {}).get("cmd"), "reason": reason,
                    "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, f)
-    if _alive(_pid(n)):
+    # pidfile_stale: the pidfile names an exited process while NAME's daemon runs under another pid; stop adopts it.
+    # supervise skips a disabled name, so nothing else would ever stop or repoint it.
+    if _alive(_pid(n)) or _lock_state(n)[0] == "pidfile_stale":
         stop(n)
     _dlog(f"DISABLE {n}: {reason}")
     print(f"{n}: disabled ({reason}); start, restart and supervise will refuse it until enable")
@@ -314,9 +336,10 @@ def _alive(pid):
 
 
 # ---------------------------------------------------------------- pid identity: which process a pidfile meant
-def _write_pid(n, pid):
-    """The pidfile and identity file of a process start() made. The old identity goes first, so a crash in between
-    leaves a pidfile with no identity (checked as before) rather than one with another process's."""
+def _write_pid(n, pid, adopted=False):
+    """The pidfile and identity file of a process start() made, or of the lock holder supervise adopted (adopted: True
+    in the identity, so stop knows procmgr did not make its process group). The old identity goes first, so a crash in
+    between leaves a pidfile with no identity (checked as before) rather than one with another process's."""
     try:
         os.remove(_idfile(n))
     except OSError:
@@ -325,6 +348,8 @@ def _write_pid(n, pid):
         f.write(str(pid))
     # pid1_start: a container restarted on the same kernel keeps the boot_id but starts PID 1 again
     ident = {"pid": pid, "boot_id": _boot_id(), "start": _start_ticks(pid), "pid1_start": _start_ticks(1)}
+    if adopted:
+        ident["adopted"] = True
     if ident["boot_id"] or ident["start"] is not None:
         try:
             _write_atomic(_idfile(n), ident)
@@ -384,8 +409,219 @@ def _lock_held(n):
         os.close(fd)
 
 
+# ---------------------------------------------------------------- who holds NAME's lock (Linux /proc only)
+def _flocks():
+    """(pid, major, minor, inode) of every FLOCK lock held in /proc/locks; None when there is no /proc/locks (macOS).
+
+    A line reads '1: FLOCK  ADVISORY  WRITE 4321 fd:01:1311 0 EOF': the pid that took the lock, then the device
+    (major:minor, hex) and inode of the file. A process waiting for a lock is listed as '1: -> FLOCK ...': not a holder.
+    For flock the pid stays the taker's after it exits while a copy of its fd keeps the lock; in a pid namespace (a
+    container) such a lock is left out."""
+    text = _read(os.path.join(PROC, "locks"))
+    if text is None:
+        return None
+    out = []
+    for line in text.splitlines():
+        tok = line.split()
+        if len(tok) < 6 or tok[1] != "FLOCK":
+            continue
+        try:
+            major, minor, ino = tok[5].split(":")
+            out.append((int(tok[4]), int(major, 16), int(minor, 16), int(ino)))
+        except ValueError:
+            continue
+    return out
+
+
+def _argv(pid):
+    """/proc/PID/cmdline as a list; None when it cannot be read (no such process, a zombie, or no /proc)."""
+    if not isinstance(pid, int) or pid <= 0:
+        return None
+    parts = [p for p in (_read(os.path.join(PROC, str(pid), "cmdline")) or "").split("\0") if p]
+    return parts or None
+
+
+def _has_open(pid, st):
+    """True when PID has the file st (an os.stat result) open, False when not, None when its fds cannot be read."""
+    folder = os.path.join(PROC, str(pid), "fd")
+    try:
+        fds = os.listdir(folder)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+    for fd in fds:
+        try:
+            s = os.stat(os.path.join(folder, fd))
+        except OSError:
+            continue
+        if (s.st_dev, s.st_ino) == (st.st_dev, st.st_ino):
+            return True
+    return False
+
+
+def _fd_holders(st):
+    """Live processes with the file open: who keeps a lock whose taker has exited, through a copy of its fd."""
+    try:
+        pids = sorted(int(p) for p in os.listdir(PROC) if p.isdigit())
+    except OSError:
+        return []
+    return [p for p in pids if p != os.getpid() and _has_open(p, st)]
+
+
+def lock_holder(n, scan=True):
+    """Who holds ops/locks/NAME.lock, read from /proc without taking the lock. None when this system has no
+    /proc/locks (macOS): nothing is known, and callers keep the old rule. {} when no holder is found. Else
+    {pid, argv, inherited, taker}: inherited is True when the process that took the lock (taker) is gone and the lock
+    lives on in a copy of its fd, made by a fork without exec; pid is then a live process found with the file open, or
+    None when none is found (its fds cannot be read): the holder is unknown, and the taker's pid, gone or given to
+    another process, is not it.
+
+    The taker's line is the first place to look. When it names no live process with the file open, or there is no line
+    (in a pid namespace, a container, the kernel leaves out a lock whose taker has exited; a filesystem can also report
+    another device than stat), scan=True looks through /proc/PID/fd for processes with the file open. run_loop writes
+    its pid into the lock file once it holds the lock, so a process whose pid is the one written there took it itself."""
+    locks = _flocks()
+    if locks is None:
+        return None
+    try:
+        st = os.stat(_lockfile(n))
+    except OSError:
+        return {}
+    dev = (os.major(st.st_dev), os.minor(st.st_dev), st.st_ino)
+    takers = [pid for pid, major, minor, ino in locks if (major, minor, ino) == dev]
+    taker = takers[0] if takers else None
+    argv = _argv(taker)
+    if argv and _has_open(taker, st) is not False:  # a pid freed and given to a later process lacks the file
+        return {"pid": taker, "argv": argv, "inherited": False, "taker": taker}
+    held = _fd_holders(st) if scan else []
+    if not held:
+        if not takers:
+            return {}
+        return {"pid": None, "argv": None, "inherited": True, "taker": taker}
+    written = (_read(_lockfile(n)) or "").strip()
+    pid = int(written) if written.isdigit() and int(written) in held else held[0]
+    return {"pid": pid, "argv": _argv(pid), "inherited": str(pid) != written, "taker": taker}
+
+
+def _runs_cmd(n, pid, argv):
+    """argv (a process's command line) runs NAME's registered script, read from the process's own directory."""
+    try:
+        cwd = os.readlink(os.path.join(PROC, str(pid), "cwd"))
+    except OSError:
+        cwd = ROOT
+    cmd = _reg().get(n, {}).get("cmd")
+    return bool(cmd) and bool(argv) and _script(cmd) == _script(argv, cwd)
+
+
+def _lock_state(n):
+    """(state, holder) for NAME, state one of own, pidfile_stale, orphan, free, held (see the module notes); holder
+    is lock_holder's dict for pidfile_stale and orphan, else None.
+
+    An orphan is looked at twice, 0.2s apart: a lock probe by another procmgr pass (_lock_held) holds the lock for an
+    instant, and that pass is not a process to report."""
+    for attempt in (1, 2):
+        if _alive_as(n, _pid(n)):
+            return "own", None
+        if not _lock_held(n):
+            return "free", None
+        h = lock_holder(n)
+        if not h:  # no /proc/locks, or no line for the file (let go between the two reads): as before
+            return "held", None
+        if not h["inherited"] and _runs_cmd(n, h["pid"], h["argv"]):
+            return "pidfile_stale", h
+        if attempt == 1:
+            time.sleep(0.2)
+    return "orphan", h
+
+
+_SECRET_WORD = re.compile(r"(?i)(key|token|secret|passw|auth|bearer|credential)")
+
+
+def _masked(argv):
+    """argv with what looks like a key masked: values of this process's key-named environment variables, the value of
+    NAME=VALUE or of the argument after --NAME when NAME names a secret, and long letter-and-digit words (a key or
+    token pasted on a command line). A script path has a '/' or '.', so it stays readable."""
+    keys = [v for k, v in os.environ.items() if _SECRET_WORD.search(k) and len(v) >= 6]
+    out, hide = [], False
+    for arg in argv or []:
+        a = str(arg)
+        for v in keys:
+            a = a.replace(v, "***")
+        name, eq, _ = a.partition("=")
+        if hide:
+            a, hide = "***", False
+        elif eq and _SECRET_WORD.search(name):
+            a = name + "=***"
+        elif a.startswith("-") and _SECRET_WORD.search(a):
+            hide = True
+        elif re.fullmatch(r"[A-Za-z0-9_+=-]{20,}", a) and re.search(r"\d", a) and re.search(r"[A-Za-z]", a):
+            a = "***"
+        out.append(a)
+    return out
+
+
+def _holder_note(n, h):
+    """'NAME lock held by pid P 'command', not its daemon': the clause supervise, start, stop and recover print. With
+    no live holder found (pid None) it says the holder is unknown rather than name the taker's pid, which is gone or
+    now another process's."""
+    h = h or {}
+    if not h.get("pid"):
+        taker = f"pid {h['taker']}, which took it," if h.get("taker") else "the process that took it"
+        return (f"{n} lock held by an unknown process ({taker} has exited; no process this user can read has the lock "
+                f"file open), not its daemon")
+    cmd = " ".join(_masked(h.get("argv"))) or "?"
+    if len(cmd) > 120:  # the end names the script; a long interpreter path is the part to lose
+        cmd = "..." + cmd[-117:]
+    note = f"{n} lock held by pid {h['pid']} '{cmd}'"
+    if h.get("inherited"):
+        taker = f"pid {h['taker']}" if h.get("taker") else "a process"
+        note += f" (a copy of the fd of {taker}, which took it and exited)"
+    return note + ", not its daemon"
+
+
+def _held_note(n):
+    """The status note of a 'held' row: the lock is held, nobody can be named, and supervise counts NAME as running."""
+    why = ("no /proc/locks line and no process this user can read has the lock file open (a holder in another pid "
+           "namespace, or another user's process)" if _flocks() is not None else "this system has no /proc/locks")
+    return f"{n} lock held by a process procmgr cannot name ({why}); supervise counts it as running and starts nothing"
+
+
+def _repoint(n, h, by):
+    """Point NAME's pidfile and identity at h's process, the copy of NAME's daemon that holds its lock. Its version is
+    taken from its heartbeat when the heartbeat is its own (run_loop writes pid and version), so stale_code is right.
+    The caller holds NAME's start lock, so two passes do not both repair it."""
+    old, new = _pid(n), h["pid"]
+    _write_pid(n, new, adopted=True)
+    try:
+        with open(_hbfile(n)) as f:
+            hb = json.load(f)
+        if isinstance(hb, dict) and hb.get("pid") == new and hb.get("version") not in (None, "", "unknown"):
+            with open(_verfile(n), "w") as f:
+                f.write(str(hb["version"]))
+    except (OSError, ValueError):
+        pass
+    _event(f"PIDFILE {n} {old or 'none'} -> {new} by={by}")
+    return old, new
+
+
+def _adopt(n, by, wait=0.0):
+    """When NAME is pidfile_stale, repoint its pidfile at the lock holder; (old, new) pids, or None when it was not
+    (or another process holds the start lock after wait seconds)."""
+    lock = _start_lock(n, wait)
+    if lock is None:
+        return None
+    try:
+        state, h = _lock_state(n)
+        return _repoint(n, h, by) if state == "pidfile_stale" else None
+    finally:
+        os.close(lock)
+
+
 def is_running(n):
-    return _alive_as(n, _pid(n)) or _lock_held(n)
+    """NAME's daemon is running: its pidfile's process, a copy holding its lock under another pid, or a lock holder this
+    system cannot name (as before). An orphan holder is not NAME's daemon: False, and start still refuses (BLOCKED)."""
+    return _lock_state(n)[0] in ("own", "pidfile_stale", "held")
 
 
 def _start_lock(n, wait=0.0):
@@ -437,8 +673,9 @@ def _dead_line(n):
 
 def _start(n, cmd, by=None, wait=0.0, dead=False):
     """start() with what happened: (exit code, what), what being started, running (already, or started by another
-    process meanwhile), busy (another process holds the start lock), disabled or nocmd. dead=True (a supervise pass)
-    logs the DEAD line first, only when this call is the one that starts it."""
+    process meanwhile), busy (another process holds the start lock), blocked (NAME's lock is held by a process that is
+    not its daemon: a new daemon would exit at once on it), disabled or nocmd. dead=True (a supervise pass) logs the
+    DEAD line first, only when this call is the one that starts it."""
     if not cmd:
         cmd = _reg().get(n, {}).get("cmd")
     if not cmd:
@@ -455,7 +692,15 @@ def _start(n, cmd, by=None, wait=0.0, dead=False):
     if lock is None:
         print(f"{n}: another process is starting it; left to that one"); return STARTING, "busy"
     try:
-        if is_running(n):
+        state, holder = _lock_state(n)
+        if state == "orphan":
+            print(f"{n}: not started: {_holder_note(n, holder)}; not killed, see ops/RUNBOOK.md"); return BLOCKED, "blocked"
+        if state == "pidfile_stale":  # the daemon runs under another pid: point the pidfile at it
+            try:
+                _repoint(n, holder, by or _by())
+            except OSError as exc:  # a full disk: it still runs, and the next pass repairs the pidfile
+                print(f"{n}: pidfile not repaired: {exc}")
+        if state != "free":
             print(f"{n}: already running (pid {_pid(n)})"); return 0, "running"
         by = by or _by()
         if dead:
@@ -525,28 +770,84 @@ def _ppid(pid):
         return None
 
 
+def _own_group(pid):
+    """True when every process in pid's process group is pid or one of its descendants (read from /proc), so a signal
+    to the group reaches nothing else; False when anything else is in it, or /proc cannot say."""
+    try:
+        pgid = os.getpgid(pid)
+        pids = [int(p) for p in os.listdir(PROC) if p.isdigit()]
+    except OSError:
+        return False
+    parent, members = {}, []
+    for p in pids:
+        try:
+            st = _stat(p)
+            parent[p] = int(st[1])
+            if int(st[2]) == pgid:
+                members.append(p)
+        except (TypeError, IndexError, ValueError):  # exited meanwhile, or unreadable
+            continue
+    if pid not in members:
+        return False
+    for m in members:
+        seen = set()
+        while m != pid and m in parent and m not in seen:
+            seen.add(m)
+            m = parent[m]
+        if m != pid:
+            return False
+    return True
+
+
+def _signal(pid, sig, group):
+    if group:
+        try:
+            os.killpg(os.getpgid(pid), sig)
+            return
+        except Exception:
+            pass
+    try:
+        os.kill(pid, sig)
+    except ProcessLookupError:
+        pass
+
+
 def stop(n, timeout=20, by=None):
     pid = _pid(n)
-    if not _alive(pid):
-        print(f"{n}: not running"); return 0
-    if not _same_process(n, pid):
-        print(f"{n}: not running; pid {pid} in its pidfile now belongs to another process (another boot, or the pid "
-              f"was reused), not signalled"); return 0
-    _event(f"STOP {n} pid={pid} by={by or _by()}")
-    try:
-        os.killpg(os.getpgid(pid), signal.SIGTERM)
-    except Exception:
-        os.kill(pid, signal.SIGTERM)
+    adopted = None
+    if not _alive_as(n, pid):
+        # the daemon may run under another pid than its pidfile's (a second start overwrote it): adopt it, then stop it
+        try:
+            adopted = _adopt(n, by or _by(), wait=15)
+        except OSError as exc:
+            print(f"{n}: pidfile not repaired: {exc}")
+            adopted = None
+        if adopted is None:
+            if _alive(pid):
+                print(f"{n}: not running; pid {pid} in its pidfile now belongs to another process (another boot, or the "
+                      f"pid was reused), not signalled"); return 0
+            state, holder = _lock_state(n)
+            if state == "orphan":
+                print(f"{n}: not running; {_holder_note(n, holder)}, not signalled"); return 0
+            print(f"{n}: not running"); return 0
+        pid = adopted[1]
+    # A process start() made has a group of its own (setsid): it and its children. An adopted holder's group is whoever
+    # started it, and a copy started by hand shares its shell's group with everything else that shell ran (2026-12-17
+    # review: stopping one killed an unrelated sleep and the shell). That group is signalled only when it is the
+    # holder's alone; else the pid only.
+    ident = _ident(n)
+    group = not (adopted or (ident.get("adopted") and ident.get("pid") == pid)) or _own_group(pid)
+    _event(f"STOP {n} pid={pid} by={by or _by()}" + ("" if group else " pid_only"))
+    _signal(pid, signal.SIGTERM, group)
     t0 = time.time()
     while _alive(pid) and time.time() - t0 < timeout:
         time.sleep(0.5)
     if _alive(pid):
-        try:
-            os.killpg(os.getpgid(pid), signal.SIGKILL)
-        except Exception:
-            os.kill(pid, signal.SIGKILL)
+        _signal(pid, signal.SIGKILL, group)
         time.sleep(0.5)
-    print(f"{n}: stopped (pid {pid}, {'killed' if time.time() - t0 >= timeout else 'terminated'})")
+    how = "killed" if time.time() - t0 >= timeout else "terminated"
+    print(f"{n}: stopped (pid {pid}, {how}"
+          + (")" if group else "; pid only, its process group holds other processes)"))
     return 0
 
 
@@ -556,11 +857,17 @@ def status(names=None):
     head = _head()
     out = []
     for n in names:
-        pid = _pid(n); alive = _alive_as(n, pid)
+        pid = _pid(n)
+        lock, holder = _lock_state(n)
+        if lock == "own":
+            holder = lock_holder(n, scan=False) or None
+        # pidfile_stale: the pidfile's process is gone, but NAME's daemon runs and holds its lock under another pid
+        alive = lock in ("own", "pidfile_stale")
+        holder_pid = holder.get("pid") if holder else None
         up = None
         if alive:
             try:
-                up = int(time.time() - os.stat(os.path.join(PROC, str(pid))).st_ctime)
+                up = int(time.time() - os.stat(os.path.join(PROC, str(pid if lock == "own" else holder_pid))).st_ctime)
             except Exception:
                 pass
         hb_age, hb = None, {}
@@ -576,7 +883,12 @@ def status(names=None):
         row = {"name": n, "pid": pid, "alive": alive, "uptime_s": up, "heartbeat_age_s": hb_age,
                "phase": hb.get("phase"), "cycles": hb.get("cycles"), "last_error": hb.get("last_error"),
                "version": ver, "head": head, "stale_code": alive and ver not in ("?", head),
-               "disabled": is_disabled(n)}
+               "disabled": is_disabled(n), "lock": lock, "holder_pid": holder_pid}
+        if lock == "orphan":
+            row["holder_cmd"] = " ".join(_masked(holder.get("argv")))[:200] or None
+            row["holder_note"] = _holder_note(n, holder)
+        elif lock == "held":  # not alive, yet supervise counts it as running: the row says why the two differ
+            row["holder_note"] = _held_note(n)
         out.append(row)
         print(json.dumps(row))
     return out
@@ -636,6 +948,13 @@ def supervise_line(res):
         line += f", started by another process {res['elsewhere']}"
     if res["failed"]:
         line += f", still not running {res['failed']}"
+    # both only when non-empty, after the old fields, so the parsers of the old line read this one the same way
+    repaired, blocked = res.get("repaired") or {}, res.get("blocked") or {}
+    if repaired:
+        moves = "; ".join(f"{n} {old or 'none'} -> {new}" for n, (old, new) in repaired.items())
+        line += f", pidfile repaired {list(repaired)} ({moves})"
+    if blocked:
+        line += f", blocked {list(blocked)} ({'; '.join(blocked.values())}; not started, not killed)"
     boot = res.get("boot")
     if boot and not boot.get("first"):
         line += f"; box restarted at {boot['at']} (previous boot last seen {boot.get('previous_last_seen') or 'unknown'})"
@@ -651,7 +970,12 @@ def supervise_pass(by=None, skip=()):
     The dead list is the news: the supervisor daemon a pass starts runs its own first pass at once, and the two take
     turns down the registry, so the names one pass started were half of what was dead (2026-12-16 19:40: 'started'
     named 7 of 13). Each start holds the name's start lock, and only the pass that starts a daemon logs its DEAD line,
-    so a death is recorded once. A pass that found something logs a SUPERVISE line; a routine one logs nothing."""
+    so a death is recorded once. A pass that found something logs a SUPERVISE line; a routine one logs nothing.
+
+    A daemon running under another pid than its pidfile's (pidfile_stale) gets its pidfile pointed at that process
+    (repaired, a PIDFILE line). One whose lock is held by something else (orphan) is blocked: a start would exit at once
+    on the held lock, so none is tried, and nothing is killed: the holder may be doing work (a child finishing a write)
+    or be another program, and which to kill is the owner's call. The pass names it until the holder is gone."""
     by = by or _by()
     boot, boot_error = None, None
     try:
@@ -661,7 +985,19 @@ def supervise_pass(by=None, skip=()):
     r = _reg()
     names = [n for n in r if n not in skip]
     disabled = [n for n in names if is_disabled(n)]
-    dead = [n for n in names if n not in disabled and not is_running(n)]
+    states = {n: _lock_state(n) for n in names if n not in disabled}
+    dead = [n for n, (state, _) in states.items() if state == "free"]
+    blocked = {n: _holder_note(n, h) for n, (state, h) in states.items() if state == "orphan"}
+    repaired = {}
+    for n, (state, _) in states.items():
+        if state == "pidfile_stale":
+            try:
+                moved = _adopt(n, by)
+            except OSError as exc:  # a full disk: the pidfile stays as it was, and the next pass tries again
+                print(f"{n}: pidfile not repaired: {exc}")
+                moved = None
+            if moved:
+                repaired[n] = moved
     started, elsewhere, failed = [], [], []
     for n in dead:
         try:
@@ -675,12 +1011,14 @@ def supervise_pass(by=None, skip=()):
                 failed.append(n)
         elif what in ("running", "busy"):
             elsewhere.append(n)
+        elif what == "blocked":  # its lock was taken by something else between the listing and the start
+            blocked[n] = _holder_note(n, _lock_state(n)[1])
         else:
             failed.append(n)
     res = {"by": by, "checked": names, "dead": dead, "started": started, "elsewhere": elsewhere, "failed": failed,
-           "disabled": disabled, "boot": boot, "boot_error": boot_error}
+           "disabled": disabled, "boot": boot, "boot_error": boot_error, "repaired": repaired, "blocked": blocked}
     res["line"] = supervise_line(res)
-    if dead or (boot and not boot.get("first")):
+    if dead or repaired or (boot and not boot.get("first")):
         _event(f"SUPERVISE by={by} " + res["line"][len("supervise: "):])
     return res
 
