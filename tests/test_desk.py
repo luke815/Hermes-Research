@@ -77,7 +77,8 @@ def flat(names, length, first, moves=None, adv=200e6, btc=None):
     lows are off by one percent, so each day counts as traded; funding is 0 and on file."""
     index = pd.date_range(first, periods=length, freq="D")
     close = {c: np.cumprod([(moves or {}).get(c, {}).get(str(d.date()), 1.0) for d in index]) * 10.0 for c in names}
-    return bars(close, np.full(length, 50000.0) if btc is None else btc, pd.Timestamp(first), volume=adv, funding=0.0, btc_funding=0.0)
+    return bars(close, np.full(length, 50000.0) if btc is None else btc, pd.Timestamp(first), volume=adv, funding=0.0,
+                btc_funding=0.0)
 
 
 def wiggle(got, until, seed=0):
@@ -112,13 +113,15 @@ class Rule(unittest.TestCase):
     def test_the_verdicts_of_a_record(self):
         record = {"books": [{"id": "three", "verdict": "FAIL"}, {"id": "funding", "verdict": "PASS"}]}
         self.assertEqual(dk.verdicts(record), {"three": "FAIL", "funding": "PASS"})
-        self.assertEqual(dk.verdicts({"books": {"three": {"verdict": "FAIL"}, "funding": {"verdict": "PASS"}}}), dk.verdicts(record))
+        self.assertEqual(dk.verdicts({"books": {"three": {"verdict": "FAIL"}, "funding": {"verdict": "PASS"}}}),
+                         dk.verdicts(record))
         for bad in ({}, {"books": []}, {"books": record["books"][:1]}, {"books": [{"id": "three"}, {"id": "funding"}]}):
             with self.assertRaises(ValueError):
                 dk.verdicts(bad)
 
     def test_labels(self):
-        self.assertEqual([dk.label("ALT_LS"), dk.label("ALT_LS", confirmed=True), dk.label(None)], ["failed_history"] * 2 + [None])
+        self.assertEqual([dk.label("ALT_LS"), dk.label("ALT_LS", confirmed=True), dk.label(None)],
+                         ["failed_history"] * 2 + [None])
         self.assertEqual([dk.label("LS2_THREE", v, c) for v, c in (("PASS", False), ("NOT PROVEN", False), ("PASS", True),
                                                                  ("NOT PROVEN", True))],
                          ["on_trial", "not_proven", "confirmed", "confirmed"])
@@ -129,7 +132,8 @@ class Rule(unittest.TestCase):
 
     def test_a_config_that_cannot_be_used(self):
         dk.read_config(json.dumps({**CONFIG, "first_rule": None, "side_pct": 2.5, "brake_pct": 5}))
-        for change in ({"enabled": 1}, {"epoch": 0}, {"epoch": True}, {"epoch": "1"}, {"first_rule": "LS2_THREE"}, {"side_pct": 0},
+        for change in ({"enabled": 1}, {"epoch": 0}, {"epoch": True}, {"epoch": "1"}, {"first_rule": "LS2_THREE"},
+                       {"side_pct": 0},
                        {"side_pct": 10.1}, {"side_pct": "10"}, {"brake_pct": 12}, {"brake_pct": None}, {"more": 1}):
             with self.assertRaises(dk.BadConfig, msg=change):
                 dk.read_config(json.dumps({**CONFIG, **change}))
@@ -165,7 +169,8 @@ class Freeze(unittest.TestCase):
         t = pd.Timestamp(MONDAY)
         row = lambda n: slice(t - pd.Timedelta(days=n), None)  # noqa: E731
         got = changed(self.bars, close=lambda f: f.loc.__setitem__((slice(None, t - pd.Timedelta(days=100)), "C002USDT"), np.nan),
-                      volume_usd=lambda f: (f.loc.__setitem__((row(3), "C003USDT"), 0.0), f.loc.__setitem__((row(20), "C004USDT"), 1e6)))
+                      volume_usd=lambda f: (f.loc.__setitem__((row(3), "C003USDT"), 0.0),
+                                            f.loc.__setitem__((row(20), "C004USDT"), 1e6)))
         rows = a_list(["C000", "C001", "C002", "C003", "C000USDT"], ["C004", "C005", "C006", "XYZ", "C007"], MONDAY)
         rows[1]["listed_at"], rows[6]["listed_at"], rows[9]["listed_at"] = "2026-06-03", "2026-06-02T23:10:00Z", ""
         late = {(MONDAY, "short", "C006")}
@@ -197,8 +202,15 @@ class Freeze(unittest.TestCase):
         self.assertEqual([p["reason"] for p in made["positions"]], [
             "Up 50% against BTC in 30 days, strongest of 40.", "Up 50% against BTC in 30 days, 2nd strongest of 40.",
             "Down 54% against BTC in 30 days, 2nd weakest of 40.", "Down 50% against BTC in 30 days, weakest of 40."])
-        made = dk.freeze(self.bars, MONDAY, "LS2_FUNDING", a_list(order[:1], order[-1:], MONDAY, rank="3"), CONFIG, 1, at("2026-06-02"))
-        self.assertEqual(made["positions"][0]["reason"], "Ranked 3 by funding alone.")
+        for rank, words in (("1", ("Highest", "Lowest")), ("3", ("3rd highest", "3rd lowest"))):  # each side from its own end
+            for rule, by in (("LS2_FUNDING", "funding alone"), ("LS2_THREE", "three rankings averaged")):
+                made = dk.freeze(self.bars, MONDAY, rule, a_list(order[:1], order[-1:], MONDAY, rank=rank), CONFIG, 1,
+                                 at("2026-06-02"))
+                self.assertEqual([p["reason"] for p in made["positions"]], [f"{word} by {by}." for word in words])
+        for rule, field in (("ALT_LS", "rs30"), ("LS2_THREE", "rank")):  # a number that is missing costs the words, not the week
+            made = dk.freeze(self.bars, MONDAY, rule, a_list(order[:1], order[-1:], MONDAY, **{field: ""}), CONFIG, 1,
+                             at("2026-06-02"))
+            self.assertEqual([p["reason"] for p in made["positions"]], ["On the list of Mon 1 Jun."] * 2)
         self.assertEqual([dk.ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21, 22, 101, 111)],
                          ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "101st", "111th"])
 
@@ -247,7 +259,8 @@ class Fixture(unittest.TestCase):
         bbb = next(p for p in key["positions"] if p["symbol"] == "BBB")
         self.assertEqual({k: bbb[k] for k in ("side", "weight_pct", "entry", "mark", "mark_date", "moved_pct", "funding_bps_day",
                                               "funding_estimated", "exit_text", "flags")},
-                         {"side": "short", "weight_pct": 1.25, "entry": 4.0, "mark": 4.6, "mark_date": "2026-12-24", "moved_pct": 15.0,
+                         {"side": "short", "weight_pct": 1.25, "entry": 4.0, "mark": 4.6, "mark_date": "2026-12-24",
+                          "moved_pct": 15.0,
                           "funding_bps_day": -30.0, "funding_estimated": False,
                           "exit_text": "Tue 29 Dec close unless Monday's list keeps it", "flags": []})
         self.assertEqual(round(bbb["pnl_pct"], 3), -0.197)
@@ -267,7 +280,8 @@ class Fixture(unittest.TestCase):
     def test_stress(self):
         held_now = [{"symbol": "A", "size": 1.25, "gamma": 1.0}, {"symbol": "B", "size": -1.25, "gamma": 1.5},
                     {"symbol": "C", "size": -0.5, "gamma": 0.2}]
-        self.assertEqual([(s["who"], s["pct"]) for s in dk.stress(held_now)], [("B", -10.0), (None, -0.875), (None, -0.145), (None, 0.145)])
+        self.assertEqual([(s["who"], s["pct"]) for s in dk.stress(held_now)],
+                         [("B", -10.0), (None, -0.875), (None, -0.145), (None, 0.145)])
         self.assertEqual(dk.stress([]), [])
 
 
@@ -355,7 +369,8 @@ class Weeks(unittest.TestCase):
         self.assertEqual({t["kind"] for t in exits}, {"exit"})
         self.assertTrue(all(t["to_pct"] == 0 and t["week"] == weeks[0].week for t in exits))
         flat_days = [by_day[shift(weeks[0].exit, n)] for n in range(1, 14)]
-        self.assertEqual({(r["index"], r["total"], r["status"], r["week"]) for r in flat_days}, {(out["index"], 0.0, "missed", "")})
+        self.assertEqual({(r["index"], r["total"], r["status"], r["week"]) for r in flat_days},
+                         {(out["index"], 0.0, "missed", "")})
         key = dk.page(desk, got, at(shift(weeks[3].entry, 2)), "ALT_LS", None, CONFIG)
         self.assertEqual((key["live"]["weeks"], key["live"]["missed"]), (1, 2))
         self.assertEqual([w["status"] for w in key["weeks"]], ["closed", "missed", "missed", "open"])
@@ -377,7 +392,8 @@ class Weeks(unittest.TestCase):
     def test_a_new_rule_starts_at_a_hundred_and_the_old_book_leaves_in_full(self):
         got, weeks, _ = self.runs[2]
         sides = [[p["symbol"] for p in weeks[1].got["positions"] if p["side"] == side] for side in ("long", "short")]
-        new = target(got, weeks[1].week, *sides, rule="LS2_THREE", verdict="PASS", epoch=dk.next_epoch(weeks[0], CONFIG, "LS2_THREE"))
+        new = target(got, weeks[1].week, *sides, rule="LS2_THREE", verdict="PASS",
+                     epoch=dk.next_epoch(weeks[0], CONFIG, "LS2_THREE"))
         self.assertEqual(new.epoch, 2)
         desk = held(got, [weeks[0], new], shift(new.exit, 1))
         rows = [r for r in desk.nav if r["date"] == new.entry]
@@ -385,7 +401,8 @@ class Weeks(unittest.TestCase):
         self.assertEqual({t["kind"] for t in desk.trades if t["date"] == new.entry and t["epoch"] == 1}, {"exit"})
         self.assertEqual({t["kind"] for t in desk.trades if t["date"] == new.entry and t["epoch"] == 2}, {"entry"})
         self.assertEqual(rows[1]["base"], 100.0)
-        self.assertAlmostEqual(rows[1]["index"], 100 - sum(t["cost_pct"] for t in desk.trades if t["epoch"] == 2 and t["kind"] == "entry"),
+        self.assertAlmostEqual(rows[1]["index"],
+                               100 - sum(t["cost_pct"] for t in desk.trades if t["epoch"] == 2 and t["kind"] == "entry"),
                                delta=1e-9)
         key = dk.page(desk, got, at(shift(new.entry, 1)), "LS2_THREE", {"three": "PASS", "funding": "FAIL"}, CONFIG)
         self.assertEqual((key["epoch"], key["live"]["weeks"], len(key["nav"]["index"]), key["label"]), (2, 1, 8, "on_trial"))
@@ -421,12 +438,14 @@ class Missing(unittest.TestCase):
         self.assertIsNone(desk.advance(gone, at("2026-06-06", 6), missed))
         row = self.row(desk, "2026-06-05", "C004USDT")
         self.assertEqual((row["mark"], row["mark_date"], row["price_pct"], row["flags"]),
-                         (self.row(desk, "2026-06-04", "C004USDT")["mark"], "2026-06-04", 0.0, "no close that day, the last one is carried"))
+                         (self.row(desk, "2026-06-04", "C004USDT")["mark"], "2026-06-04", 0.0,
+                          "no close that day, the last one is carried"))
         # the close arrives a day late: the booked day stands and the next one has the whole move
         self.assertIsNone(desk.advance(self.bars, at("2026-06-07"), missed))
         after = self.row(desk, "2026-06-06", "C004USDT")
         close, w = self.bars.close["C004USDT"], self.one.w["C004USDT"]
-        self.assertAlmostEqual(after["price_pct"], w * (close["2026-06-06"] - close["2026-06-04"]) / close["2026-06-02"], delta=1e-9)
+        self.assertAlmostEqual(after["price_pct"], w * (close["2026-06-06"] - close["2026-06-04"]) / close["2026-06-02"],
+                               delta=1e-9)
         self.assertEqual((self.row(desk, "2026-06-05", "C004USDT"), after["flags"]), (row, ""))
         self.assertFalse(desk.problems())
 
@@ -460,18 +479,21 @@ class Missing(unittest.TestCase):
         self.assertAlmostEqual(desk.last["index"], clean.last["index"], delta=1e-6)
 
     def test_three_days_without_trading(self):
-        stop = changed(self.bars, volume_usd=lambda f: f.loc.__setitem__((slice(pd.Timestamp("2026-06-04"), None), "C005USDT"), 0.0))
+        stop = changed(self.bars, volume_usd=lambda f: f.loc.__setitem__((slice(pd.Timestamp("2026-06-04"), None), "C005USDT"),
+                                                                         0.0))
         desk = held(stop, [self.one], "2026-06-09")
         rows = [r for r in desk.rows(MONDAY) if r["contract"] == "C005USDT"]
         self.assertEqual([r["date"] for r in rows], ["2026-06-02", "2026-06-03", "2026-06-04", "2026-06-05", "2026-06-06"])
         w = self.one.w["C005USDT"]
         self.assertEqual((rows[-1]["settled_pct"], rows[-1]["mark_date"]), (dk.tidy(-0.05 * abs(w)), "2026-06-03"))
         fill = next(t for t in desk.trades if t["kind"] == "settled")
-        self.assertEqual((fill["symbol"], fill["date"], fill["to_pct"], fill["cost_pct"], fill["action"]), ("C005", "2026-06-06", 0.0, 0.0, "buy"))
+        self.assertEqual((fill["symbol"], fill["date"], fill["to_pct"], fill["cost_pct"], fill["action"]),
+                         ("C005", "2026-06-06", 0.0, 0.0, "buy"))
         self.assertEqual(desk.nav[4]["costs"], dk.tidy(-0.05 * abs(w)))
         key = dk.page(desk, stop, at("2026-06-09"), "ALT_LS", None, CONFIG)
         self.assertNotIn("C005", [p["symbol"] for p in key["positions"]] + [p["symbol"] for p in key["alerts"]["legs"]])
-        self.assertIn("C005 stopped trading and left on Sat 6 Jun at its last traded close, charged 5% of its weight.", key["notes"])
+        self.assertIn("C005 stopped trading and left on Sat 6 Jun at its last traded close, charged 5% of its weight.",
+                      key["notes"])
         self.assertFalse(desk.problems())
         # bars that turn up for those days later do not bring it back
         held(self.bars, None, "2026-06-11", desk=desk)
@@ -488,7 +510,9 @@ class Missing(unittest.TestCase):
         held(gone, None, "2026-06-07", desk=desk)  # a later close is there and that day's never came
         self.assertEqual([r["date"] for r in desk.nav[-2:]], ["2026-06-04", "2026-06-06"])
         clean = held(self.bars, [self.one, self.two], "2026-06-07")
-        coins = lambda d, part: sum(r[f"{part}_pct"] for r in d.positions if part == "price" or r["contract"] != ls.BTC)  # noqa: E731
+
+        def coins(d, part):
+            return sum(r[f"{part}_pct"] for r in d.positions if part == "price" or r["contract"] != ls.BTC)
         for part in ("price", "funding"):  # the two days' moves are in the one row
             self.assertAlmostEqual(coins(desk, part), coins(clean, part), delta=1e-9)
         hedge = [next(r for r in reversed(d.positions) if r["contract"] == ls.BTC) for d in (desk, clean)]
@@ -508,12 +532,14 @@ class Missing(unittest.TestCase):
     def test_a_coin_that_moves_more_than_five_times_in_a_day(self):
         for factor, flagged in ((5.2, True), (4.9, False), (1 / 5.2, True)):
             got = changed(self.bars, **{k: lambda f: f.loc.__setitem__((slice(pd.Timestamp("2026-06-04"), None), "C006USDT"),
-                                                                        f.loc["2026-06-04":, "C006USDT"] * factor) for k in ("close", "high", "low")})
+                                                                        f.loc["2026-06-04":, "C006USDT"] * factor)
+                                                                        for k in ("close", "high", "low")})
             got = self.edit("close", "2026-06-04", "C006USDT", got.close.loc["2026-06-03", "C006USDT"] * factor, got)
             desk = held(got, [self.one], "2026-06-05")
             row = self.row(desk, "2026-06-04", "C006USDT")
             self.assertEqual(row["flags"], "moved 5.2 times in a day, check the contract" if flagged else "")
-            self.assertAlmostEqual(row["mark"] / row["entry"], got.close.loc["2026-06-04", "C006USDT"] / row["entry"], delta=1e-12)
+            self.assertAlmostEqual(row["mark"] / row["entry"], got.close.loc["2026-06-04", "C006USDT"] / row["entry"],
+                                   delta=1e-12)
             self.assertFalse(desk.problems())
 
     def test_the_booked_price_stands(self):
@@ -526,14 +552,27 @@ class Missing(unittest.TestCase):
             row = self.row(on, "2026-06-06", "C002USDT")
             self.assertEqual(row["entry"], entry)
             total = sum(r["price_pct"] for r in on.positions if r["contract"] == "C002USDT")
-            self.assertAlmostEqual(total, self.one.w["C002USDT"] * (later.close.loc["2026-06-06", "C002USDT"] / entry - 1), delta=1e-9)
+            self.assertAlmostEqual(total, self.one.w["C002USDT"] * (later.close.loc["2026-06-06", "C002USDT"] / entry - 1),
+                                   delta=1e-9)
             clean = held(self.bars, [self.one], "2026-06-07")  # C003's changed close of a booked day changes nothing either
-            self.assertAlmostEqual(self.row(on, "2026-06-05", "C003USDT")["price_pct"], self.row(clean, "2026-06-05", "C003USDT")["price_pct"],
+            self.assertAlmostEqual(self.row(on, "2026-06-05", "C003USDT")["price_pct"],
+                                   self.row(clean, "2026-06-05", "C003USDT")["price_pct"],
                                    delta=1e-12)
             key = dk.page(on, later, at("2026-06-07"), "ALT_LS", None, CONFIG)
             flags = next(p for p in key["positions"] if p["symbol"] == "C002")["flags"]
             self.assertEqual(bool(flags), flagged, flags)
             self.assertFalse(on.problems())
+
+    def test_the_booked_btc_close_stands(self):
+        desk = held(self.bars, [self.one], "2026-06-05")
+        booked = self.row(desk, "2026-06-04", ls.BTC)["mark"]
+        later = self.edit("btc_close", "2026-06-04", None, booked * 1.02)
+        held(later, None, "2026-06-07", desk=desk)
+        self.assertEqual(self.row(desk, "2026-06-04", ls.BTC)["mark"], booked)
+        hedge = [r for r in desk.positions if r["contract"] == ls.BTC]
+        self.assertAlmostEqual(sum(r["price_pct"] for r in hedge),
+                               self.one.h * (later.btc_close["2026-06-06"] / hedge[0]["entry"] - 1), delta=1e-9)
+        self.assertFalse(desk.problems())
 
     def test_a_file_that_vanishes_and_a_life_that_is_numbered_anew(self):
         desk = held(self.bars, [self.one], "2026-06-05")
@@ -543,7 +582,8 @@ class Missing(unittest.TestCase):
         self.assertEqual(self.row(gone, "2026-06-07", "C002USDT")["flags"],
                          "no close that day, the last one is carried; stopped trading, left at its last traded close")
         dk.page(gone, without, at("2026-06-08"), "ALT_LS", None, CONFIG)
-        renamed = dataclasses.replace(self.bars, **{k: getattr(self.bars, k).rename(columns={"C002USDT": "C002USDT__life2"}) for k in frames})
+        renamed = dataclasses.replace(self.bars, **{k: getattr(self.bars, k).rename(columns={"C002USDT": "C002USDT__life2"})
+                                                    for k in frames})
         same = held(renamed, None, "2026-06-08", desk=copy.deepcopy(desk))
         clean = held(self.bars, None, "2026-06-08", desk=desk)
         self.assertEqual(same.nav, clean.nav)
@@ -595,7 +635,8 @@ class Brake(unittest.TestCase):
         for rule, verdict in (("ALT_LS", None), ("LS2_THREE", {"three": "PASS", "funding": "PASS"})):  # a verdict does not either
             key = dk.page(desk, got, at(shift(weeks[-1].exit, 1)), rule, verdict, CONFIG)
             self.assertEqual((key["status"], key["status_text"], key["live"]["stopped"], key["planned"]["trades"], key["label"]),
-                             ("stopped", "Stopped on Thu 4 Jun: the book was 12.0% below its peak. Only you can restart it.", "2026-06-04", [],
+                             ("stopped", "Stopped on Thu 4 Jun: the book was 12.0% below its peak. Only you can restart it.",
+                              "2026-06-04", [],
                               "failed_history"))
         self.assertEqual([desk.held_back(e) for e in (1, 2)], [True, False])
 
@@ -611,11 +652,14 @@ class Brake(unittest.TestCase):
 
     def test_only_a_new_epoch_in_the_config_starts_it_again(self):
         got, weeks = self.fall(12)
-        again = target(got, weeks[2].week, LONGS, SHORTS, {**CONFIG, "epoch": 2}, epoch=dk.next_epoch(weeks[0], {**CONFIG, "epoch": 2}, "ALT_LS"))
+        again = target(got, weeks[2].week, LONGS, SHORTS, {**CONFIG, "epoch": 2},
+                       epoch=dk.next_epoch(weeks[0], {**CONFIG, "epoch": 2}, "ALT_LS"))
         desk = held(got, [weeks[0], weeks[1], again], shift(again.entry, 3))
         first = next(r for r in desk.nav if r["epoch"] == 2)
-        self.assertEqual((first["date"], first["base"], first["week"], first["status"]), (again.entry, 100.0, again.week, "running"))
-        self.assertEqual(dk.page(desk, got, at(shift(again.entry, 3)), "ALT_LS", None, {**CONFIG, "epoch": 2})["status"], "running")
+        self.assertEqual((first["date"], first["base"], first["week"], first["status"]),
+                         (again.entry, 100.0, again.week, "running"))
+        self.assertEqual(dk.page(desk, got, at(shift(again.entry, 3)), "ALT_LS", None, {**CONFIG, "epoch": 2})["status"],
+                         "running")
         self.assertFalse(desk.problems())
 
     def test_a_stop_on_the_day_of_the_trades(self):
@@ -678,7 +722,8 @@ class Brake(unittest.TestCase):
         key = dk.page(desk, got, at(shift(MONDAY, 7 * 30 + 3)), "ALT_LS", None, CONFIG)
         self.assertEqual((key["label"], key["live"]["weeks"], key["live"]["missed"], key["live"]["next_look"]),
                          ("failed_history", 28, 2 + 1, {"week": 52, "bar": 2.86}))
-        self.assertIn("The live record crossed its bar at week 26. The label stays: this rule has already failed its history test.", key["notes"])
+        self.assertIn("The live record crossed its bar at week 26. The label stays: this rule has already failed its history "
+                      "test.", key["notes"])
 
     def test_a_bad_run_is_stopped_at_week_52_not_before(self):
         got, desk = self.long_run(-0.0015, 56)
@@ -698,7 +743,8 @@ class Sums(unittest.TestCase):
     def test_a_change_anywhere_is_seen(self):
         self.assertEqual(self.desk.problems(), [])
         fields = {"nav": (*dk.PARTS, "total", "index", "peak", "drawdown_pct"), "trades": ("cost_pct",), "positions": (
-            "price_pct", "group_pct", "pick_pct", "btc_pct", "funding_pct", "missing_pct", "settled_pct", "mark", "entry", "weight_pct")}
+            "price_pct", "group_pct", "pick_pct", "btc_pct", "funding_pct", "missing_pct", "settled_pct", "mark", "entry",
+            "weight_pct")}
         for name, field in ((name, field) for name, some in fields.items() for field in some):
             row = getattr(self.desk, name)[-1 if name == "trades" else 5 if name == "nav" else 7]
             for off, seen in ((2e-5, True), (1e-10, field == "settled_pct")):  # a settled name has no later rows
@@ -716,11 +762,15 @@ class Sums(unittest.TestCase):
 
     def test_rows_after_the_index_are_booked_again(self):
         """A run cut off between two files: the index is the record of which days are booked."""
-        whole = copy.deepcopy(self.desk)
-        again = dk.Desk(self.desk.weeks, self.desk.trades, self.desk.positions, self.desk.nav[:-2])
-        self.assertLess(len(again.positions), len(whole.positions))
-        held(self.bars, None, "2026-06-08", desk=again)
-        self.assertEqual((again.nav, again.positions, again.trades), (whole.nav, whole.positions, whole.trades))
+        weeks = [*self.desk.weeks.values(), target(self.bars, shift(MONDAY, 7), ["C001", "C003"], ["C004", "C006"])]
+        whole = held(self.bars, weeks, "2026-06-12")
+        for days in (1, 3, 5, len(whole.nav)):  # the trades of the 9th are within the last three
+            again = dk.Desk(whole.weeks, copy.deepcopy(whole.trades), copy.deepcopy(whole.positions),
+                            copy.deepcopy(whole.nav[:-days]))
+            self.assertLess(len(again.positions), len(whole.positions))
+            self.assertFalse(again.problems())
+            held(self.bars, None, "2026-06-12", desk=again)
+            self.assertEqual((again.nav, again.positions, again.trades), (whole.nav, whole.positions, whole.trades))
 
 
 # ---------------------------------------------------------------- the runner, on files
@@ -734,7 +784,8 @@ class Box:
         shutil.copy(dr.__file__, os.path.join(self.root, "scripts", "desk_run.py"))
         self.panel(got)
         self.write("ops/desk.json", json.dumps(config))
-        self.write("research/outside/ls2_classes.json", json.dumps({"exclude": {"BTC": "the hedge", "ETH": "a benchmark"}, "left_out": {}}))
+        self.write("research/outside/ls2_classes.json",
+                   json.dumps({"exclude": {"BTC": "the hedge", "ETH": "a benchmark"}, "left_out": {}}))
         self.write("data/binance_listings.csv", "symbol,underlying_type\n" + "".join(f"{c},COIN\n" for c in got.close.columns))
         self.write("signals/book.csv", "the owner's book\n")
         self.maker("")
@@ -748,10 +799,13 @@ class Box:
         for c in [*got.close.columns, "BTCUSDT"]:
             on = {"date": [str(d.date()) for d in got.close.index]}
             if c == "BTCUSDT":
-                on.update(close=got.btc_close, high=got.btc_close * 1.01, low=got.btc_close * 0.99, volume_usd=1e9, funding_rate=got.btc_funding)
+                on.update(close=got.btc_close, high=got.btc_close * 1.01, low=got.btc_close * 0.99, volume_usd=1e9,
+                          funding_rate=got.btc_funding)
             else:
-                on.update(close=got.close[c], high=got.high[c], low=got.low[c], volume_usd=got.volume_usd[c], funding_rate=got.funding[c])
-            frame = pd.DataFrame({k: np.asarray(v) if not np.isscalar(v) else v for k, v in on.items()}).assign(volume_base=lambda f: f["volume_usd"])
+                on.update(close=got.close[c], high=got.high[c], low=got.low[c], volume_usd=got.volume_usd[c],
+                          funding_rate=got.funding[c])
+            frame = pd.DataFrame({k: v if np.isscalar(v) else np.asarray(v) for k, v in on.items()})
+            frame["volume_base"] = frame["volume_usd"]
             frame.to_csv(os.path.join(self.root, "data", "panel_xs", f"binance_{c}.csv"), index=False)
 
     def maker(self, body):
@@ -804,7 +858,8 @@ class Runner(unittest.TestCase):
     def test_the_first_weeks(self):
         self.assertEqual(self.box.run(at("2026-06-01"))[0], 0)  # a Monday: nothing to size yet
         key = self.box.key()
-        self.assertEqual((key["status"], key["status_text"], key["as_of"], key["label"]), ("waiting", dk.WAITING, None, "failed_history"))
+        self.assertEqual((key["status"], key["status_text"], key["as_of"], key["label"]),
+                         ("waiting", dk.WAITING, None, "failed_history"))
         self.assertFalse(os.path.exists(os.path.join(self.box.root, "results", "desk_nav.csv")))
         code, said = self.start()
         self.assertEqual(code, 0)
@@ -814,12 +869,16 @@ class Runner(unittest.TestCase):
                          ("waiting", "2026-06-02", 7, MONDAY))
         self.assertEqual((key["planned"]["trades"][0]["from_pct"], key["planned"]["trades"][0]["to_pct"]), (0.0, 1.25))
         self.assertEqual(self.box.run(at("2026-06-03", 1))[0], 0)  # entered an hour after the close, everything on file
-        self.assertEqual((self.box.key()["status"], self.box.key()["as_of"], self.box.key()["planned"]["for_close"]), ("running", "2026-06-02", None))
+        self.assertEqual((self.box.key()["status"], self.box.key()["as_of"], self.box.key()["planned"]["for_close"]),
+                         ("running", "2026-06-02", None))
         self.box.list("2026-06-08", ["C001", "C002", "C007"], ["C004", "C005", "C008"])
         for n in range(4, 25):
             self.assertIn(self.box.run(at(f"2026-06-{n:02d}"))[0], (0, 75))
         key = self.box.key()
-        self.assertEqual((key["status"], key["live"]["weeks"], key["live"]["missed"], key["as_of"]), ("missed", 2, 2, "2026-06-23"))
+        self.assertEqual((key["status"], key["live"]["weeks"], key["live"]["missed"], key["as_of"]),
+                         ("missed", 2, 2, "2026-06-23"))
+        self.assertIn(f"DESK 2026-06-23: missed, rule ALT_LS, index {key['book']['index']:.2f}, ",
+                      self.box.run(at("2026-06-24"))[1])
         self.assertEqual(key["status_text"], "No book this week: the list was not ready before the close.")
         # the same days in one go
         with mock.patch.object(dr.ls, "load", wraps=dr.ls.load) as load:
@@ -840,6 +899,13 @@ class Runner(unittest.TestCase):
             self.box.run(now)
             self.assertEqual(self.box.read("results/desk_targets/2026-06-01.json"), first)
 
+    def test_rows_known_to_be_late_are_not_traded(self):
+        self.box.list(MONDAY, ["C001", "C002"], ["C004", "C005"])
+        self.assertEqual(self.box.run(at("2026-06-02"), LATE={(MONDAY, "long", "C002")})[0], 0)
+        key = self.box.key()
+        self.assertEqual(key["planned"]["dropped"], [{"symbol": "C002", "reason": "added to the list after its entry close"}])
+        self.assertNotIn("C002", [t["symbol"] for t in key["planned"]["trades"]])
+
     def test_two_runs_leave_the_same_files(self):
         self.start()
         self.box.run(at("2026-06-05"))
@@ -854,7 +920,8 @@ class Runner(unittest.TestCase):
         # nor when the clock passes it while the list is being made
         os.remove(os.path.join(self.box.root, "results", "ls_ledger.csv"))
         times = iter([at("2026-06-02", 23.9), at("2026-06-02", 23.9), at("2026-06-03", 0)])
-        self.box.maker("open('results/ls_ledger.csv', 'w').write('week,side,symbol,rs30,listed_at\\n2026-06-01,long,C001,0.1,\\n2026-06-01,short,C002,0.1,\\n')")
+        rows = "week,side,symbol,rs30,listed_at\n2026-06-01,long,C001,0.1,\n2026-06-01,short,C002,0.1,\n"
+        self.box.maker(f"open('results/ls_ledger.csv', 'w').write({rows!r})")
         self.box.run(lambda: next(times))
         self.assertFalse(os.path.exists(os.path.join(self.box.root, "results", "desk_targets")))
 
@@ -866,7 +933,8 @@ class Runner(unittest.TestCase):
         self.assertIn("There is no list for 2026-06-08; alt_ls_board.py exit 0: made nothing new.", self.box.key()["notes"])
         self.assertEqual(self.box.run(at("2026-06-10"))[0], 0)
         key = self.box.key()
-        self.assertEqual((key["status"], key["week"], key["positions"], key["live"]["missed"], key["live"]["weeks"]), ("missed", "2026-06-08", [], 1, 1))
+        self.assertEqual((key["status"], key["week"], key["positions"], key["live"]["missed"], key["live"]["weeks"]),
+                         ("missed", "2026-06-08", [], 1, 1))
         self.box.list("2026-06-08", ["C001"], ["C002"])  # the list turns up on Wednesday: the week stays missed
         self.box.run(at("2026-06-10", 12))
         self.assertEqual(os.listdir(os.path.join(self.box.root, "results", "desk_targets")), ["2026-06-01.json"])
@@ -874,8 +942,8 @@ class Runner(unittest.TestCase):
     def test_the_list_is_made_only_when_it_is_missing(self):
         self.start()
         self.assertFalse(os.path.exists(os.path.join(self.box.root, "ops", "made")))
-        line = "2026-06-08,{},{},0.1,2026-06-09\\n"
-        self.box.maker("open('results/ls_ledger.csv', 'a').write('" + line.format("long", "C001") + line.format("short", "C002") + "')")
+        rows = "2026-06-08,long,C001,0.1,2026-06-09\n2026-06-08,short,C002,0.1,2026-06-09\n"
+        self.box.maker(f"open('results/ls_ledger.csv', 'a').write({rows!r})")
         # the maker's columns are the ledger's: week, side, symbol, rs30, listed_at
         code, said = self.box.run(at("2026-06-09"))
         self.assertEqual((code, self.box.read("ops/made")), (0, b"--mode xs\n"), said)
@@ -888,11 +956,13 @@ class Runner(unittest.TestCase):
         for now in (at("2026-06-02"), at("2026-06-03"), at("2026-06-09"), at("2026-06-10")):
             if before is None:
                 self.box.list(MONDAY, ["C001", "C002"], ["C003", "C004"])
-                before = {name: self.box.read(name) for name in ("results/ls_ledger.csv", "results/ls2_ledger.csv", "signals/book.csv")}
+                before = {name: self.box.read(name)
+                          for name in ("results/ls_ledger.csv", "results/ls2_ledger.csv", "signals/book.csv")}
             self.box.run(now)
             self.assertEqual({name: self.box.read(name) for name in before}, before)
         wrote = {name for name in self.box.files() if re.match(r"results|dashboard|signals", name)}
-        self.assertEqual(wrote, {*before, "dashboard/keys/desk.json", "results/desk_targets/2026-06-01.json", "results/desk_trades.csv",
+        self.assertEqual(wrote, {*before, "dashboard/keys/desk.json", "results/desk_targets/2026-06-01.json",
+                                 "results/desk_trades.csv",
                                  "results/desk_positions.csv", "results/desk_nav.csv"})
 
     def test_parts_that_do_not_add_up(self):
@@ -918,20 +988,26 @@ class Runner(unittest.TestCase):
         self.start()
         self.box.run(at("2026-06-06"))
         good = self.box.files()
-        edits = {"results/desk_nav.csv": lambda t: t.replace(",100.0,", ",101.0,", 1), "results/desk_positions.csv": lambda t: "\n".join(t.split("\n")[:-4]) + "\n",
-                 "results/desk_targets/2026-06-01.json": lambda t: t.replace('"hedge_pct": ', '"hedge_pct": 1'),
-                 "results/desk_trades.csv": lambda t: t.replace("epoch,", "era,", 1)}
-        for name, edit in edits.items():
+        edits = (("results/desk_nav.csv", lambda t: t.replace(",100.0,", ",101.0,", 1), "the files on disk do not add up"),
+                 ("results/desk_positions.csv", lambda t: "\n".join(t.split("\n")[:-4]) + "\n",
+                  "the files on disk do not add up"),
+                 ("results/desk_targets/2026-06-01.json", lambda t: t.replace('"listed": 6', '"listed": 7'),
+                  "was changed after it was frozen"),
+                 ("results/desk_targets/2026-06-01.json", lambda t: t.replace("ALT_LS", "LS2_THREE"),
+                  "was changed after it was frozen"),
+                 ("results/desk_trades.csv", lambda t: t.replace("epoch,", "era,", 1), "has other columns"))
+        for name, edit, why in edits:
             text = good[name].decode()
             self.assertNotEqual(edit(text), text, name)
             self.box.write(name, edit(text))
             before = self.box.files()
             code, said = self.box.run(at("2026-06-07"))
-            self.assertEqual((code, said.startswith("DESK-REFUSED")), (3, True), (name, said))
+            self.assertEqual((code, said.startswith("DESK-REFUSED"), why in said), (3, True, True), (name, said))
             self.assertEqual(self.box.files(), before)
             self.box.write(name, text)
         os.remove(os.path.join(self.box.root, "results", "desk_targets", "2026-06-01.json"))
-        self.assertEqual(self.box.run(at("2026-06-07"))[0], 3)
+        code, said = self.box.run(at("2026-06-07"))
+        self.assertEqual((code, "the index has a week whose targets file is gone" in said), (3, True), said)
 
     def test_a_bad_config_takes_no_list_and_the_book_goes_on(self):
         self.start()
@@ -941,7 +1017,8 @@ class Runner(unittest.TestCase):
         code, said = self.box.run(at("2026-06-09"))
         self.assertEqual((code, "DESK-CONFIG side_pct has to be above 0 and at most 10" in said), (2, True))
         key = self.box.key()
-        self.assertEqual((key["status"], key["as_of"], key["book"]["brake_pct"], len(key["positions"])), ("running", "2026-06-08", 10, 6))
+        self.assertEqual((key["status"], key["as_of"], key["book"]["brake_pct"], len(key["positions"])),
+                         ("running", "2026-06-08", 10, 6))
         self.assertIn("ops/desk.json cannot be used", key["notes"][0])
         self.assertFalse(os.path.exists(os.path.join(self.box.root, "results", "desk_targets", "2026-06-08.json")))
         os.remove(os.path.join(self.box.root, "ops", "desk.json"))
@@ -954,8 +1031,10 @@ class Runner(unittest.TestCase):
         self.box.write("ops/desk.json", json.dumps({**CONFIG, "epoch": 2}))
         self.start()
         self.box.write("ops/desk.json", json.dumps(CONFIG))
-        code, said = self.box.run(at("2026-06-03"))
+        self.box.list("2026-06-08", ["C001"], ["C002"])
+        code, said = self.box.run(at("2026-06-09"))
         self.assertEqual((code, "lower than one already used" in said), (2, True))
+        self.assertEqual(os.listdir(os.path.join(self.box.root, "results", "desk_targets")), ["2026-06-01.json"])
 
     def test_switched_off_or_nothing_to_hold(self):
         for change, want in (({"enabled": False}, ("flat", "Flat: the desk is switched off in ops/desk.json.")),
@@ -974,7 +1053,8 @@ class Runner(unittest.TestCase):
         code, said = self.box.run(at("2026-06-02", 2))
         self.assertEqual((code, "WAIT Monday's bar (2026-06-01) is not complete on file" in said), (75, True), said)
         self.assertEqual(self.box.run(at("2026-06-02", 6))[0], 0)  # frozen without it
-        self.box.panel(dataclasses.replace(self.bars, btc_close=self.bars.btc_close.where(self.bars.btc_close.index < "2026-06-03")))
+        btc = self.bars.btc_close
+        self.box.panel(dataclasses.replace(self.bars, btc_close=btc.where(btc.index < "2026-06-03")))
         self.assertEqual(self.box.run(at("2026-06-03"))[0], 0)
         code, said = self.box.run(at("2026-06-04"))
         self.assertEqual((code, "WAIT BTC has no close of 2026-06-03 on file" in said), (75, True), said)
@@ -1061,14 +1141,16 @@ class Score(unittest.TestCase):
         self.box = Box(walk(12, 180, pd.Timestamp(MONDAY), seed=8, after=40))
         self.addCleanup(shutil.rmtree, self.box.root)
         self.box.write("scripts/ls2_run.py", "open('ops/made', 'a').write('ls2\\n')\n")
-        for args in (("init", "-q"), ("add", "scripts"), ("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "scripts")):
+        for args in (("init", "-q"), ("add", "scripts"),
+                     ("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "scripts")):
             subprocess.run(["git", *args], cwd=self.box.root, check=True)
 
     def score(self, three, funding, day):
         periods = [{"name": "early", "weeks": 100, "mean_pct": 0.1, "t": 0.5}]
         return results_io.write_result("ls2_score", {"books": [{"id": "three", "verdict": three, "periods": periods},
                                                                {"id": "funding", "verdict": funding, "periods": []}]},
-                                       inputs=["results"], date=day, root=self.box.root, argv0=os.path.join(self.box.root, "scripts", "ls2_run.py"))
+                                       inputs=["results"], date=day, root=self.box.root,
+                                       argv0=os.path.join(self.box.root, "scripts", "ls2_run.py"))
 
     def test_the_rule_changes_with_the_newest_record_that_verifies(self):
         self.box.list(MONDAY, ["C001", "C002"], ["C004", "C005"])
@@ -1085,13 +1167,16 @@ class Score(unittest.TestCase):
         self.assertEqual(code, 0, said)
         key = self.box.key()
         self.assertEqual((key["status"], key["rule"], key["label"], key["epoch"]), ("running", "ALT_LS", "failed_history", 1))
-        self.assertIn("2026-06-05_ls2_score.json does not verify and is not used: payload edited after it was written.", key["notes"])
-        self.assertIn("A new epoch opens at the Tue 9 Jun close: the book held now leaves in full, and the index starts again at 100.", key["notes"])
+        self.assertIn("2026-06-05_ls2_score.json does not verify and is not used: payload edited after it was written.",
+                      key["notes"])
+        self.assertIn("A new epoch opens at the Tue 9 Jun close: the book held now leaves in full, and the index starts again "
+                      "at 100.", key["notes"])
         self.box.run(at("2026-06-11"))
         key = self.box.key()
-        self.assertEqual((key["rule"], key["label"], key["epoch"], key["headline"]), ("LS2_THREE", "not_proven", 2, "This rule is not proven."))
+        self.assertEqual((key["rule"], key["label"], key["epoch"], key["headline"]),
+                         ("LS2_THREE", "not_proven", 2, "This rule is not proven."))
         self.assertEqual([p["symbol"] for p in key["positions"]], ["C002", "C007", "C005", "C008"])
-        self.assertEqual(key["positions"][0]["reason"], "Ranked 2 by three rankings averaged.")
+        self.assertEqual(key["positions"][0]["reason"], "2nd highest by three rankings averaged.")
         self.assertEqual(key["history"]["periods"], [{"name": "early", "weeks": 100, "mean_pct": 0.1, "t": 0.5}])
         self.assertEqual(key["nav"]["date"][0], "2026-06-09")
         self.assertFalse(os.path.exists(os.path.join(self.box.root, "ops", "made")))
@@ -1111,6 +1196,17 @@ class Score(unittest.TestCase):
         self.assertEqual((key["status"], key["status_text"], key["rule"], key["label"], key["positions"], key["live"]["missed"]),
                          ("flat", "Flat: both LS2 books failed their history test.", None, None, [], 0))
 
+    def test_a_tuesday_is_flat_only_from_the_verdict_on(self):
+        """The box was down for two Tuesdays, and LS2 failed between them: the first was missed, the second was flat."""
+        self.box.list(MONDAY, ["C001", "C002"], ["C004", "C005"])
+        self.assertEqual(self.box.run(at("2026-06-02"))[0], 0)
+        self.score("FAIL", "FAIL", "2026-06-12")
+        self.assertEqual(self.box.run(at("2026-06-18"))[0], 0)
+        key = self.box.key()
+        self.assertEqual([(w["week"], w["status"]) for w in key["weeks"]],
+                         [("2026-06-01", "closed"), ("2026-06-08", "missed"), ("2026-06-15", "flat")])
+        self.assertEqual((key["live"]["weeks"], key["live"]["missed"], key["status"]), (1, 1, "flat"))
+
     def test_a_record_without_verdicts(self):
         results_io.write_result("ls2_score", {"books": []}, inputs=["results"], date="2026-06-01", root=self.box.root,
                                 argv0=os.path.join(self.box.root, "scripts", "ls2_run.py"))
@@ -1125,7 +1221,8 @@ class NothingElse(unittest.TestCase):
         code = ("import sys; sys.path[:0] = ['.', 'scripts']; import desk_run; from regime_tester import ls_core; "
                 "ls_core._script('universe_rank'); print(*sorted(sys.modules))")
         got = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, check=True).stdout.split()
-        net = {"ssl", "http.client", "http.server", "urllib.request", "urllib3", "requests", "httpx", "aiohttp", "websocket", "websockets",
+        net = {"ssl", "http.client", "http.server", "urllib.request", "urllib3", "requests", "httpx", "aiohttp", "websocket",
+               "websockets",
                "ftplib", "smtplib", "telnetlib", "asyncio", "http_get", "rate_budget", "append_panel_xs", "ccxt"}
         self.assertEqual(net & set(got), set())
         for name in ("scripts/desk_run.py", "regime_tester/desk.py"):
@@ -1138,6 +1235,20 @@ class NothingElse(unittest.TestCase):
             for word in ("environ", "getenv", "API_KEY", "TOKEN", "dotenv"):
                 self.assertNotIn(word, text)
 
+    def test_from_the_command_line(self):
+        """The script itself, with the real clock and the real writer, in a root of its own; off, so any weekday will do."""
+        box = Box(walk(3, 10, pd.Timestamp(MONDAY), seed=1, after=0), {**CONFIG, "enabled": False})
+        self.addCleanup(shutil.rmtree, box.root)
+        for folder in ("scripts", "regime_tester"):
+            shutil.copytree(os.path.join(REPO, folder), os.path.join(box.root, folder), dirs_exist_ok=True,
+                            ignore=lambda at_, names: [n for n in names if not n.endswith(".py")])
+        got = subprocess.run([sys.executable, "scripts/desk_run.py"], cwd=box.root, capture_output=True, text=True)
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (0, "DESK not started: flat, rule ALT_LS\n", ""))
+        self.assertEqual(box.key()["status_text"], "Flat: the desk is switched off in ops/desk.json.")
+        box.write("ops/desk.json", "{")
+        got = subprocess.run([sys.executable, "scripts/desk_run.py"], cwd=box.root, capture_output=True, text=True)
+        self.assertEqual((got.returncode, got.stdout[:11]), (2, "DESK-CONFIG"))
+
     def test_the_engine_writes_nothing(self):
         with open(dk.__file__, encoding="utf-8") as handle:
             tree = ast.parse(handle.read())
@@ -1146,7 +1257,8 @@ class NothingElse(unittest.TestCase):
         self.assertEqual(called & {"open", "a.write", "a.to_csv", "a.now", "a.utcnow", "a.today", "a.run", "a.dump"}, set())
 
     def test_no_dollar_size_anywhere(self):
-        for name in ("scripts/desk_run.py", "regime_tester/desk.py", "ops/desk.json", "tests/fixtures/desk_key.json", "tests/fixtures/ls2_key.json"):
+        for name in ("scripts/desk_run.py", "regime_tester/desk.py", "ops/desk.json", "tests/fixtures/desk_key.json",
+                     "tests/fixtures/ls2_key.json"):
             with open(os.path.join(REPO, name), encoding="utf-8") as handle:
                 self.assertNotRegex(handle.read(), r"\$\s?\d")
 
@@ -1155,7 +1267,8 @@ class NothingElse(unittest.TestCase):
 BOARD = {"history": {"periods": {  # the three figures of the board's history test as section 15 states them, weeks beside them
     "train": {"weeks": 38, "spread_mean": -0.0025, "spread_t": -0.22},
     "validation": {"weeks": 79, "spread_mean": 0.0019, "spread_t": 0.18},
-    "test": {"weeks": 49, "spread_mean": 0.0168279, "spread_t": 0.45, "spread_hit": 25 / 48, "best_week": 1.4235909, "spread_raw_mean": -0.0024156}}}}
+    "test": {"weeks": 49, "spread_mean": 0.0168279, "spread_t": 0.45, "spread_hit": 25 / 48, "best_week": 1.4235909,
+             "spread_raw_mean": -0.0024156}}}}
 SCORED = {"books": [{"id": "three", "periods": [{"name": "to Jun 2024", "weeks": 182, "mean_pct": 0.41, "t": 1.9},
                                                 {"name": "Jul 2024 to Dec 2025", "weeks": 79, "mean_pct": 0.28, "t": 1.1},
                                                 {"name": "2026", "weeks": 49, "mean_pct": 0.12, "t": 0.3}]}]}
@@ -1174,18 +1287,24 @@ def fixture_week(rule="ALT_LS", verdict=None, until="2026-12-25"):
         r_btc = btc[n] / btc[n - 1] - 1
         others = sum(paths[c][n] / paths[c][n - 1] - 1 - beta[c] * r_btc for c in ("AAA", "BBB"))
         paths["CCC"].append(paths["CCC"][-1] * (1 + 3 * mean - others + beta["CCC"] * r_btc))
-    got = bars({f"{c}USDT": v for c, v in paths.items()}, btc, pd.Timestamp("2026-12-21"), btc_funding=[0.0001, 0.0001, 0.0003, 0.0001],
-               funding={"AAAUSDT": [0.001, 0.001, 0.0010, 0.0012], "BBBUSDT": [-0.002, -0.002, -0.0020, -0.0030], "CCCUSDT": [0.0001] * 4})
+    got = bars({f"{c}USDT": v for c, v in paths.items()}, btc, pd.Timestamp("2026-12-21"),
+               btc_funding=[0.0001, 0.0001, 0.0003, 0.0001],
+               funding={"AAAUSDT": [0.001, 0.001, 0.0010, 0.0012], "BBBUSDT": [-0.002, -0.002, -0.0020, -0.0030],
+                        "CCCUSDT": [0.0001] * 4})
     why = {"AAA": "Up 71% against BTC in 30 days, strongest of 62.", "BBB": "Down 54% against BTC in 30 days, 2nd weakest of 62."}
     if rule != "ALT_LS":
-        why = {"AAA": "Ranked 1 by three rankings averaged.", "BBB": "Ranked 61 by three rankings averaged."}
-    place = lambda c, side, w, b, g: {"symbol": c, "contract": f"{c}USDT", "side": side, "reason": why[c], "weight_pct": w, "beta": b,  # noqa: E731
-                                      "gamma": g, "s": 0.05}
-    week = dk.Targets({"schema": 1, "week": "2026-12-21", "entry_date": "2026-12-22", "exit_date": "2026-12-29", "frozen_at": "2026-12-22T01:50:00Z",
+        why = {"AAA": "Highest by three rankings averaged.", "BBB": "2nd lowest by three rankings averaged."}
+
+    def place(c, side, w, b, g):
+        return {"symbol": c, "contract": f"{c}USDT", "side": side, "reason": why[c], "weight_pct": w, "beta": b, "gamma": g,
+                "s": 0.05}
+    week = dk.Targets({"schema": 1, "week": "2026-12-21", "entry_date": "2026-12-22", "exit_date": "2026-12-29",
+                       "frozen_at": "2026-12-22T01:50:00Z",
                        "epoch": 1, "rule": rule, "verdict": verdict, "config": dict(CONFIG), "listed": 3, "hedge_pct": -0.5,
                        "positions": [place("AAA", "long", 1.25, 1.2, 1.1), place("BBB", "short", -1.25, 0.8, 1.4)],
                        "dropped": [{"symbol": "DDD", "side": "long", "reason": "its 30-day volume is below the floor"}],
-                       "tradeable": {"AAAUSDT": {"beta": 1.2, "adv": 150e6}, "BBBUSDT": {"beta": 0.8, "adv": 20e6}, "CCCUSDT": {"beta": 1.0, "adv": 50e6}}})
+                       "tradeable": {"AAAUSDT": {"beta": 1.2, "adv": 150e6}, "BBBUSDT": {"beta": 0.8, "adv": 20e6},
+                                     "CCCUSDT": {"beta": 1.0, "adv": 50e6}}})
     return held(got, [week], until), got
 
 
@@ -1205,9 +1324,11 @@ def desk_cases():
     first = "2026-12-21"
     down = {"2027-01-07": 1.4, "2027-01-08": 1.25, "2027-01-09": 1.3}  # every short, three days in a row
     got = wiggle(flat(SIXTEEN, 260, "2026-06-01", {c: down for c in SIXTEEN[8:]}), "2027-01-06", seed=3)
-    got = changed(got, funding=lambda f: (f.__setitem__(slice(None), 0.0002), f.loc.__setitem__((pd.Timestamp("2026-12-30"), "N01USDT"), np.nan)),
+    got = changed(got, funding=lambda f: (f.__setitem__(slice(None), 0.0002),
+                                          f.loc.__setitem__((pd.Timestamp("2026-12-30"), "N01USDT"), np.nan)),
                   close=lambda f: f.loc.__setitem__((pd.Timestamp("2026-12-30"), "N12USDT"), np.nan))
-    weeks = [target(got, first, LONGS, SHORTS), target(got, shift(first, 7), LONGS[1:] + ["XYZ"], SHORTS), target(got, shift(first, 14), LONGS, SHORTS)]
+    weeks = [target(got, first, LONGS, SHORTS), target(got, shift(first, 7), LONGS[1:] + ["XYZ"], SHORTS),
+             target(got, shift(first, 14), LONGS, SHORTS)]
     page = lambda desk, now, rule="ALT_LS", verdict=None: dk.page(desk, got, now, rule, verdict, CONFIG, past)  # noqa: E731
     out["frozen"] = page(dk.Desk({first: weeks[0]}), at("2026-12-22", 1.85))
     desk = held(got, weeks[:1], "2026-12-29")
@@ -1215,7 +1336,8 @@ def desk_cases():
     out["running_with_next_list"] = page(desk, at("2026-12-29", 1.85))
     out["running_with_flags"] = page(held(got, None, "2026-12-31", desk=desk), at("2026-12-31", 6.6))
     out["missed"] = page(held(got, weeks[:1], "2026-12-31"), at("2026-12-31", 6.6))
-    out["flat"] = page(held(got, weeks[:1], "2026-12-31", idle=lambda day: "flat"), at("2026-12-31", 6.6), None, {"three": "FAIL", "funding": "FAIL"})
+    out["flat"] = page(held(got, weeks[:1], "2026-12-31", idle=lambda day: "flat"), at("2026-12-31", 6.6), None,
+                       {"three": "FAIL", "funding": "FAIL"})
     desk = held(got, weeks, "2027-01-10")
     out["stopped_leaving"] = page(desk, at("2027-01-10", 6.6))
     out["stopped"] = page(held(got, None, "2027-01-13", desk=desk), at("2027-01-13", 6.6))
@@ -1223,8 +1345,10 @@ def desk_cases():
     names, length = [f"N{i:02d}USDT" for i in range(4)], 140 + 7 * 27 + 12
     moves = np.random.default_rng(1).normal(0, 0.01, (length, 4))
     moves[140:, :2] += 0.006
-    steady = bars({c: 10 * np.cumprod(1 + moves[:, i]) for i, c in enumerate(names)}, np.full(length, 5e4), pd.Timestamp(shift(first, -140)), volume=2e8)
-    weeks = [target(steady, shift(first, 7 * n), ["N00", "N01"], ["N02", "N03"], rule="LS2_THREE", verdict="PASS") for n in range(27)]
+    steady = bars({c: 10 * np.cumprod(1 + moves[:, i]) for i, c in enumerate(names)}, np.full(length, 5e4),
+                  pd.Timestamp(shift(first, -140)), volume=2e8)
+    weeks = [target(steady, shift(first, 7 * n), ["N00", "N01"], ["N02", "N03"], rule="LS2_THREE", verdict="PASS")
+             for n in range(27)]
     end = shift(first, 7 * 26 + 5)
     out["running_confirmed"] = dk.page(held(steady, weeks, end), steady, at(end, 6.6), "LS2_THREE", three["PASS"], CONFIG, past)
     return out
@@ -1232,40 +1356,69 @@ def desk_cases():
 
 def ls2_cases():
     """One key per stage of the study, in the shape of the build spec's section 7. Every figure is invented."""
-    texts = ["t over all weeks is at least 3.6", "t over the weeks from July 2024 on is at least 2.0", "The mean of 2026 is above 0",
-             "The mean stays above 0 without the best 3 weeks, and without the best coin", "t of what BTC and the alts do not explain is at least 2.0"]
+    def texts(t, recent, year, weeks, coin, alpha):
+        return [f"t after costs of at least 3.6 over all weeks: {t:.2f}",
+                f"t after costs of at least 2 since July 2024: {recent:.2f}",
+                f"Mean above zero in 2026: {year:+.2f}% a week",
+                f"Mean above zero without the best 3 weeks: {weeks:+.2f}%, and without the "
+                f"best coin: {coin:+.2f}%", f"t of at least 2 for what BTC and the alts as a group do not explain: {alpha:.2f}"]
 
-    def book(id_, name, verdict, ok, mean, t, sd, split, periods):
-        return {"id": id_, "name": name, "verdict": verdict, "mean_pct": mean, "ci_pct": [round(mean - 2 * mean / t, 3), round(mean + 2 * mean / t, 3)], "t": t,
-                "sharpe": round(mean / sd * 52 ** 0.5, 2), "sd_pct": sd, "worst_week_pct": round(-4 * sd, 1), "cost_pct": -split["costs"],
+    def book(id_, name, verdict, ok, mean, t, sd, split, periods, rest):
+        return {"id": id_, "name": name, "verdict": verdict, "mean_pct": mean,
+                "ci_pct": [round(mean - 2 * mean / t, 3), round(mean + 2 * mean / t, 3)], "t": t,
+                "sharpe": round(mean / sd * 52 ** 0.5, 2), "sd_pct": sd, "worst_week_pct": round(-4 * sd, 1),
+                "cost_pct": -split["costs"],
                 "periods": [{"name": n, "weeks": w, "mean_pct": m, "t": x} for (n, w), (m, x) in zip(
                     (("to Jun 2024", 182), ("Jul 2024 to Dec 2025", 79), ("2026", 49)), periods)],
-                "conditions": [{"text": text, "ok": met} for text, met in zip(texts, ok)], "split": split, "quintiles_pct": [-0.45, -0.2, -0.05, 0.1, 0.25]}
+                "conditions": [{"text": text, "ok": met} for text, met in zip(texts(t, rest[0], periods[2][0], *rest[1:]), ok)],
+                "split": split, "quintiles_pct": [-0.45, -0.2, -0.05, 0.1, 0.25]}
 
     def split(long_group, long_pick, short_group, short_pick, btc, funding, costs):
         return dict(zip(dk.PARTS, (long_group, long_pick, short_group, short_pick, btc, funding, costs)))
-    three = {"PASS": ([True] * 5, 0.92, 4.4, 3.7, split(-0.3, 0.75, 0.3, 0.55, 0.02, -0.15, -0.25), ((1.0, 3.6), (0.85, 2.1), (0.74, 1.4))),
-             "NOT PROVEN": ([False, False, True, True, True], 0.34, 1.7, 3.6, split(-0.3, 0.4, 0.3, 0.4, 0.0, -0.21, -0.25), ((0.41, 1.5), (0.28, 0.7), (0.17, 0.3))),
-             "FAIL": ([False, False, False, False, False], -0.21, -1.1, 3.5, split(-0.3, 0.1, 0.3, 0.15, -0.01, -0.2, -0.25), ((0.05, 0.2), (-0.45, -1.2), (-0.79, -1.2)))}
-    funding = ([False, False, False, False, False], -0.12, -0.6, 3.4, split(-0.3, 0.0, 0.3, 0.0, 0.0, 0.13, -0.25), ((0.1, 0.4), (-0.38, -0.9), (-0.52, -0.8)))
+    three = {"PASS": ([True] * 5, 0.92, 4.4, 3.7, split(-0.3, 0.75, 0.3, 0.55, 0.02, -0.15, -0.25),
+                      ((1.0, 3.6), (0.85, 2.1), (0.74, 1.4)),
+                      (2.5, 0.81, 0.88, 4.1)),
+             "NOT PROVEN": ([False, False, True, True, True], 0.34, 1.7, 3.6, split(-0.3, 0.4, 0.3, 0.4, 0.0, -0.21, -0.25),
+                            ((0.41, 1.5), (0.28, 0.7), (0.17, 0.3)),
+                            (0.8, 0.21, 0.3, 2.1)),
+             "FAIL": ([False, False, False, False, False], -0.21, -1.1, 3.5, split(-0.3, 0.1, 0.3, 0.15, -0.01, -0.2, -0.25),
+                      ((0.05, 0.2), (-0.45, -1.2), (-0.79, -1.2)),
+                      (-1.7, -0.33, -0.25, -0.9))}
+    funding = ([False, False, False, False, False], -0.12, -0.6, 3.4, split(-0.3, 0.0, 0.3, 0.0, 0.0, 0.13, -0.25),
+               ((0.1, 0.4), (-0.38, -0.9), (-0.52, -0.8)),
+               (-1.2, -0.24, -0.16, -0.4))
     gates = [{"name": name, "ok": True, "detail": detail} for name, detail in (
-        ("Data", "812 contracts, 301 Mondays with 40 or more names"), ("Look-ahead", "20 Mondays, nothing changed"),
-        ("Placebo", "2,000 random books: 4.9% beyond 1.96, none beyond 3.6 after costs"), ("Planted edge", "+2.00 points where it has to be, 0.00 before and after"))]
-    empty = {"schema": 1, "as_of": "2026-12-20", "stage": "data", "data": {"done": 410, "total": 820}, "gates": [], "weeks": None, "first_week": None,
+        ("Data", "310 of 312 Mondays count, 812 contracts"),
+        ("Look-ahead", "20 random Mondays: nothing decided at the close depends on a later bar"),
+        ("Placebo", "2,000 random rankings: 4.9% beyond 1.96 before costs, none beyond 3.6 after them"),
+        ("Planted edge", "one point a name moves the weekly mean by +2.000 points, and by 0.000 when planted before or after"))]
+    empty = {"schema": 1, "as_of": "2026-12-20", "stage": "data", "data": {"done": 410, "total": 820}, "gates": [], "weeks": None,
+             "first_week": None,
              "last_week": None, "bar": 3.6, "held_by_desk": None, "books": [], "singles": []}
     full = {**empty, "as_of": "2026-12-28", "stage": "gates_passed", "data": {"done": 820, "total": 820}, "gates": gates}
-    out = {"data": empty, "gates_passed": full, "gates_failed": {**full, "stage": "gates_failed", "gates": [
-        *gates[:2], {"name": "Placebo", "ok": False, "detail": "11.2% of the random books are beyond 1.96, and at most 9% may be"}]}}
+    refused, unrun = "14 contracts are missing and not named in ls2_classes.json", "not run: the data gate failed"
+    out = {"data_not_started": {**empty, "data": {"done": None, "total": None}}, "data": empty,
+           "data_refused": {**empty, "data": full["data"], "gates": [{"name": "Data", "ok": False, "detail": refused}]},
+           "gates_passed": full,
+           "gates_failed": {**full, "stage": "gates_failed", "gates": [
+               *gates[:2],
+               {"name": "Placebo", "ok": False, "detail": "11.2% of the random rankings are beyond 1.96, and at most 9% may be"},
+               gates[3]]},
+           "gates_failed_on_data": {**full, "stage": "gates_failed", "gates": [
+               {"name": "Data", "ok": False, "detail": refused}, *({**one, "ok": None, "detail": unrun} for one in gates[1:])]}}
     for verdict, figures in three.items():
         out[f"scored_{verdict.lower().replace(' ', '_')}"] = {
-            **full, "stage": "scored", "weeks": 310, "first_week": "2021-01-04", "last_week": "2026-12-07", "held_by_desk": None if verdict == "FAIL" else "three",
+            **full, "stage": "scored", "weeks": 310, "first_week": "2021-01-04", "last_week": "2026-12-07",
+            "held_by_desk": None if verdict == "FAIL" else "three",
             "books": [book("three", "Three signals", verdict, *figures), book("funding", "Funding alone", "FAIL", *funding)],
-            "singles": [{"name": "Low volatility", "mean_pct": 0.31, "t": 1.4}, {"name": "Listing age", "mean_pct": 0.12, "t": 0.6}]}
+            "singles": [{"name": "Low volatility", "mean_pct": 0.31, "t": 1.4},
+                        {"name": "Listing age", "mean_pct": 0.12, "t": 0.6}]}
     return out
 
 
-ABOUT = ("Test data for the page and the alerts. Coins and prices are invented and no figure is a real result, except the three past means of the "
-         "first rule, which LS2_PREREG.md states. Written by tests/test_desk.py --fixtures; each entry of cases is one whole key.")
+ABOUT = ("Test data for the page and the alerts. Coins and prices are invented and no figure is a real result, except the three "
+         "past means of the first rule, which LS2_PREREG.md states. Written by tests/test_desk.py --fixtures; each entry of "
+         "cases is one whole key.")
 
 
 def fixture_files():
@@ -1275,23 +1428,31 @@ def fixture_files():
 N, S, B, L = "number", "text", "yes or no", "list"  # what a field of the shapes below may hold; None is allowed where "?" follows
 SPLIT = {part: "number?" for part in (*dk.PARTS, "total")}
 DESK = {
-    "schema": N, "as_of": "text?", "written_at": S, "status": S, "status_text": S, "epoch": N, "rule": "text?", "week": "text?", "entry_date": "text?",
+    "schema": N, "as_of": "text?", "written_at": S, "status": S, "status_text": S, "epoch": N, "rule": "text?", "week": "text?",
+    "entry_date": "text?",
     "exit_date": "text?", "label": "text?", "headline": "text?",
     "history": {"periods": [{"name": S, "weeks": "number?", "mean_pct": "number?", "t": "number?"}], "notes": [S]},
-    "book": {"index": "number?", "day_pct": "number?", "week_pct": "number?", "start_pct": "number?", "drawdown_pct": "number?", "brake_pct": "number?"},
+    "book": {"index": "number?", "day_pct": "number?", "week_pct": "number?", "start_pct": "number?", "drawdown_pct": "number?",
+             "brake_pct": "number?"},
     "exposure": {"long_pct": "number?", "short_pct": "number?", "btc_hedge_pct": "number?"}, "normal_week_pct": "number?",
-    "positions": [{"symbol": S, "side": S, "weight_pct": N, "entry": N, "mark": N, "mark_date": S, "moved_pct": N, "pnl_pct": N, "funding_bps_day": "number?",
+    "positions": [{"symbol": S, "side": S, "weight_pct": N, "entry": N, "mark": N, "mark_date": S, "moved_pct": N, "pnl_pct": N,
+                   "funding_bps_day": "number?",
                    "funding_estimated": B, "reason": S, "exit_text": S, "flags": [S]}],
-    "planned": {"for_close": "text?", "trades": [{"action": S, "symbol": S, "from_pct": N, "to_pct": N}], "dropped": [{"symbol": S, "reason": S}]},
+    "planned": {"for_close": "text?", "trades": [{"action": S, "symbol": S, "from_pct": N, "to_pct": N}],
+                "dropped": [{"symbol": S, "reason": S}]},
     "attribution": {"day": SPLIT, "week": SPLIT, "start": SPLIT}, "stress": [{"name": S, "who": "text?", "pct": N}],
     "live": {"weeks": N, "missed": N, "mean_pct": "number?", "mean_ex_best_pct": "number?", "t": "number?", "hit": "number?",
              "next_look": {"week": N, "bar": N}, "stopped": "text?"},
-    "alerts": {"week": "text?", "index_last_close": "number?", "peak_index": "number?", "legs": [{"symbol": S, "side": S, "weight_pct": N, "entry": N}]},
+    "alerts": {"week": "text?", "index_last_close": "number?", "peak_index": "number?",
+               "legs": [{"symbol": S, "side": S, "weight_pct": N, "entry": N}]},
     "nav": {"date": [S], "index": [N]}, "weeks": [{"week": S, "pct": "number?", "status": S}], "notes": [S]}
 LS2 = {
-    "schema": N, "as_of": S, "stage": S, "data": {"done": N, "total": N}, "gates": [{"name": S, "ok": B, "detail": S}], "weeks": "number?",
+    "schema": N, "as_of": S, "stage": S, "data": {"done": "number?", "total": "number?"},
+    "gates": [{"name": S, "ok": "yes or no?", "detail": S}],
+    "weeks": "number?",
     "first_week": "text?", "last_week": "text?", "bar": N, "held_by_desk": "text?",
-    "books": [{"id": S, "name": S, "verdict": S, "mean_pct": N, "ci_pct": [N], "t": N, "sharpe": N, "sd_pct": N, "worst_week_pct": N, "cost_pct": N,
+    "books": [{"id": S, "name": S, "verdict": S, "mean_pct": N, "ci_pct": [N], "t": N, "sharpe": N, "sd_pct": N,
+               "worst_week_pct": N, "cost_pct": N,
                "periods": [{"name": S, "weeks": N, "mean_pct": N, "t": N}], "conditions": [{"text": S, "ok": B}],
                "split": {part: N for part in dk.PARTS}, "quintiles_pct": [N]}],
     "singles": [{"name": S, "mean_pct": N, "t": N}]}
@@ -1304,8 +1465,11 @@ def misfits(got, want, at_=""):
             return [f"{at_}: {sorted(set(got) ^ set(want)) if isinstance(got, dict) else got}"]
         return [m for k in want for m in misfits(got[k], want[k], f"{at_}.{k}")]
     if isinstance(want, list):
-        return [m for n, v in enumerate(got) for m in misfits(v, want[0], f"{at_}[{n}]")] if isinstance(got, list) else [f"{at_}: {got}"]
-    kind = {N: lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v), S: lambda v: isinstance(v, str) and v != "",
+        if not isinstance(got, list):
+            return [f"{at_}: {got}"]
+        return [m for n, v in enumerate(got) for m in misfits(v, want[0], f"{at_}[{n}]")]
+    kind = {N: lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v),
+            S: lambda v: isinstance(v, str) and v != "",
             B: lambda v: isinstance(v, bool)}[want.rstrip("?")]
     return [] if kind(got) or (want.endswith("?") and got is None) else [f"{at_}: {got!r}"]
 
@@ -1339,11 +1503,14 @@ class Keys(unittest.TestCase):
         cases = self.files["desk_key.json"]["cases"]
         self.assertEqual(cases["frozen"]["planned"]["for_close"], "2026-12-22")
         both = cases["running_with_next_list"]
-        self.assertEqual((both["status"], both["planned"]["for_close"], both["planned"]["dropped"][0]["symbol"]), ("running", "2026-12-29", "XYZ"))
+        self.assertEqual((both["status"], both["planned"]["for_close"], both["planned"]["dropped"][0]["symbol"]),
+                         ("running", "2026-12-29", "XYZ"))
         flags = {p["symbol"]: p["flags"] for p in cases["running_with_flags"]["positions"] if p["flags"]}
-        self.assertEqual(flags, {"N01": ["funding missing on 1 day, charged at the median"], "N12": ["no close that day, the last one is carried"]})
+        self.assertEqual(flags, {"N01": ["funding missing on 1 day, charged at the median"],
+                                 "N12": ["no close that day, the last one is carried"]})
         self.assertTrue(next(p for p in cases["running_with_flags"]["positions"] if p["symbol"] == "N01")["funding_estimated"])
-        self.assertEqual((cases["stopped_leaving"]["live"]["stopped"], cases["stopped_leaving"]["planned"]["for_close"]), ("2027-01-09", "2027-01-10"))
+        self.assertEqual((cases["stopped_leaving"]["live"]["stopped"], cases["stopped_leaving"]["planned"]["for_close"]),
+                         ("2027-01-09", "2027-01-10"))
         self.assertEqual((cases["stopped"]["positions"], cases["stopped"]["planned"]["for_close"]), ([], None))
         self.assertGreater(cases["stopped"]["book"]["drawdown_pct"], 10)
 

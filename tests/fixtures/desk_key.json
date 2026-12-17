@@ -479,7 +479,7 @@
      "pnl_pct": 0.045255,
      "funding_bps_day": 12.0,
      "funding_estimated": false,
-     "reason": "Ranked 1 by three rankings averaged.",
+     "reason": "Highest by three rankings averaged.",
      "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
      "flags": []
     },
@@ -494,7 +494,7 @@
      "pnl_pct": -0.197313,
      "funding_bps_day": -30.0,
      "funding_estimated": false,
-     "reason": "Ranked 61 by three rankings averaged.",
+     "reason": "2nd lowest by three rankings averaged.",
      "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
      "flags": []
     }
@@ -678,7 +678,7 @@
      "pnl_pct": 0.045255,
      "funding_bps_day": 12.0,
      "funding_estimated": false,
-     "reason": "Ranked 1 by three rankings averaged.",
+     "reason": "Highest by three rankings averaged.",
      "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
      "flags": []
     },
@@ -693,7 +693,7 @@
      "pnl_pct": -0.197313,
      "funding_bps_day": -30.0,
      "funding_estimated": false,
-     "reason": "Ranked 61 by three rankings averaged.",
+     "reason": "2nd lowest by three rankings averaged.",
      "exit_text": "Tue 29 Dec close unless Monday's list keeps it",
      "flags": []
     }
@@ -3253,7 +3253,7 @@
      "pnl_pct": 0.035348,
      "funding_bps_day": 1.0,
      "funding_estimated": false,
-     "reason": "Ranked by three rankings averaged.",
+     "reason": "On the list of Mon 21 Jun.",
      "exit_text": "Tue 29 Jun close unless Monday's list keeps it",
      "flags": []
     },
@@ -3268,7 +3268,7 @@
      "pnl_pct": 0.032749,
      "funding_bps_day": 1.0,
      "funding_estimated": false,
-     "reason": "Ranked by three rankings averaged.",
+     "reason": "On the list of Mon 21 Jun.",
      "exit_text": "Tue 29 Jun close unless Monday's list keeps it",
      "flags": []
     },
@@ -3283,7 +3283,7 @@
      "pnl_pct": -0.043904,
      "funding_bps_day": 1.0,
      "funding_estimated": false,
-     "reason": "Ranked by three rankings averaged.",
+     "reason": "On the list of Mon 21 Jun.",
      "exit_text": "Tue 29 Jun close unless Monday's list keeps it",
      "flags": []
     },
@@ -3298,7 +3298,7 @@
      "pnl_pct": 0.000392,
      "funding_bps_day": 1.0,
      "funding_estimated": false,
-     "reason": "Ranked by three rankings averaged.",
+     "reason": "On the list of Mon 21 Jun.",
      "exit_text": "Tue 29 Jun close unless Monday's list keeps it",
      "flags": []
     }
