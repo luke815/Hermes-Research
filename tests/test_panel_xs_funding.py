@@ -585,6 +585,14 @@ class Producer(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "panel_xs_funding_filled.json unreadable"):
             self.run_main()
         self.assertEqual(self.urls, [])
+        # lost after a fill: started again from empty, the next note would hide it from the board
+        os.remove(pf.FUND_FILLED)
+        os.makedirs(os.path.join(self.root, "results"))
+        with open(os.path.join(self.root, "results", "2026-12-17_xs_funding.json"), "w") as fh:
+            json.dump({"written": {"AAAUSDT": {"days": 4, "first": "2026-11-10", "last": "2026-12-16"}}}, fh)
+        with self.assertRaisesRegex(SystemExit, "panel_xs_funding_filled.json is missing, but results/2026-12-17_xs_fund"):
+            self.run_main()
+        self.assertEqual((self.urls, os.path.exists(pf.FUND_FILLED)), ([], False))
 
 
 class Scheduled(unittest.TestCase):

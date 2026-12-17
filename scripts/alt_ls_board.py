@@ -173,11 +173,26 @@ def funding_per_day(fund, mode):
     return fund, f"xs daily sum of settlements as a fraction (median {med:.6f})"
 
 
+def filled_note_lost(path):
+    """Why FUND_FILLED (path) cannot just be absent, or '': a record of the funding job says it filled days up to
+    FUND_CUT_DATE, and each of them was noted there first."""
+    for rec in sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(path)), "results", "*_xs_funding.json"))):
+        try:
+            with open(rec) as fh:
+                written = json.load(fh).get("written") or {}
+            if any(str(got["first"]) <= FUND_CUT_DATE for got in written.values()):
+                return f"missing, but results/{os.path.basename(rec)} has days filled up to {FUND_CUT_DATE}"
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            continue
+    return ""
+
+
 def frozen_funding(fund, files):
     """(funding as it was on file at the 2026-12-17 decision, how many filled cells that hides, why not or None).
 
     files are the panel files load_xs read. Without FUND_FILLED nothing has been filled and fund is returned as it is;
-    one that cannot be read returns fund too, and the reason goes on the board: past weeks may then have moved."""
+    one that cannot be read, or was lost after a fill (filled_note_lost), returns fund too, and the reason goes on the
+    board: past weeks may then have moved."""
     try:
         with open(FUND_FILLED) as fh:
             filled = json.load(fh)
@@ -188,7 +203,8 @@ def frozen_funding(fund, files):
             if filled.get(name) and sym in fund.columns:
                 hidden[sym] = fund.index.isin(pd.to_datetime(filled[name]))
     except FileNotFoundError:
-        return fund, 0, None
+        lost = filled_note_lost(FUND_FILLED)
+        return fund, 0, f"ops/{os.path.basename(FUND_FILLED)} {lost}: past weeks may have moved" if lost else None
     except (OSError, ValueError, AttributeError, TypeError) as exc:
         why = f"ops/{os.path.basename(FUND_FILLED)} unreadable ({type(exc).__name__}): past weeks may have moved"
         return fund, 0, why

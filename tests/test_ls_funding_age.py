@@ -341,6 +341,15 @@ class BoardKey(unittest.TestCase):
             fh.write("{not json")
         broken, _ = self.run_board()
         self.assertIn("past weeks may have moved", broken["history"]["past_funding"]["error"])
+        # nor is one that is gone, once the job's record says it filled days the past weeks must not read
+        os.remove(board.FUND_FILLED)
+        self.assertIsNone(self.run_board()[0]["history"]["past_funding"]["error"])
+        for first, said in (("2026-12-18", False), ("2026-11-19", True)):
+            with open(os.path.join(self.tmp.name, "results", "2026-12-18_xs_funding.json"), "w") as fh:
+                json.dump({"written": {"N00USDT": {"days": 1, "first": first, "last": "2026-12-18"}}}, fh)
+            got = self.run_board()[0]["history"]["past_funding"]["error"]
+            self.assertEqual(got, "ops/filled.json missing, but results/2026-12-18_xs_funding.json has days filled up to "
+                                  "2026-12-17: past weeks may have moved" if said else None)
 
     def test_an_unstamped_reason_comes_before_fund_stale_and_stays_whole_in_recovers_detail(self):
         import recover  # tail() only: no step is run

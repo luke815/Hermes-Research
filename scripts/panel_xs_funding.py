@@ -56,7 +56,7 @@ Prints a line per refused or failed name, then one SUMMARY line, last.
 Exit 0: every name asked was written or is current. 75: waiting for panel_append, stopped early, or a call failed
 (run it again). 3: a guard refused a name's page, or its call failed on STUCK_AFTER runs in a row, in this run or an
 earlier one that no run has passed since (post the REFUSED lines; do not pull by hand). 1: data_guard refused the
-declaration, the record could not be written, or ops/panel_xs_funding_filled.json could not be read.
+declaration, the record could not be written, or ops/panel_xs_funding_filled.json could not be read or was lost.
 """
 
 import argparse
@@ -74,7 +74,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import append_panel_xs as ap  # noqa: E402  (also puts the box's user site on the path, for pandas)
 import data_guard  # noqa: E402
 import rate_budget  # noqa: E402
-from alt_ls_board import FUND_CUT_DATE, FUND_FILLED  # noqa: E402  (the board reads what this job filled)
+from alt_ls_board import FUND_CUT_DATE, FUND_FILLED, filled_note_lost  # noqa: E402  (the board reads what this job filled)
 from funding_sum import _hours  # noqa: E402  (the settlement interval from the prints, as A1 stored it)
 from rate_budget import BudgetStop  # noqa: E402
 from refill_panel_xs import append_done  # noqa: E402
@@ -288,11 +288,16 @@ def write_funding(path, sums, yesterday, filled):
 
 def load_filled():
     """{panel file name: the dates up to FUND_CUT_DATE this job filled}; {} before the first fill. A file that cannot be
-    read ends the run: writing on would lose which cells the board's past weeks must not read."""
+    read ends the run: writing on would lose which cells the board's past weeks must not read. So does one that is gone
+    although a record says it was begun: started again from empty, it would hide that."""
     try:
         with open(FUND_FILLED) as fh:
             return dict(json.load(fh))
     except FileNotFoundError:
+        lost = filled_note_lost(FUND_FILLED)
+        if lost:
+            raise SystemExit(f"panel_xs_funding: ops/panel_xs_funding_filled.json is {lost}; nothing asked or "
+                             "written") from None
         return {}
     except (OSError, ValueError, TypeError) as exc:
         raise SystemExit(f"panel_xs_funding: ops/panel_xs_funding_filled.json unreadable ({type(exc).__name__}), "
