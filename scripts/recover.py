@@ -599,14 +599,19 @@ def check_git(repair: bool) -> None:
             record(f"git:{name}", ok, f"{len(empty)} empty loose object(s); repair: {how}")
 
 
+def research_files(today: str) -> list:
+    """The research files a run on `today` may commit. repair_git.box_owned('research') must cover every one, or a
+    git repair refuses to reset over a recovery commit GitHub lacks (a test checks this)."""
+    # reports/heat_data.json is tracked and only the box can build it (the heat step): committed here, so the box
+    # copy never sits dirty and a later merge cannot be refused over it
+    return [f"results/{today}_recover.json", f"results/{today}_ls_board.json", "results/ls_ledger.csv",
+            f"results/{today}_risk_daily.json", "ops/daemons.default.json", "reports/heat_data.json"]
+
+
 def commit_research(label: str, pe: str | None) -> None:
     """Commit only the files this run wrote (ops/python_path is box state and is never committed)."""
     today = datetime.now(timezone.utc).date().isoformat()
-    # reports/heat_data.json is tracked and only the box can build it (the heat step): committed here, so the box
-    # copy never sits dirty and a later merge cannot be refused over it
-    mine = [f"results/{today}_recover.json", f"results/{today}_ls_board.json", "results/ls_ledger.csv",
-            f"results/{today}_risk_daily.json", "ops/daemons.default.json", "reports/heat_data.json"]
-    mine = [m for m in mine if (ROOT / m).exists()]
+    mine = [m for m in research_files(today) if (ROOT / m).exists()]
     if mine:
         git(ROOT, "add", "-f", "--", *mine)
         if git(ROOT, "diff", "--cached", "--name-only", "--", *mine).stdout.strip():
