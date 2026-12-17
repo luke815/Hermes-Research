@@ -1,0 +1,195 @@
+{
+ "job": "regime-daily-digest",
+ "written_utc": "2026-12-16T14:04:06Z",
+ "today": "2026-12-16",
+ "panel_end": "2026-12-14",
+ "panel_prev": "2026-12-13",
+ "age_days": 2,
+ "panel_rows": 2520,
+ "heat": -0.1,
+ "heat_raw": -0.09678595784061861,
+ "heat_prior": -0.13,
+ "heat_prev_bar": -0.1321,
+ "zone": "middle",
+ "zone_prior": "middle",
+ "zone_changed": false,
+ "hot_zone_start": 0.4,
+ "oos_zone": false,
+ "cycle_key_present": true,
+ "cycle_has_probabilities": false,
+ "cycle_as_of": "2026-11-16",
+ "forecast_reported": false,
+ "legs": {
+  "btc_ret_30": -0.6963,
+  "btc_vol_z90": 0.8959,
+  "btc_trend_stretch": -0.7321,
+  "eth_funding_z30": 0.1453
+ },
+ "legs_delta": {
+  "btc_ret_30": 0.0485,
+  "btc_vol_z90": -0.0189,
+  "btc_trend_stretch": 0.0178,
+  "eth_funding_z30": 0.0939
+ },
+ "top_lift": "btc_vol_z90",
+ "top_lift_value": 0.8959,
+ "top_drag": "btc_trend_stretch",
+ "top_drag_value": -0.7321,
+ "top_mover": "eth_funding_z30",
+ "top_mover_delta": 0.0939,
+ "dashboard_heat": -0.1,
+ "dashboard_zone": "middle",
+ "dashboard_panel_end": "2026-12-14",
+ "dashboard_note": "dashboard/data.json regime.score is the prior daily refresh, one bar behind the panel",
+ "open_setups": 0,
+ "setups_file": false,
+ "tested_last_day": "none",
+ "cells_scored": 59391,
+ "cells_testable": 811960,
+ "cells_since": "2026-10-31",
+ "counter_file": "results/sweeps/counter.json",
+ "daemons": {
+  "alive": 13,
+  "configured": 14,
+  "alive_names": [
+   "delisted_pull",
+   "funding_sum",
+   "high_low",
+   "laevitas_pull",
+   "liq_daily_sum",
+   "liq_history",
+   "listed_pull",
+   "live",
+   "market_backfill",
+   "okx_funding_sum",
+   "panel_append",
+   "scheduler",
+   "supervisor"
+  ],
+  "dead": [
+   {
+    "name": "sweep_xs",
+    "phase": "stopped",
+    "proc_alive": false,
+    "age_s": 367240,
+    "stale": true
+   }
+  ],
+  "disabled": [
+   "confirm",
+   "sweep",
+   "sweep_xs"
+  ],
+  "counted_at": "2026-12-16T14:04:06Z"
+ },
+ "runs": {
+  "completed_24h": 8,
+  "by_job": {
+   "regime-hourly": 6,
+   "regime-research": 1,
+   "regime-daily-refresh": 1
+  },
+  "other": {
+   "regime-hourly:failed": 5,
+   "regime-research:running": 1
+  },
+  "window_start": "2026-12-15T14:04:06Z",
+  "source": "/opt/data/cron/executions.db"
+ },
+ "confirmations": {
+  "file_rows": 316,
+  "file_verdicts": {
+   "void: scored on the pre-S7 scorer": 50,
+   "void": 265,
+   "rejected": 1
+  },
+  "attempted_24h": 0,
+  "passed_24h": 0,
+  "passed_ever": 0,
+  "latest_attempted_at": "2026-11-18T13:16:06Z",
+  "window_start": "2026-12-15T14:04:06Z",
+  "recent": []
+ },
+ "book_paper_return": -37.01,
+ "book_paper_since": "2026-11-05",
+ "book_as_of": "2026-11-05",
+ "book_lead": "Flat. Both legs closed by the 1.5 ATR stop on 2026-11-12.",
+ "dashboard_url": "https://luke815.github.io/Hermes-Dashboard-1/",
+ "dashboard_url_changed": false,
+ "generated_at": "2026-12-15T06:36:06Z",
+ "refresh_file_missing": true,
+ "provenance": {
+  "script": "scripts/write_daily_digest.py",
+  "script_blob": "a6abd0113073e7470b90c8fa1b88e2d20db1f5de",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/write_daily_digest.py"
+  ],
+  "commit": "a79a667ea3c2ade4398c6e7e165796ee0faa99db",
+  "written_at": "2026-12-16T14:04:07Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel.csv",
+    "kind": "file",
+    "bytes": 417551,
+    "mtime_ns": 1797316559128368427,
+    "sha256": "aa31356a4424a879dcac9b16b2ede7499727153db7c197d9a708f139eaafe207"
+   },
+   {
+    "path": "results/2026-12-15_regime-daily-digest.json",
+    "kind": "file",
+    "bytes": 5024,
+    "mtime_ns": 1797314484748243961,
+    "sha256": "4645d7464b87c23f0e5ec77d3b2941b998a4eef38ed9e27d45750a0d00d96fda"
+   },
+   {
+    "path": "dashboard/data.json",
+    "kind": "file",
+    "bytes": 3586742,
+    "mtime_ns": 1797317586967595102,
+    "sha256": "55cdf44e0628aa77407bc16fb68bea70bb649532ef4028063589a5413d6b7558"
+   },
+   {
+    "path": "results/sweeps/counter.json",
+    "kind": "file",
+    "bytes": 523,
+    "mtime_ns": 1797062562170915441,
+    "sha256": "50d87bbcdc57e95c6c99d7443f3911788c6847370c90addcb0809515e74bf939"
+   },
+   {
+    "path": "results/sweeps/confirmations.json",
+    "kind": "file",
+    "bytes": 272499,
+    "mtime_ns": 1795007766079985201,
+    "sha256": "b3745ef72c880fb93d4ab7134ee20fbf38c86b6a54bd948cbb3cb3d4cac2c33d"
+   },
+   {
+    "path": "ops/daemons.json",
+    "kind": "file",
+    "bytes": 1145,
+    "mtime_ns": 1796665084872401770,
+    "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
+   },
+   {
+    "path": "research/log.md",
+    "kind": "file",
+    "bytes": 420133,
+    "mtime_ns": 1797364986567293766,
+    "sha256": "53e3a88e51d44cb495ef6b8bf4144fbcb79c7c5b7915463113cf7296cdbdc265"
+   },
+   {
+    "path": "signals/ledger.csv",
+    "kind": "file",
+    "bytes": 62,
+    "mtime_ns": 1793118839628549820,
+    "sha256": "6215a78b7e902180ee6d825998759721a11d8ede412431c1f431a432020b28b0"
+   }
+  ],
+  "payload_sha256": "02f877c5b119b4145b0cb20a21b2259f64b4429e3680dc79c47490b52f766438"
+ }
+}

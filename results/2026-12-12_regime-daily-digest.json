@@ -1,0 +1,147 @@
+{
+ "job": "regime-daily-digest",
+ "written_utc": "2026-12-12T06:01:59Z",
+ "today": "2026-12-12",
+ "status": "FAIL",
+ "verify_panel": "FAIL panel_end=2026-12-09 today=2026-12-12 age=3d rows=2515 trailing_blank_cols=0 dupes=0 missing_days=0 reasons=age 3d > 2 WARN source_lag=basis_btc:2026-11-28,basis_eth:2026-11-28",
+ "heat_computed": false,
+ "stopped_before": "heat",
+ "panel_end": "2026-12-09",
+ "age_days": 3,
+ "cycle_key_present": true,
+ "cycle_has_probabilities": false,
+ "cycle_as_of": "2026-11-16",
+ "forecast_reported": false,
+ "open_setups": 0,
+ "tested_last_day": "none",
+ "cells_scored": 59391,
+ "cells_testable": 811960,
+ "cells_since": "2026-10-31",
+ "counter_file": "results/sweeps/counter.json",
+ "daemons": {
+  "alive": 14,
+  "configured": 14,
+  "alive_names": [
+   "delisted_pull",
+   "funding_sum",
+   "high_low",
+   "laevitas_pull",
+   "liq_daily_sum",
+   "liq_history",
+   "listed_pull",
+   "live",
+   "market_backfill",
+   "okx_funding_sum",
+   "panel_append",
+   "scheduler",
+   "supervisor",
+   "sweep_xs"
+  ],
+  "dead": [],
+  "disabled": [
+   "confirm",
+   "sweep"
+  ],
+  "counted_at": "2026-12-12T06:01:59Z"
+ },
+ "runs": {
+  "completed_24h": 27,
+  "by_job": {
+   "regime-daily-refresh": 1,
+   "regime-hourly": 24,
+   "regime-research": 2
+  },
+  "other": {},
+  "window_start": "2026-12-11T06:01:59Z",
+  "source": "/opt/data/cron/executions.db"
+ },
+ "confirmations": {
+  "file_rows": 316,
+  "file_verdicts": {
+   "void: scored on the pre-S7 scorer": 50,
+   "void": 265,
+   "rejected": 1
+  },
+  "attempted_24h": 0,
+  "passed_24h": 0,
+  "passed_ever": 0,
+  "latest_attempted_at": "2026-11-18T13:16:06Z",
+  "window_start": "2026-12-11T06:01:59Z"
+ },
+ "book_paper_return": -37.01,
+ "book_paper_since": "2026-11-05",
+ "book_as_of": "2026-11-05",
+ "book_lead": "Flat. Both legs closed by the 1.5 ATR stop on 2026-11-12.",
+ "dashboard_url": "https://luke815.github.io/Hermes-Dashboard-1/",
+ "dashboard_url_changed": false,
+ "dashboard_generated_at": "2026-12-12T00:52:55Z",
+ "dashboard_panel_end": "2026-12-09",
+ "refresh_file_missing": true,
+ "provenance": {
+  "script": "scripts/record_daily_digest.py",
+  "script_blob": "8fe420190de70a9060de4b1e4d70f66e572c46b7",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/record_daily_digest.py"
+  ],
+  "commit": "b221e89cf459515a262e6151b5294ce41fd121cb",
+  "written_at": "2026-12-12T06:01:59Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "results/2026-12-12_verify_panel.txt",
+    "kind": "file",
+    "bytes": 182,
+    "mtime_ns": 1797055319463173827,
+    "sha256": "638698d0ac0e35527093133fdedadcac86058cc28f49cff4a4e1845e1060464b"
+   },
+   {
+    "path": "dashboard/data.json",
+    "kind": "file",
+    "bytes": 3581464,
+    "mtime_ns": 1797037718431084081,
+    "sha256": "0c1c1ca2e48fbe5c756c76c632acfb520b8156c28be85bc072127fbd4ec70383"
+   },
+   {
+    "path": "results/sweeps/counter.json",
+    "kind": "file",
+    "bytes": 523,
+    "mtime_ns": 1797055302143671446,
+    "sha256": "50d87bbcdc57e95c6c99d7443f3911788c6847370c90addcb0809515e74bf939"
+   },
+   {
+    "path": "results/sweeps/confirmations.json",
+    "kind": "file",
+    "bytes": 272499,
+    "mtime_ns": 1795007766079985201,
+    "sha256": "b3745ef72c880fb93d4ab7134ee20fbf38c86b6a54bd948cbb3cb3d4cac2c33d"
+   },
+   {
+    "path": "ops/daemons.json",
+    "kind": "file",
+    "bytes": 1145,
+    "mtime_ns": 1796665084872401770,
+    "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
+   },
+   {
+    "path": "research/log.md",
+    "kind": "file",
+    "bytes": 418409,
+    "mtime_ns": 1797019764171623528,
+    "sha256": "239c78e11936b634a82cda60c7587dac80bb4a748ae3e2e773b8adcf63bf4371"
+   },
+   {
+    "path": "signals/ledger.csv",
+    "kind": "file",
+    "bytes": 62,
+    "mtime_ns": 1793118839628549820,
+    "sha256": "6215a78b7e902180ee6d825998759721a11d8ede412431c1f431a432020b28b0"
+   }
+  ],
+  "payload_sha256": "14a6dbccee435fb150265b6c7647891c820cdfe1b2d85a133b7c6ca56f18b9f6"
+ }
+}

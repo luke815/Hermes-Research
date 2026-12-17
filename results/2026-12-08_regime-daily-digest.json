@@ -1,0 +1,226 @@
+{
+ "job": "regime-daily-digest",
+ "written_utc": "2026-12-08T06:03:29Z",
+ "today": "2026-12-08",
+ "status": "FAIL",
+ "verify_panel": "FAIL panel_end=2026-11-28 today=2026-12-08 age=10d rows=2504 trailing_blank_cols=0 dupes=0 missing_days=0 reasons=age 10d > 2",
+ "heat_computed": false,
+ "stopped_before": "heat",
+ "panel_end": "2026-11-28",
+ "age_days": 10,
+ "cycle_key_present": true,
+ "cycle_has_probabilities": false,
+ "cycle_as_of": "2026-11-16",
+ "forecast_reported": false,
+ "open_setups": 0,
+ "tested_last_day": "none",
+ "cells_scored": 59391,
+ "cells_testable": 811960,
+ "cells_since": "2026-10-31",
+ "counter_file": "results/sweeps/counter.json",
+ "daemons": {
+  "alive": 0,
+  "configured": 14,
+  "alive_names": [],
+  "dead": [
+   {
+    "name": "market_backfill",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 42188,
+    "stale": true
+   },
+   {
+    "name": "supervisor",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 42205,
+    "stale": true
+   },
+   {
+    "name": "listed_pull",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 42238,
+    "stale": true
+   },
+   {
+    "name": "laevitas_pull",
+    "phase": "working",
+    "proc_alive": false,
+    "age_s": 42229,
+    "stale": true
+   },
+   {
+    "name": "live",
+    "phase": "working",
+    "proc_alive": false,
+    "age_s": 42189,
+    "stale": true
+   },
+   {
+    "name": "sweep_xs",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 42188,
+    "stale": true
+   },
+   {
+    "name": "funding_sum",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 42169,
+    "stale": true
+   },
+   {
+    "name": "high_low",
+    "phase": "working",
+    "proc_alive": false,
+    "age_s": 42201,
+    "stale": true
+   },
+   {
+    "name": "liq_daily_sum",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 42182,
+    "stale": true
+   },
+   {
+    "name": "scheduler",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 42212,
+    "stale": true
+   },
+   {
+    "name": "okx_funding_sum",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 42438,
+    "stale": true
+   },
+   {
+    "name": "liq_history",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 42198,
+    "stale": true
+   },
+   {
+    "name": "delisted_pull",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 741162,
+    "stale": true
+   }
+  ],
+  "disabled": [
+   "confirm",
+   "sweep"
+  ],
+  "counted_at": "2026-12-08T06:03:29Z"
+ },
+ "runs": {
+  "completed_24h": 16,
+  "by_job": {
+   "regime-hourly": 15,
+   "regime-daily-refresh": 1
+  },
+  "other": {
+   "regime-hourly:failed": 7,
+   "regime-monthly-retest:failed": 1
+  },
+  "window_start": "2026-12-07T06:03:29Z",
+  "source": "/opt/data/cron/executions.db"
+ },
+ "confirmations": {
+  "file_rows": 316,
+  "file_verdicts": {
+   "void: scored on the pre-S7 scorer": 50,
+   "void": 265,
+   "rejected": 1
+  },
+  "attempted_24h": 0,
+  "passed_24h": 0,
+  "passed_ever": 0,
+  "latest_attempted_at": "2026-11-18T13:16:06Z",
+  "window_start": "2026-12-07T06:03:29Z"
+ },
+ "book_paper_return": -37.01,
+ "book_paper_since": "2026-11-05",
+ "book_as_of": "2026-11-05",
+ "book_lead": "Flat. Both legs closed by the 1.5 ATR stop on 2026-11-12.",
+ "dashboard_url": "https://luke815.github.io/Hermes-Dashboard-1/",
+ "dashboard_url_changed": false,
+ "dashboard_generated_at": "2026-11-29T10:03:06Z",
+ "dashboard_panel_end": "2026-11-28",
+ "refresh_file_missing": true,
+ "provenance": {
+  "script": "scripts/record_daily_digest.py",
+  "script_blob": "8fe420190de70a9060de4b1e4d70f66e572c46b7",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/.venv/bin/python3",
+   "scripts/record_daily_digest.py"
+  ],
+  "commit": "d1fc560638b435a51bfaf587ad4f05593827283a",
+  "written_at": "2026-12-08T06:03:29Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "results/2026-12-08_verify_panel.txt",
+    "kind": "file",
+    "bytes": 126,
+    "mtime_ns": 1796709805265265097,
+    "sha256": "942a53856767f36e9c293337fedfaa548d10f280c538d3f3a931349c3828deef"
+   },
+   {
+    "path": "dashboard/data.json",
+    "kind": "file",
+    "bytes": 3549529,
+    "mtime_ns": 1795966323543513853,
+    "sha256": "d3dfbe25536e464f5ac10b409cbcb6a554fb518b355703bbcd7518a7dcc7ce6e"
+   },
+   {
+    "path": "results/sweeps/counter.json",
+    "kind": "file",
+    "bytes": 523,
+    "mtime_ns": 1796667619433010588,
+    "sha256": "50d87bbcdc57e95c6c99d7443f3911788c6847370c90addcb0809515e74bf939"
+   },
+   {
+    "path": "results/sweeps/confirmations.json",
+    "kind": "file",
+    "bytes": 272499,
+    "mtime_ns": 1795007766079985201,
+    "sha256": "b3745ef72c880fb93d4ab7134ee20fbf38c86b6a54bd948cbb3cb3d4cac2c33d"
+   },
+   {
+    "path": "ops/daemons.json",
+    "kind": "file",
+    "bytes": 1145,
+    "mtime_ns": 1796665084872401770,
+    "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
+   },
+   {
+    "path": "research/log.md",
+    "kind": "file",
+    "bytes": 417535,
+    "mtime_ns": 1795968563699558823,
+    "sha256": "80c422ebfa8075305a8338a0eab9f848dfb33a9fd133679ea7a57bd05ba84f35"
+   },
+   {
+    "path": "signals/ledger.csv",
+    "kind": "file",
+    "bytes": 62,
+    "mtime_ns": 1793118839628549820,
+    "sha256": "6215a78b7e902180ee6d825998759721a11d8ede412431c1f431a432020b28b0"
+   }
+  ],
+  "payload_sha256": "a9faf44eee81f3eb6237f4b0012da60e922101deb6cd74c32e5253be3f4b49cb"
+ }
+}
