@@ -1,8 +1,13 @@
 """Combine Coinalyze positioning data with Laevitas basis into one daily panel.
 
 Writes data/panel.csv: one row per day, factors for BTC, ETH, and an alt basket.
-The basis is the mean across venues for the 90-day tenor, which is what the
-research notes settled on after dropping the noisy 12.5 and 15 thresholds.
+The basis is Laevitas futures_annualized_basis at the 90-day tenor, the mean
+across the venues that reported that day (rows keyed by exchange name). The
+same files also hold rows keyed by tenor ('7', '30', ... '365') for
+2026-11-05..11-28: the OI-weighted tenor curve, a different quantity the
+retired MCP job saved under the basis stem. Those rows never enter the mean.
+scripts/laevitas_refresh.py writes venue rows, those days restated among them,
+to data/raw/basis_<asset>_v.json, which wins a day an older file also has.
 """
 
 import json
@@ -47,15 +52,38 @@ def load_coinalyze(blob: str, field: str) -> pd.DataFrame:
     return pd.concat(frames).groupby(level=0).last().sort_index()
 
 
+def venue_mean(row: dict) -> float | None:
+    """The mean across venues of one basis row, or None when the row is not venue-shaped.
+
+    A venue row's numeric keys are all exchange names (BINANCE, OKX, ...); a venue
+    with no value that day is left out. A row with any other numeric key, such as
+    the tenor curve's '7' .. '365', is not this quantity and gives None.
+    """
+    values = {k: v for k, v in row.items()
+              if k != "date" and isinstance(v, (int, float)) and not isinstance(v, bool)}
+    if not values or not all(str(k).isalpha() for k in values):
+        return None
+    return sum(values.values()) / len(values)
+
+
+def basis_files(raw: Path, token: str) -> list:
+    """Every basis_<token>*.json, with laevitas_refresh's basis_<token>_v.json last.
+
+    The loader keeps the last row it reads for a date, so the producer's row wins
+    a day an older file also has.
+    """
+    return sorted(raw.glob(f"basis_{token.lower()}*.json"), key=lambda p: (p.stem.endswith("_v"), p.name))
+
+
 def load_basis(token: str) -> pd.Series:
     rows = []
-    for path in sorted(RAW.glob(f"basis_{token.lower()}*.json")):
+    for path in basis_files(RAW, token):
         rows.extend(json.loads(path.read_text()))
     by_date = {}
     for row in rows:
-        venues = [v for k, v in row.items() if k != "date" and isinstance(v, (int, float))]
-        if venues:
-            by_date[row["date"]] = sum(venues) / len(venues)
+        value = venue_mean(row)
+        if value is not None:
+            by_date[row["date"]] = value
     series = pd.Series(by_date, dtype=float).sort_index()
     series.index = pd.to_datetime(series.index, unit="ms", utc=True)
     return series.rename(f"basis_{token.lower()}")

@@ -22,8 +22,9 @@ HORIZON = 10
 MAX_AGE = 2
 # Columns regime_tester/panel.py builds from the pullers recover --refresh runs, and the ones heat reads. A blank on
 # the last row in one of them is a puller that stopped: a FAIL, and a catch-up can fill it. Any other column blank on
-# the last row (basis_btc and basis_eth since 2026-11-28, which have no committed producer) is a source lag: reported
-# with its last valid date as a WARN, never filled, never a FAIL reason. As a FAIL it blocked heat every hour.
+# the last row (basis_btc and basis_eth when scripts/laevitas_refresh.py has not extended them: from 2026-11-28 until
+# that producer landed, or after its guard refused the vendor's rows) is a source lag: reported with its last valid
+# date as a WARN, never filled, never a FAIL reason. As a FAIL it blocked heat every hour.
 REQUIRED = ("btc_price", "eth_price", "btc_funding", "eth_funding", "alt_price", "alt_funding", "oi_spread",
             "btc_oi_share")
 COINALYZE_STALE = 30 * 60  # seconds: a 'behind' status this old is not a refresh still at work

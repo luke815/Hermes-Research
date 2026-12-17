@@ -5,11 +5,17 @@ A day is the last row that names it, never an average of the duplicates, and a
 row with no numeric value for the measure is a gap rather than a zero. Sub-daily
 rows collapse to the UTC date.
 
-A series the store does not carry is absent, not invented. The tenor basis curve
-is one of those: the archive holds seven days of it, which is below every
-minimum history in the library, so no measure is built from it. SOL is not in
-the store at all. The put-call ratio and the 25-delta butterfly are served by
-Laevitas and are not yet pulled, so both stay out until the backfill lands.
+A series the store does not carry is absent, not invented. The OI-weighted tenor
+basis curve is one of those: data/raw holds only 2026-11-05..11-28 of it, as rows
+keyed by tenor under the basis stem, which venue_mean skips (its full history is
+in data/laevitas/market). It would be a series of its own, never merged into
+basis_<asset>. SOL is not in the store at all. The put-call ratio and the
+25-delta butterfly are served by Laevitas and are not yet pulled, so both stay
+out until the backfill lands.
+
+scripts/laevitas_refresh.py extends basis, OI-weighted funding and realized vol
+into <stem>_v.json files. They are read last, so on a day an older file also
+has, the producer's row is the one kept.
 """
 
 import json
@@ -59,7 +65,8 @@ DERIVATIVES_META = {
 
 def _rows(pattern):
     rows = []
-    for path in sorted(RAW.glob(pattern)):
+    # a <stem>_v.json, laevitas_refresh's daily file, goes last so its row wins a shared day in daily()
+    for path in sorted(RAW.glob(pattern), key=lambda p: (p.stem.endswith("_v"), p.name)):
         # The *_p* and *_t* files are hourly windows of the same series. Reading
         # them into the daily merge counts one day many times.
         if re.search(r"_[pt]\d+$", path.stem):
