@@ -187,7 +187,11 @@ Lines to read:
   faster would make the long/short board and the internals read the day as a partial refresh. While it runs, breadth
   and universe counts fall as names that had not traded for months drop out; that is the repair, not a market move.
 - `HELD`: the exchange and the panel do not agree; the name stays live. `FLAT`: trading per the exchange, no volume for
-  3 days. `RELISTED`: a new contract under a delisted symbol; it is not joined to the old file, the owner decides.
+  3 days.
+- `RELISTED`: the symbol names a new contract now, a coin listed again or a stock under a dead coin's ticker. The old one
+  is retired at its last trade, also when its row was still live, and the new one is not added: the owner decides. If the
+  line says that days of the new one are in the old file, post it: the boards read data/panel_xs by file, so those days
+  read as the old coin's until the file is repaired.
 - `ENDS-SOON`: a live name with a settlement date set by the exchange.
 Perps on stocks, indices, FX and commodities are not added; data/binance_listings.csv has every USDT perp with its type,
 listing date and status. The files before a change are in data/universe_history/. Do not run build_universe_csv.py to
@@ -235,5 +239,7 @@ so it does not slow another pull. Any run may be stopped; the next one goes on w
   changed; the next hour tries again.
 - `WAITING panel_xs_long: a request failed for ...`: asked again next hour. The same name for days needs a look.
 Before any study reads the store: `sh scripts/py scripts/check_panel_long.py` (no network, about 10 seconds), or
-`require()` from it in the study. Exit 1 and FAIL lines: do not run the study; post them. A jump that is real goes into
-its ACCEPTED table with the reason, through a pull request. The first full store will likely need a few.
+`require()` from it in the study. Exit 1 and FAIL lines: do not run the study; post them. A jump, or a file that starts
+long after the listing date, that is real goes into its ACCEPTED table with the reason, through a pull request. The
+first full store will likely need a few. Its column crypto is 1 for coins. A dead coin whose ticker a stock has now is a
+life of its own with kind unknown and crypto 1; a WARN line names the ones whose type is a guess.

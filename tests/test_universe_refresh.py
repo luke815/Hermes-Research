@@ -227,6 +227,80 @@ class Retire(Base):
         self.assertFalse((n >= 0.8 * n.rolling(8).median().shift(1)).iloc[-1])
 
 
+class Relisted(Base):
+    """A new contract under the symbol of a row that is still live: in the backlog, held, or after refused runs."""
+
+    def joined(self, symbol, old_last, flat_to, listed, price=95.0):
+        """The old contract's bars, flat ones after its end, and the new contract's from its listing day on."""
+        self.name(symbol, traded_to=old_last, flat_to=flat_to, onboard=listed)
+        path = ap.path_for(symbol)
+        frame = pd.read_csv(path)
+        new = [{"date": d, "close": price, "volume_base": 5.0, "volume_usd": 10.0} for d in days(listed, YESTERDAY)]
+        pd.concat([frame, pd.DataFrame(new)]).to_csv(path, index=False)
+
+    def test_the_old_contract_is_retired_before_the_new_one_is_joined_to_its_file(self):
+        self.name("RELUSDT", traded_to="2026-12-10", flat_to="2026-12-14", onboard="2026-12-15")
+        self.name("SOONUSDT", traded_to="2026-12-10", flat_to=YESTERDAY, status="PENDING_TRADING", onboard="2026-12-17")
+        self.name("STOCKUSDT", traded_to="2026-12-10", flat_to=YESTERDAY, kind="TRADIFI_PERPETUAL", under="EQUITY",
+                  onboard="2026-12-17")
+        self.write()
+        code, text = self.go()
+        self.assertEqual(code, 0, text)
+        for symbol in ("RELUSDT", "SOONUSDT", "STOCKUSDT"):
+            row = self.table()[("binance", symbol)]
+            self.assertEqual((row["delisted"], row["delisting_date"], row["delisted_basis"]),
+                             ("1", "2026-12-10", "relisted"))
+        self.assertEqual(ap.live_names(), ["ADAUSDT", "BTCUSDT", "ETHUSDT", "SOLUSDT"])  # panel_append leaves the file alone
+        self.assertIn("RELUSDT: a new contract listed 2026-12-15, the old one last traded 2026-12-10", text)
+        self.assertIn("STOCKUSDT: a new EQUITY contract listed 2026-12-17, the old one last traded 2026-12-10", text)
+        code, text = self.go()  # and it stays held, by name, on every later run
+        self.assertEqual(self.table()[("binance", "RELUSDT")]["delisted"], "1")
+        self.assertIn("RELISTED universe_refresh: RELUSDT: a new contract listed 2026-12-15, the old one ended 2026-12-10", text)
+
+    def test_a_contract_already_in_the_old_file_is_found_and_counted(self):
+        self.joined("LATEUSDT", "2026-12-01", "2026-12-14", "2026-12-15")
+        self.joined("UNITUSDT", "2026-12-14", None, "2026-12-15")  # a new price unit the next day, as BNXUSDT in 2023
+        self.write()
+        code, text = self.go()
+        self.assertEqual(code, 0, text)
+        self.assertEqual([self.table()[("binance", s)]["delisting_date"] for s in ("LATEUSDT", "UNITUSDT")],
+                         ["2026-12-01", "2026-12-14"])
+        self.assertIn("LATEUSDT: a new contract listed 2026-12-15, the old one last traded 2026-12-01; 2 days of the new one "
+                      "are in its file", text)
+
+    def test_it_leaves_at_once_however_long_the_backlog(self):
+        for i in range(25):
+            self.name(f"OLD{i:02d}USDT", traded_to="2026-09-01", flat_to=YESTERDAY, status="SETTLING", settle="2026-09-01")
+        self.name("RELUSDT", traded_to="2026-10-10", flat_to=YESTERDAY, onboard="2026-12-17")
+        self.write()
+        code, text = self.go()
+        self.assertEqual((code, len(self.written[0][1]["retired"])), (0, 20), text)
+        self.assertIn("RELUSDT", self.written[0][1]["retired"])
+
+    def test_a_moved_listing_date_retires_no_coin_that_traded_through_it(self):
+        self.name("MOVEDUSDT", onboard="2026-12-10")
+        self.name("TODAYUSDT", onboard="2026-12-17")
+        self.name("OLDJOINUSDT", first="2022-10-06", onboard="2026-09-20", traded_to="2026-09-10")
+        frame = pd.read_csv(ap.path_for("OLDJOINUSDT"))
+        more = [{"date": d, "close": 9.0, "volume_base": 5.0, "volume_usd": 10.0} for d in days("2026-09-20", YESTERDAY)]
+        pd.concat([frame, pd.DataFrame(more)]).to_csv(ap.path_for("OLDJOINUSDT"), index=False)
+        self.write()
+        code, text = self.go()
+        self.assertEqual(code, 0, text)
+        self.assertEqual({self.table()[("binance", s)]["delisted"] for s in ("MOVEDUSDT", "TODAYUSDT", "OLDJOINUSDT")}, {"0"})
+        self.assertIn("MOVEDUSDT: the exchange now lists it since 2026-12-10, but it traded through that day", text)
+        self.assertNotIn("OLDJOINUSDT", text)  # joined long before this script ran; data/panel_xs stays as it is
+
+    def test_many_new_listing_dates_at_once_are_refused(self):
+        for i in range(ur.MAX_FRESH + 1):
+            self.name(f"R{i:02d}USDT", traded_to="2026-10-10", flat_to=YESTERDAY, onboard="2026-12-17")
+        self.write()
+        before = self.bytes()
+        code, text = self.go()
+        self.assertEqual((code, self.bytes()), (3, before), text)
+        self.assertIn("11 names would be retired", text)
+
+
 class Refuse(Base):
     def refused(self, text, code, before):
         self.assertEqual(code, 3, text)
@@ -256,7 +330,24 @@ class Refuse(Base):
     def test_a_short_listing_retires_nobody(self):
         for i in range(6):  # they traded yesterday, but the answer does not carry them
             self.name(f"N{i}USDT", listed=False)
-        self.assertIn("lacks 6 live names that traded in the last 3 days", self.check())
+        self.assertIn("lacks 6 live names that traded in the last 3 days the panel has, to 2026-12-16", self.check())
+
+    def test_a_short_listing_is_seen_with_a_panel_that_is_behind(self):
+        # panel_append down for days, as in December 2026: no live name has traded in the last 3 calendar days
+        for i in range(6):
+            self.name(f"N{i}USDT", listed=False)
+        for row in self.rows:
+            self.panel_file(row["symbol"], "2026-12-05")
+        self.assertIn("lacks 6 live names that traded in the last 3 days the panel has, to 2026-12-05", self.check())
+
+    def test_a_name_whose_own_file_stopped_long_ago_does_not_refuse_the_run(self):
+        for i in range(6):  # gone from the exchange with no flat bar to show for it: held, as before
+            self.name(f"N{i}USDT", listed=False, traded_to="2026-10-01")
+            self.name(f"LIVE{i}USDT")  # most files are current, so the six are behind on their own
+        self.write()
+        code, text = self.go()
+        self.assertEqual(code, 0, text)
+        self.assertIn("6 held", text)
 
     def test_btc_missing(self):
         self.listed = [row for row in self.listed if row["symbol"] != "BTCUSDT"] + [perp("AAVEUSDT")]

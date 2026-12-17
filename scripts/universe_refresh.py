@@ -15,13 +15,21 @@ A name is retired (delisted 1) only when two things agree:
   - no bar traded since: data/panel_xs has zero-volume rows after the settlement day (3 of them for a name gone from
     the listing), or, when the file does not reach that far, Binance's own klines say so (at most MAX_CALLS calls).
 Its delisting date is the last day it traded, which is not the date of its last flat bar. Anything else stays live and
-is named: 'held' with the reason. A name that is TRADING is never retired, whatever the panel says.
+is named: 'held' with the reason. A contract that is TRADING is never retired, whatever the panel says.
+
+A symbol can be TRADING while the contract in our file is dead: Binance lists a new contract under an old symbol, also a
+stock under a dead coin's. When the row is still live then (in the backlog, held, or after refused runs), panel_append
+would join the two in one file. So a live row is also retired, at the old contract's last trade, when the exchange's
+listing date is later than that trade, at most RELIST_DAYS days ago, and the trading did break off in between: a day
+without volume, or a close PRICE_BREAK times away. A listing date that moved without such a break is named, not acted on.
+These leave at once, before the backlog.
 
 The run writes nothing and prints one REFUSED line (exit 3) when
   - the listing is not a full answer: wrong shape, a server clock more than a day off, under MIN_TRADING trading perps,
-    BTCUSDT or ETHUSDT not trading, or more than MAX_ABSENT live names missing from it that traded in the last 3 days;
-  - more than MAX_FRESH names would be retired that settled in the last FRESH_DAYS days. After checking the names in
-    the record, `--allow-retire N` with that exact number lets one run do it;
+    BTCUSDT or ETHUSDT not trading, or more than MAX_ABSENT live names missing from it that traded in the last 3 days
+    the panel has (counted from the day most files end on, so a panel that is behind still shows a short listing);
+  - more than MAX_FRESH names would be retired that settled in the last FRESH_DAYS days or whose symbol names a new
+    contract. After checking the names in the record, `--allow-retire N` with that exact number lets one run do it;
   - more than MAX_ADD names would be added.
 A source that fails or comes back short therefore changes nothing.
 
@@ -38,8 +46,9 @@ not added: the boards are crypto only, their filter is a fixed list of tickers, 
 in data/binance_listings.csv with every other perp.
 
 A delisted name that trades again: the same contract (listed before its delisting date) goes back to live, a wrong
-retirement put right. A new contract under an old symbol is held and named, never joined to the old one's file: the
-owner decides.
+retirement put right. A new contract under an old symbol is named on every run (RELISTED) and not added: the owner
+decides. One listed and traded before the first run that could see it has left its first day or days in the old file;
+the line says how many. data/panel_xs is not edited here.
 
 Writes data/universe.csv and data/binance_span.csv (the Binance rows only; the other venues' rows are kept as read),
 a copy of both as they were in data/universe_history/ on a day names change, data/binance_listings.csv (every USDT
@@ -55,6 +64,7 @@ import csv
 import json
 import os
 import re
+import statistics
 import sys
 from datetime import date, datetime, timedelta, timezone
 
@@ -68,15 +78,18 @@ import rate_budget  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
+from regime_tester.panel_long import PRICE_BREAK  # noqa: E402
+
 URL = "https://fapi.binance.com/fapi/v1/exchangeInfo"
 SPAN = os.path.join(ROOT, "data", "binance_span.csv")
 LISTINGS = os.path.join(ROOT, "data", "binance_listings.csv")
 HISTORY = os.path.join(ROOT, "data", "universe_history")
 
 MIN_TRADING = 300  # USDT perps trading; 776 on 2026-12-17. Fewer is not a full answer
-MAX_ABSENT = 3  # live names the listing may lack although they traded in the last 3 days
+MAX_ABSENT = 3  # live names the listing may lack although they traded in the last 3 days the panel has
 MAX_FRESH = 10  # names one run may retire that settled in the last FRESH_DAYS days; the most in one day so far is 6
 FRESH_DAYS = 14
+RELIST_DAYS = 60  # how far back a new contract under a live row's symbol is looked for: to before the freeze of 2026-11-02
 BATCH = 20  # names that may leave in one run, fresh and backlog together
 MAX_ADD = 60
 MAX_CALLS = 30  # kline calls to confirm names whose panel file does not reach past the settlement day
@@ -97,6 +110,10 @@ class Refused(Exception):
 
 def _day(ms):
     return datetime.fromtimestamp(int(ms) / 1000, timezone.utc).strftime("%Y-%m-%d")
+
+
+def _new(seen):
+    return f"a new {'' if seen['underlying_type'] in ('', 'COIN') else seen['underlying_type'] + ' '}contract"
 
 
 def _shift(day, days):
@@ -149,14 +166,16 @@ def fetch_listing(getter, now):
 
 
 # ---------------------------------------------------------------- what the panel saw
-def panel_facts(path):
-    """{last_row, last_trade, flat} from one panel file: flat is the dates after last_trade with a zero-volume row.
+def panel_facts(path, listed=""):
+    """{last_row, last_trade, flat, before} from one panel file: flat is the dates after last_trade with a zero-volume row.
 
-    None when there is no file, no date or volume column, or it cannot be parsed. A row with no volume at all (an
-    old funding-only row) is neither a trade nor proof of none.
+    before is there when the file has trades from before the day `listed`, which no contract listed on that day made:
+    {last: the latest of them, next: the first trade from `listed` on or "", days: traded days from then on, jump: how
+    many times apart the closes of last and next are}. None when there is no file, no date or volume column, or it
+    cannot be parsed. A row with no volume at all (an old funding-only row) is neither a trade nor proof of none.
     """
     try:
-        frame = pd.read_csv(path, usecols=lambda c: c in ("date", "volume_usd", "volume_base"))
+        frame = pd.read_csv(path, usecols=lambda c: c in ("date", "close", "volume_usd", "volume_base"))
     except (OSError, ValueError):
         return None
     if "date" not in frame.columns or not len(frame):
@@ -169,7 +188,15 @@ def panel_facts(path):
     days = frame["date"].astype(str).str.slice(0, 10)
     traded = days[vol > 0]
     last = traded.max() if len(traded) else ""
-    return {"last_row": days.max(), "last_trade": last, "flat": sorted(days[(vol == 0) & (days > last)])}
+    out = {"last_row": days.max(), "last_trade": last, "flat": sorted(days[(vol == 0) & (days > last)]), "before": None}
+    old, new = traded[traded < listed], traded[traded >= listed]
+    if listed and len(old):
+        jump = 1.0
+        if len(new) and "close" in frame.columns:
+            a, b = (float(frame["close"][days == day].iloc[-1]) for day in (old.max(), new.min()))
+            jump = max(a / b, b / a) if a > 0 and b > 0 else 1.0
+        out["before"] = {"last": old.max(), "next": new.min() if len(new) else "", "days": new.nunique(), "jump": jump}
+    return out
 
 
 def ask_klines(symbol, settled, yesterday, getter):
@@ -196,29 +223,48 @@ def decide(rows, listing, yesterday, getter, facts_of=None):
     rows are the universe's Binance rows, one per symbol. Returns ended {symbol: how}, added, revived, held
     {symbol: why}, flat (trading, but no volume for FLAT_ROWS days), waiting and the rest the summary names.
     """
-    facts_of = facts_of or (lambda symbol: panel_facts(ap.path_for(symbol)))
+    facts_of = facts_of or (lambda symbol, listed: panel_facts(ap.path_for(symbol), listed))
     out = {"ended": {}, "added": {}, "revived": {}, "held": {}, "relisted": {}, "flat": {}, "settling": {},
            "waiting": {}, "not_coin": [], "pending": [], "ends_soon": {}, "absent_trading": [], "calls": 0,
            "stopped": None}
-    recent = _shift(yesterday, -2)
+    since = _shift(yesterday, -RELIST_DAYS)
+    listed = {s: seen["onboard_date"] for s, seen in listing.items() if seen["onboard_date"] > since}
+    known = {symbol: facts_of(symbol, listed.get(symbol, "")) for symbol, row in rows.items() if row["delisted"] != "1"}
+    # the day most live files end on: yesterday, or earlier while panel_append is behind
+    ends = [facts["last_row"] for facts in known.values() if facts]
+    out["panel_to"] = front = min(yesterday, statistics.median_low(ends)) if ends else yesterday
+    recent = _shift(front, -2)
     for symbol, row in rows.items():
         seen = listing.get(symbol)
         if row["delisted"] == "1":
             if seen and seen["status"] == "TRADING":
                 gone = row.get("delisting_date") or row["last_bar"]
                 if seen["onboard_date"] > gone:
-                    out["relisted"][symbol] = f"a new contract listed {seen['onboard_date']}, the old one ended {gone}"
+                    out["relisted"][symbol] = f"{_new(seen)} listed {seen['onboard_date']}, the old one ended {gone}"
                 else:
                     out["revived"][symbol] = f"trading since {seen['onboard_date']}, was marked delisted {gone}"
             continue
+        facts = known[symbol]
+        before = facts and facts["before"]
+        if before:
+            stop = (date.fromisoformat(before["next"] or _shift(front, 1)) - date.fromisoformat(before["last"])).days - 1
+            if stop > 0 or before["jump"] >= PRICE_BREAK:
+                out["ended"][symbol] = {"last": before["last"], "settled": None, "by": "panel", "basis": "relisted",
+                                        "flat_rows": len(facts["flat"])}
+                out["relisted"][symbol] = (f"{_new(seen)} listed {seen['onboard_date']}, the old one last traded "
+                                           f"{before['last']}" + (f"; {before['days']} days of the new one are in its file"
+                                                                  if before["days"] else ""))
+                continue
+            if seen["status"] == "TRADING":
+                out["held"][symbol] = (f"the exchange now lists it since {seen['onboard_date']}, but it traded through that "
+                                       "day: the same contract as far as the panel shows")
+                continue
         if seen and seen["status"] == "TRADING":
             if seen["settle_date"]:
                 out["ends_soon"][symbol] = seen["settle_date"]
-            facts = facts_of(symbol)
             if facts and len(facts["flat"]) >= FLAT_ROWS:
                 out["flat"][symbol] = f"trading per the exchange, no volume since {facts['last_trade'] or 'the first row'}"
             continue
-        facts = facts_of(symbol)
         if seen is None:
             if facts is None:
                 out["held"][symbol] = "not in the listing, and no panel file to confirm it ended"
@@ -276,21 +322,23 @@ def guard(found, yesterday, allow_retire=None):
     """Refused when the answer looks short or a run would change more names than one day can explain."""
     absent = found["absent_trading"]
     if len(absent) > MAX_ABSENT:
-        raise Refused(f"the listing lacks {len(absent)} live names that traded in the last 3 days "
-                      f"({' '.join(sorted(absent)[:5])}...), {MAX_ABSENT} allowed: a short answer")
+        raise Refused(f"the listing lacks {len(absent)} live names that traded in the last 3 days the panel has, to "
+                      f"{found['panel_to']} ({' '.join(sorted(absent)[:5])}...), {MAX_ABSENT} allowed: a short answer")
     for symbol in absent:
-        found["held"][symbol] = "not in the listing, but it traded in the last 3 days"
+        found["held"][symbol] = f"not in the listing, but it traded in the last 3 days the panel has, to {found['panel_to']}"
     fresh = fresh_names(found, yesterday)
     if len(fresh) > MAX_FRESH and allow_retire != len(fresh):
-        raise Refused(f"{len(fresh)} names would be retired that stopped trading in the last {FRESH_DAYS} days "
+        raise Refused(f"{len(fresh)} names would be retired that stopped in the last {FRESH_DAYS} days or were listed anew "
                       f"({' '.join(fresh[:5])}...), {MAX_FRESH} allowed; after checking them, --allow-retire {len(fresh)}")
     if len(found["added"]) > MAX_ADD:
         raise Refused(f"{len(found['added'])} names would be added, {MAX_ADD} allowed")
 
 
 def fresh_names(found, yesterday):
+    """The names that ended lately, and the ones whose symbol has a new contract: each day they stay joins a day of it."""
     cut = _shift(yesterday, -FRESH_DAYS)
-    return sorted((s for s, how in found["ended"].items() if how["last"] > cut), key=lambda s: found["ended"][s]["last"])
+    return sorted((s for s, how in found["ended"].items() if how["last"] > cut or how["basis"] == "relisted"),
+                  key=lambda s: found["ended"][s]["last"])
 
 
 def batch(found, yesterday, size=BATCH):
