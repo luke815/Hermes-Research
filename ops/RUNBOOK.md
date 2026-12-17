@@ -22,9 +22,10 @@ launcher, from the repo root: `sh scripts/py scripts/<name>.py [args]`. Never py
     sh scripts/py scripts/recover.py --check     # read only: repos behind, disk, keys present, registry, daemons, panel
     sh scripts/py scripts/recover.py             # repair: merge GitHub, restart, refresh, rebuild, push
 Each step prints one OK or FAIL line; the last line is SUMMARY. Post those lines; do not paraphrase them.
-Exit 0 means the panel is at most two days old and both repos pushed. The record results/<date>_recover.json names
-the run's interpreter, the jobs' interpreter and its tier, and how the run reached pandas (PYTHONPATH set or not,
-PYTHONUSERBASE, HOME, user site), and is committed again with the push results once both pushes succeed.
+Exit 0 means the panel is at most two days old, both repos pushed and no code arrived at the push. The record
+results/<date>_recover.json names the run's interpreter, the jobs' interpreter and its tier, and how the run reached
+pandas (PYTHONPATH set or not, PYTHONUSERBASE, HOME, user site), and is committed again with the push results once
+both pushes succeed.
 
 ## What the steps fix, and what they cannot
 - Daemons dead: procmgr supervise restarts everything in ops/daemons.json. A daemon whose Python code changed since
@@ -51,10 +52,20 @@ PYTHONUSERBASE, HOME, user site), and is committed again with the push results o
   that is not retried, because the same rows come back. Report that line to the owner; do not pull by hand. It never
   rewrites a saved day: a line '<stem>: kept the saved row on N overlap days the vendor now reports differently' is a
   vendor revision it did not take, and a 'restated' or 'filled' line names days it wrote that held another quantity
-  or nothing. Both are history changes: post them to the owner. results/<date>_l10_refresh.json lists every day.
+  or nothing. Both are history changes: post them to the owner. results/<date>_l10_refresh.json lists every day;
+  recover commits it with its own record.
 - GitHub behind or ahead: merged, never reset or forced. A conflict is aborted and reported, except on
   dashboard/data.json, where the box's freshly built copy wins.
-- Push rejected: the repo is merged with GitHub once and pushed again.
+- Code merged at the start: a running process keeps the code it started with. When the first sync brings Python
+  (scripts/*.py, regime_tester/*.py, recover.py itself included), it prints 'relaunch: merged <old>..<new> with
+  code changes to N files; re-launching recover.py on <new>' and starts again on the merged code, once, holding
+  its lock throughout. The new start line is 'recover all relaunched ...', its steps follow 'OK   relaunch', and
+  the SUMMARY says relaunched=<old>..<new>. 'FAIL relaunch ... does not start' means the merged recover.py
+  cannot start: the run went on with the old code; post the line to the owner.
+- Push rejected: the repo is merged with GitHub once and pushed again. If that merge brought Python, the line is
+  'FAIL code_after_push N commits with daemon code arrived during this run (<files>); daemons run <version>; run
+  recover.py again', the SUMMARY says code_after_push=N and the exit is 1. Nothing was restarted onto that
+  code: run `sh scripts/py scripts/recover.py` once more; it restarts the daemons onto it and rebuilds with it.
 - It cannot fix: a missing key (GITHUB_TOKEN, COINALYZE_API_KEY, LAEVITAS_API_KEY in /opt/data/.env), a full disk,
   a vendor outage, or a box with no interpreter that imports pandas. The keys, disk and interpreter lines say which;
   tell the owner and stop.
