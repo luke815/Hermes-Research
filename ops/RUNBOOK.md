@@ -249,14 +249,18 @@ Format and allowed commands: inbox/README.md. Jobs and their lines: ops/cron/reg
 - "refused: ... signed with key <id>, which is not GitHub's key on file": GitHub changed its signing key. Nothing on the
   box is wrong; the key in scripts/github_signature.py is replaced by a pull request.
 - "interrupted": the box restarted or the process was killed. Nothing is repeated. outbox/<id>.md names the command that
-  was cut off; check what it left behind, then the owner side opens a new item.
+  was cut off; check what it left behind, then the owner side opens a new item. When only the worker was killed (out of
+  memory), its command runs on: the line comes when that has ended or its time is up, and no other item starts before.
 - "the answer is not on GitHub yet": the job ended and its answer is safe in ops/inbox_state/<id>/final.md. Each pass
   tries again. If it lasts, recover.py's push step says why GitHub refuses.
 - "not started yet, its claim cannot be put on GitHub": nothing starts before outbox/<id>.md with 'status: running' is on
   main. A recover at work or a GitHub that refuses the push delays the item; each pass tries again until it expires.
 - "its file was changed after the item was taken": ids are used once. The answer on GitHub is the one to the first version.
+- "not run: outbox/<id>.md was on GitHub before this box took the item": someone put a file there by hand, and an id with
+  an answer is never run. The owner side opens a new item with a new id.
 - An outbox/<id>.md edited or committed on the box would stop every merge of main. recover.py and the inbox put it back to
-  GitHub's copy first and keep what it said in ops/inbox_state/strays/; the sync:research line names it.
+  GitHub's copy first and keep what it said in ops/inbox_state/strays/; the sync:research line names it. The same happens
+  to an inbox/<id>.md drafted or edited on the box, once GitHub's main has another one under that name.
 - ops/inbox_state/ is the record of what was taken. Do not delete from it. An item whose record is gone is still not run
   twice, because its claim was on main before it started, but one that was cut off then cannot say how far it got.
 - ops/logs/inbox.log has the workers' errors. recover.lock is held for a few seconds around each fetch and push, 40 seconds
@@ -297,12 +301,16 @@ Lines to read:
 - `RETIRED`, `ADDED`: what changed. The backlog of the freeze (about 139 names) leaves 20 a day, for about a week:
   faster would make the long/short board and the internals read the day as a partial refresh. While it runs, breadth
   and universe counts fall as names that had not traded for months drop out; that is the repair, not a market move.
-- `HELD`: the exchange and the panel do not agree; the name stays live. `FLAT`: trading per the exchange, no volume for
-  3 days.
+- `HELD`: the exchange and the panel do not agree; the name stays live. Also a name whose listing date moved while our file
+  only lacks rows before it and Binance's klines show no break. `FLAT`: trading per the exchange, no volume for 3 days.
 - `RELISTED`: the symbol names a new contract now, a coin listed again or a stock under a dead coin's ticker. The old one
   is retired at its last trade, also when its row was still live, and the new one is not added: the owner decides. If the
   line says that days of the new one are in the old file, post it: the boards read data/panel_xs by file, so those days
   read as the old coin's until the file is repaired.
+- The health check posts `universe_refresh: <SYMBOL> relisted since <date>: <what>` once for each of these that needs the
+  owner (ops/universe_relisted.json): a coin that is not live until the owner decides, or any symbol with days of the new
+  contract in its old file. Post it unedited and change nothing by hand. The decision goes into DECIDED in
+  scripts/universe_refresh.py through a pull request; the line is cleared after the next 04:10 run.
 - `ENDS-SOON`: a live name with a settlement date set by the exchange.
 Perps on stocks, indices, FX and commodities are not added; data/binance_listings.csv has every USDT perp with its type,
 listing date and status. The files before a change are in data/universe_history/. Do not run build_universe_csv.py to
@@ -346,7 +354,10 @@ The long/short board reads funding only when the reading is at most 3 days old (
 next week's basket on; past weeks in the ledger and in the history keep the reading they had. For that the job notes
 every cell it fills up to 2026-12-17 in ops/panel_xs_funding_filled.json (box-local) and the board leaves those cells
 out of the past weeks (`history.past_funding` in its key says how many, and an `error` there means past weeks may have
-moved: post it). Never delete or edit that file. The board's
+moved: post it). Never delete or edit that file. If it is lost although a results/<day>_xs_funding.json says that days up
+to 2026-12-17 were filled, the board says so in that `error`, and the job stops at once (`panel_xs_funding_filled.json is
+missing`, nothing asked or written) instead of starting it again from empty: put the file back from a backup, or post the
+line and leave it to the owner. The board's
 `FUND-STALE ls_board` line says how many names had none on the day and which decile names were left unfiltered.
 
 ## The long history store
@@ -362,11 +373,15 @@ so it does not slow another pull. Any run may be stopped; the next one goes on w
 - `REFUSED panel_xs_long <SYMBOL>: <reason>` (exit 3): the name's closes differ from data/panel_xs, or an archive file
   is not what its name says. Its file is in data/panel_xs_long/refused/, not in the store. Post the line unedited. Do
   not copy the file back by hand. `--redo SYMBOL` fetches the name again from nothing.
+  Every run exits 3 while a name stands refused, the ones that go on with the round included, and the health check posts
+  `panel_xs_long: <SYMBOL> refused since <date>: <reason>` once for each (ops/panel_xs_long_refused.json; do not edit it).
 - `REFUSED panel_xs_long <day>: no new listing: ...`: the archive's or the exchange's listing came back short. Nothing
-  changed; the next hour tries again.
+  changed; the next hour tries again. The health check calls it `round refused`, as it does for a disk under 2 GB free.
 - `WAITING panel_xs_long: a request failed for ...`: asked again next hour. The same name for days needs a look.
 Before any study reads the store: `sh scripts/py scripts/check_panel_long.py` (no network, about 10 seconds), or
 `require()` from it in the study. Exit 1 and FAIL lines: do not run the study; post them. A jump, or a file that starts
 long after the listing date, that is real goes into its ACCEPTED table with the reason, through a pull request. The
 first full store will likely need a few. Its column crypto is 1 for coins. A dead coin whose ticker a stock has now is a
-life of its own with kind unknown and crypto 1; a WARN line names the ones whose type is a guess.
+life of its own with kind unknown and crypto 1; a WARN line names the ones whose type is a guess. The last days of a
+contract that ended this month come from the archive's daily files, in the round after its end, and their funding once the
+month is over; until then a WARN line says so, and neither is a failure.
