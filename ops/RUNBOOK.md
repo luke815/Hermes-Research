@@ -34,6 +34,12 @@ PYTHONUSERBASE, HOME, user site), and is committed again with the push results o
   restarted (every process killed at once), a DEAD line names each daemon a pass found not running (boot=previous:
   it died with the box), and START/STOP lines say who started or stopped what. `python3 scripts/box_report.py --only
   box` prints them with the box's uptime, memory and OOM counters.
+- A daemon's pidfile and lock disagree: procmgr status prints lock (own, pidfile_stale, orphan, free, held) and
+  holder_pid. pidfile_stale (the daemon runs under another pid, e.g. after two starts at once) is repaired by the next
+  supervise pass, which logs "PIDFILE <name> <old> -> <new> by=<who>". orphan shows as "blocked [<name>] (<name> lock
+  held by pid P '<command>', not its daemon; not started, not killed)": nothing restarts that daemon until the holder
+  exits, and nothing kills the holder. Post the line with `python3 scripts/box_report.py --only daemons` and
+  `ps -o pid,ppid,lstart,args -p P`; the owner decides whether P is stopped. Do not kill it by hand.
 - Panel stale: the committed pullers fetch only the missing days. refresh_coinalyze.py paces itself against the
   vendor, waits for its own lock, and exits 75 with a SUMMARY line naming what is still behind; that is a FAIL line.
   A pull still stopped after its last retry is a FAIL line too, whatever its exit code; it never reads OK.

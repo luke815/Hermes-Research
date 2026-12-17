@@ -162,6 +162,28 @@ class Wrappers(unittest.TestCase):
                     self.fake_py(first)
                     self.assertEqual(self.run_script(SUPERVISE, shell), (0, first))
 
+    def test_supervise_posts_a_blocked_daemon_and_a_repaired_pidfile(self):
+        # 2026-12-17: two daemons read dead by pidfile while their locks were held; the line now says which (both
+        # clauses only when non-empty, after the old fields, so the dead list and the quiet case read as before)
+        state = self.repo / "ops" / "supervise_last_post"
+        routine = "supervise: checked 14, dead [], started [], skipped disabled ['sweep_xs']"
+        blocked = (routine + ", blocked ['liq_history'] (liq_history lock held by pid 4242 'python3 -c x', not its "
+                   "daemon; not started, not killed)\n")
+        repaired = routine + ", pidfile repaired ['liq_history'] (liq_history 612 -> 604)\n"
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                (self.repo / "ops").mkdir(exist_ok=True)
+                state.unlink(missing_ok=True)
+                self.fake_py(blocked)
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, blocked))
+                self.assertEqual(state.read_text().splitlines()[1], "dead [], blocked ['liq_history']")
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, ""))  # still blocked: once in six hours
+                self.fake_py(routine + "\n")
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, ""))
+                self.fake_py(repaired)
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, repaired))
+                self.assertEqual(state.read_text().splitlines()[1], "dead [], pidfile repaired ['liq_history']")
+
     def test_supervise_posts_when_its_record_cannot_be_written(self):
         # no ops/ folder here: every pass that found something is posted, and nothing goes to stderr
         env = dict(os.environ, HERMES_REPO=str(self.repo))

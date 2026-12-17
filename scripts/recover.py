@@ -462,8 +462,16 @@ def supervise() -> None:
         except Exception:  # noqa: BLE001
             continue
     alive = [r.get("name") for r in rows if r.get("alive")]
-    dead = [r.get("name") for r in rows if not r.get("alive") and not r.get("disabled")]
-    record("daemons", not dead, f"{len(alive)} alive; dead: {dead or 'none'}", alive=alive, dead=dead)
+    # blocked: the lock is held by a process that is not the daemon (procmgr lock 'orphan'), so supervise cannot start
+    # it and kills nothing; dead: nothing holds it. On 2026-12-17 status said dead while supervise saw the lock held.
+    blocked = [r for r in rows if r.get("lock") == "orphan" and not r.get("disabled")]
+    dead = [r.get("name") for r in rows if not r.get("alive") and not r.get("disabled") and r not in blocked]
+    detail = f"{len(alive)} alive; dead: {dead or 'none'}"
+    if blocked:
+        detail += "; blocked: " + "; ".join(r.get("holder_note") or f"{r.get('name')} lock held by pid "
+                                            f"{r.get('holder_pid')}" for r in blocked) + " (not started, not killed)"
+    record("daemons", not dead and not blocked, detail, alive=alive, dead=dead,
+           blocked={r.get("name"): {"pid": r.get("holder_pid"), "cmd": r.get("holder_cmd")} for r in blocked})
     # a long-running daemon keeps the code it started with until restarted, so after a merge restart every one that
     # started on an older commit: the supervisor and the scheduler always (they import procmgr and hourly_health once),
     # the others when their code changed since their start (code_changed)
