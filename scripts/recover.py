@@ -408,10 +408,95 @@ def settle_conflicts(repo: Path, keep_local: tuple = ()) -> bool:
     return True
 
 
+def code_like(path: str) -> bool:
+    return path.endswith((".py", ".sh")) or path == "scripts/py"
+
+
+def tree(repo: Path, commit: str, paths: list) -> dict:
+    """{path: (mode, blob)} of those paths in a commit; a path it does not have is not in it."""
+    r = git(repo, "ls-tree", "-z", "--full-tree", commit, "--", *paths, extra_env={"GIT_LITERAL_PATHSPECS": "1"})
+    rows = (rec.partition("\t") for rec in r.stdout.split("\0") if rec)
+    return {path: (meta.split()[0], meta.split()[2]) for meta, _, path in rows}
+
+
+def put_back_same(repo: Path, skip: tuple = ()) -> list:
+    """Before a merge: every tracked file edited here into what origin/main has goes back to HEAD's copy. Returns
+    [(path, its bytes or None, its file mode, its index entry or None)], for redo_edits.
+
+    Git refuses a merge over an edited file also when the merge would write the very same bytes. On 2026-12-17 three
+    files on the box held edits that a pull request was to bring word for word: from its merge on, no merged code would
+    have reached the box. Nothing is lost by this, because the merge brings the same content a moment later, and only
+    under these conditions, or the file is left alone like any other edit:
+      - only GitHub changed the file since the two sides parted. With a commit of it here as well, the merged file
+        would be a third one
+      - the file as it lies here, and what is staged of it, are each HEAD's or origin/main's. A third version that was
+        staged, or a file mode that neither side has, would be gone
+      - a file deleted here goes back too when origin/main has deleted it. One that origin/main deletes and that holds
+        an edit here stays
+    Not looked at: a symbolic link, an open merge, an untracked file."""
+    if git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
+        return []
+    base = git(repo, "merge-base", "HEAD", "origin/main").stdout.strip()
+    r = git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no", "--ignore-submodules=all")
+    edited = [rec[3:] for rec in r.stdout.split("\0") if rec and "U" not in rec[:2] and rec[3:] not in {*skip, *BOX_LOCAL}]
+    if not base or not edited:
+        return []
+    head, main, old = (tree(repo, commit, edited) for commit in ("HEAD", "origin/main", base))
+    literal = {"GIT_LITERAL_PATHSPECS": "1"}
+    modes = git(repo, "config", "--bool", "core.fileMode").stdout.strip() != "false"  # else git looks at no file's mode
+    out = []
+    for path in edited:
+        full, mine, theirs = repo / path, head.get(path), main.get(path)
+        if mine != old.get(path) or theirs == mine or full.is_symlink() or full.is_dir():
+            continue
+        listed = git(repo, "ls-files", "-s", "-z", "--", path, extra_env=literal).stdout.split("\0")[0].split()
+        staged, here, data, mode = (listed[0], listed[1]) if listed else None, None, None, 0
+        if full.is_file():
+            blob = git(repo, "hash-object", "--", path).stdout.strip()
+            data, mode = full.read_bytes(), full.stat().st_mode
+            here = (("100755" if mode & 0o100 else "100644") if modes or not (staged or mine) else (staged or mine)[0], blob)
+
+        def kept(entry, mine=mine, theirs=theirs) -> bool:
+            """Nothing of this version is lost once the file is origin/main's."""
+            if entry in (mine, theirs):
+                return True
+            return bool(entry and theirs and entry[1] == theirs[1] and entry[0] in (theirs[0], mine[0] if mine else ""))
+        # edited on disk into main's copy (a mode that only main changed aside), or only staged as it
+        if not kept(here) or not kept(staged) or (here == mine and staged == mine):
+            continue
+        if mine:
+            done = git(repo, "checkout", "-q", "HEAD", "--", path, extra_env=literal).returncode == 0
+        else:  # staged as a new file, and origin/main has it
+            done = git(repo, "rm", "-q", "--cached", "-f", "--", path, extra_env=literal).returncode == 0
+            if done:
+                full.unlink(missing_ok=True)
+        if done:
+            out.append((path, data, mode, staged))
+    return out
+
+
+def redo_edits(repo: Path, put_back: list) -> None:
+    """The merge did not come about: every file of put_back_same as it was, on disk and in the index, so the box goes on
+    running what it ran."""
+    for path, data, mode, staged in put_back:
+        full = repo / path
+        if data is None:
+            full.unlink(missing_ok=True)
+        else:
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_bytes(data)
+            full.chmod(mode & 0o7777)
+        if staged:
+            git(repo, "update-index", "--add", "--cacheinfo", f"{staged[0]},{staged[1]},{path}")
+        else:
+            git(repo, "update-index", "--force-remove", "--", path)
+
+
 def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     """Fetch origin and merge origin/main. Local edits to tracked files are committed first so nothing is lost;
     for files in keep_local a conflicting hunk keeps the local side (generated files only), and the inbox's answers and
-    items are always GitHub's (restore_outbox, settle_conflicts). Any other conflict aborts."""
+    items are always GitHub's (restore_outbox, settle_conflicts). An edit that origin/main has word for word makes way
+    for the merge (put_back_same). Any other conflict aborts."""
     if not (repo / ".git").exists():
         record(f"sync:{name}", False, f"{repo} is not a git checkout")
         return
@@ -432,14 +517,19 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     mine = [p for p in keep_local if p in dirty]
     if mine:  # only the generated files this script owns are committed; other edits stay uncommitted
         git(repo, "commit", "-q", "-m", f"recover: {', '.join(mine)} before sync", "--", *mine)
-    dirty = [p for p in dirty if p not in mine]
+    same = put_back_same(repo, keep_local)
+    names = [row[0] for row in same]
+    edits = [p for p in dirty if p not in mine]
+    dirty = [p for p in edits if p not in names]
     # the detail is cut at 400 characters, so code edits go first and the full list goes in its own field:
     # a code file edited on the box changes what every run computes and must never be cut off the record
-    code = [p for p in dirty if p.endswith((".py", ".sh")) or p == "scripts/py"]
+    code = [p for p in dirty if code_like(p)]
     left = (f"{len(dirty)} uncommitted edits left as they were, code first: {code + [p for p in dirty if p not in code]}"
             if dirty else "uncommitted edits left as they were: none")
     if put_back:
         left = f"{put_back} written by hand here, put back (copies in ops/inbox_state/strays); {left}"
+    if names:  # first: it is why these files are no edits any more
+        left = f"{len(names)} file(s) edited here into what origin/main has, put back to HEAD for the merge: {names}; {left}"
     behind = git(repo, "rev-list", "--count", "HEAD..origin/main").stdout.strip() or "?"
     ahead = git(repo, "rev-list", "--count", "origin/main..HEAD").stdout.strip() or "?"
     m = git(repo, "merge", "--no-edit", "origin/main")
@@ -449,11 +539,15 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
         conflicts = git(repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
         if git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
             git(repo, "merge", "--abort")
+        if same:
+            redo_edits(repo, same)
+            left = left.replace(" put back to HEAD for the merge:", " put back for the merge and, as it failed, edited again:")
         record(f"sync:{name}", False, f"merge with origin/main failed ({conflicts or tail(m.stdout + m.stderr)}); "
-               f"aborted; {left}", uncommitted=dirty, uncommitted_code=code)
+               f"aborted; {left}", uncommitted=edits, uncommitted_code=[p for p in edits if code_like(p)],
+               same_as_github=names)
         return
     record(f"sync:{name}", True, f"was {behind} behind and {ahead} ahead of origin; merged; {left}",
-           behind=behind, ahead=ahead, uncommitted=dirty, uncommitted_code=code)
+           behind=behind, ahead=ahead, uncommitted=dirty, uncommitted_code=code, same_as_github=names)
 
 
 # ---------------------------------------------------------------- re-launch on merged code
