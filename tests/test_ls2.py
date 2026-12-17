@@ -1412,7 +1412,7 @@ class OnDisk(unittest.TestCase):
                 (px, "LOCK", os.path.join(self.root, "px.lock")), (ck, "SENTINELS", {"C003USDT": ("2026-11-18", "2026-11-18")}),
                 (ck, "STARTS", {}), (ls2, "mondays", lambda: mondays), (ls2, "MIN_WEEKS", self.WEEKS), (ls2, "LOOK_WEEKS", 2),
                 (ls2, "DRAWS", 200), (ls2, "PLANT_TOL", 0.5),  # six weeks of random books overlap by more than 0.10
-                (ls2, "gate_placebo", lambda *a: ls2.gate("Placebo", True, "", {}))):
+                (ls2, "gate_placebo", lambda *a: ls2.gate("Placebo", True, "left out here", {}))):
             patcher = mock.patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
