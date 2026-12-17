@@ -18,12 +18,14 @@ device and inode, and the fake /proc/PID/fd links point at the real lock file.
 """
 
 import contextlib
+import fcntl
 import importlib
 import io
 import json
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -395,6 +397,40 @@ class RecoverAndHourly(unittest.TestCase):
             self.assertTrue(line(routine).startswith("POST "))  # cleared
             self.assertTrue(line(repaired).startswith("POST "))
             self.assertTrue(line(routine).startswith("QUIET "))
+
+
+class ForkedChildDropsTheLock(unittest.TestCase):
+    def test_a_child_forked_without_exec_does_not_keep_the_lock_after_the_daemon_exits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(os.path.join(tmp, "d.py"), "\n".join([
+                "import os, signal, sys, time",
+                f"sys.path.insert(0, {SCRIPTS!r})",
+                "from daemon_base import run_loop",
+                "def cycle(ctx):",
+                "    pid = os.fork()",
+                "    if pid == 0:  # a child that outlives the daemon (a worker, a forked writer)",
+                "        null = os.open(os.devnull, os.O_WRONLY)",
+                "        os.dup2(null, 1); os.dup2(null, 2)  # so the test's pipes close when the daemon exits",
+                "        time.sleep(30)",
+                "        os._exit(0)",
+                "    open('child.pid', 'w').write(str(pid))",
+                "    os.kill(os.getpid(), signal.SIGTERM)",
+                "    return {}",
+                "run_loop('t', interval_sec=1, cycle=cycle, align=False)",
+                ""]))
+            p = subprocess.run([sys.executable, "-B", "d.py"], cwd=tmp, capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            with open(os.path.join(tmp, "child.pid")) as f:
+                child = int(f.read())
+            try:
+                self.assertTrue(alive(child))
+                fd = os.open(os.path.join(tmp, "ops", "locks", "t.lock"), os.O_RDWR)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises BlockingIOError if the child kept it
+                finally:
+                    os.close(fd)
+            finally:
+                os.kill(child, signal.SIGKILL)
 
 
 if __name__ == "__main__":

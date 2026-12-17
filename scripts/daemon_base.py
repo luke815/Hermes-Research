@@ -8,7 +8,8 @@
         run_loop("live", interval_sec=300, cycle=cycle, align=True, offset_sec=20)
 
 Guarantees:
-  - Single instance: an exclusive flock on ops/locks/NAME.lock; a second copy exits at once with a message.
+  - Single instance: an exclusive flock on ops/locks/NAME.lock; a second copy exits at once with a message. A child
+    the daemon forks without exec closes its copy of the lock's fd, so the lock never outlives the daemon.
   - Heartbeat ops/NAME_heartbeat is JSON with ts, ts_epoch, phase (starting|working|idle|error),
     cycles, last_error, version (git short hash at start), and whatever the cycle returned.
   - The first cycle runs immediately. Sleep comes after work, never before.
@@ -49,6 +50,16 @@ def _log(msg):
     sys.stdout.flush()
 
 
+def _close_lock_copy(fd, ident):
+    """In a child made by fork() without exec: close its copy of the lock's fd, if fd still names the lock file."""
+    try:
+        st = os.fstat(fd)
+        if (st.st_dev, st.st_ino) == ident:
+            os.close(fd)
+    except OSError:
+        pass
+
+
 def run_loop(name, interval_sec, cycle, align=True, offset_sec=0, max_cycle_sec=None):
     global _STOP
     try:
@@ -68,6 +79,12 @@ def run_loop(name, interval_sec, cycle, align=True, offset_sec=0, max_cycle_sec=
     # the lock file carries the pid, so procmgr can see a copy it did not start
     os.ftruncate(lock_fd, 0)
     os.write(lock_fd, str(os.getpid()).encode())
+    # The fd is not inherited across exec, but fork() without exec copies it, and an flock belongs to the open file,
+    # not to a process: a child that outlived this daemon would keep NAME's lock, and supervise would take NAME as
+    # running while nothing runs it (procmgr reports that as lock 'orphan'). Each forked child drops its copy at once.
+    # It closes the copy, never LOCK_UN, which would unlock this process too.
+    st = os.fstat(lock_fd)
+    os.register_at_fork(after_in_child=lambda: _close_lock_copy(lock_fd, (st.st_dev, st.st_ino)))
     hb_path = f"ops/{name}_heartbeat"
     version = _head()
     max_cycle_sec = max_cycle_sec or interval_sec
