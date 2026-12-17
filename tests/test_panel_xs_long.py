@@ -124,6 +124,26 @@ class Build(Base):
         self.assertEqual(set(btc.loc[:"2026-10-31", "source"]), {"a"})
         self.assertFalse(btc["funding_rate"].isna().any())
 
+    def test_funding_pages_shorter_than_asked_leave_no_day_out_and_no_part_day(self):
+        # the endpoint answers 500 rows when 1,000 were asked (scripts/funding_sum.py); 46 days of hourly settlements
+        self.net.funding_page = 500
+        self.net.add("HOURUSDT", "2026-11-01", YESTERDAY, archived=False, funding=None)
+        self.net.prints["HOURUSDT"] = {ms(d) + h * 3_600_000: 1e-5 for d in days("2026-11-01", YESTERDAY) for h in range(24)}
+        self.assertEqual(self.go()[0], 0)
+        hour = self.life("HOURUSDT")
+        self.assertEqual((len(hour), set(hour["funding_count"]), set(hour["funding_interval_hours"])), (46, {24}, {1}))
+        self.assertTrue(((hour["funding_rate"] - 24e-5).abs() < 1e-12).all())
+        self.assertEqual(len([u for u in self.net.asked("fundingRate?") if "HOURUSDT" in u]), 3)
+
+    def test_a_funding_answer_that_is_not_settlements_is_asked_again(self):
+        self.net.broken = {"fundingRate?symbol=ETHUSDT": b'{"code":-1003,"msg":"Too many requests"}'}
+        code, text = self.go()
+        self.assertEqual(code, 75, text)
+        self.assertIn("a request failed for ETHUSDT", text)
+        self.net.broken = {}
+        self.assertEqual(self.go()[0], 0)
+        self.assertFalse(self.life("ETHUSDT")["funding_rate"].isna().any())
+
     def test_a_relisted_symbol_is_two_files(self):
         # the old contract's February days are missing from the monthly file and the API no longer has them
         old, new = "2026-09-01", "2026-11-12"

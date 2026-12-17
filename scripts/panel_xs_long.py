@@ -81,7 +81,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import append_panel_xs as ap  # noqa: E402  (also puts the box's user site on the path, for pandas)
 import data_guard  # noqa: E402
-import panel_xs_funding as pf  # noqa: E402
 import rate_budget  # noqa: E402
 import universe_refresh as ur  # noqa: E402
 from binance_prices import BUCKET, NS  # noqa: E402
@@ -108,6 +107,8 @@ MONTH_READY = 5  # the day of the month from which the last month's archive file
 FINAL_DAYS = 45  # a contract that ended this long before its listing was read has all its files
 API_DAYS = 1000  # days one kline range asks for
 FUNDING_DAYS = 120
+FUNDING_URL = "https://fapi.binance.com/fapi/v1/fundingRate"
+FUNDING_PAGE = 500  # a shorter page is the last one: the endpoint may answer 500 rows when 1,000 are asked (funding_sum.py)
 BREAK_AFTER = 5  # failed requests in a row that end the run
 FAIL_DAYS = 3  # days a listed file may be missing or fail its checksum before the name is refused over it
 MAX_MEMBER = 20_000_000  # bytes an archive member may unpack to; a month of hourly settlements is under 50 KB
@@ -472,6 +473,29 @@ def ranges(runs, size):
     return out
 
 
+def fetch_prints(symbol, first, last, getter):
+    """Every settlement [(epoch ms, rate)] of the days first..last, page after page, oldest first.
+
+    Both days are over, so the run ends with the last settlement there is and no sum is of a part day. A blank rate is
+    left out, as everywhere. An answer that is not a list of settlements raises ValueError and the run is asked again.
+    """
+    lo, hi, out = ap._ms(first), ap._ms(last) + ap.DAY_MS - 1, []
+    while lo <= hi:
+        rows = json.loads(getter(f"{FUNDING_URL}?symbol={quote(symbol, safe='')}&startTime={lo}&endTime={hi}&limit=1000",
+                                 timeout=30))
+        if not isinstance(rows, list):
+            raise ValueError("the answer is not a list of settlements")
+        page = [(int(row["fundingTime"]), row.get("fundingRate")) for row in rows]
+        out += [(stamp, float(rate)) for stamp, rate in page if rate not in (None, "") and lo <= stamp <= hi]
+        if len(page) < FUNDING_PAGE:
+            break
+        newest = max(stamp for stamp, _rate in page)
+        if newest < lo:
+            raise ValueError("a page of settlements from before the days asked for")
+        lo = newest + 1
+    return out
+
+
 def ask_api(part, what, runs, net):
     """Ask the API for runs of days no archive file has. A run asked once is not asked again: the answer is final."""
     symbol = part["symbol"]
@@ -485,7 +509,7 @@ def ask_api(part, what, runs, net):
                 rows = {r["date"]: [r["close"], r["high"], r["low"], r["volume_base"], r["volume_usd"], "a"]
                         for r in ap.fetch_bars(symbol, first, last, net.api)}
             else:
-                prints = pf.fetch_prints(symbol, first, last, net.api)
+                prints = fetch_prints(symbol, first, last, net.api)
                 rows = {day: [got["funding_rate"], got["funding_count"], got["funding_interval_hours"], "a"]
                         for day, got in sum_funding(sorted(prints), _hours(prints, 8)).items()}
         except BudgetStop as exc:
