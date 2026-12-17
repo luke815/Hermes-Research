@@ -7,6 +7,7 @@ outside the branch's own commits is left alone. The stash, git's temporary files
 touched, and a failing git step is a FAIL line, not an exception.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -157,6 +158,38 @@ class RepairGit(unittest.TestCase):
         self.assertEqual(sh(self.box, "status", "--porcelain"), "")
         self.assertTrue(repair_git.fsck(self.box)[0])
         self.assertEqual(self.push().returncode, 0)
+
+    def stamped_score(self, on_github):
+        """An unpushed record commit, then the LS2 score record stamped at HEAD or at origin/main, committed too."""
+        (self.box / "results").mkdir()
+        (self.box / "results" / "2026-12-17_recover.json").write_text('{"day": "2026-12-17"}\n')
+        sh(self.box, "add", "results")
+        sh(self.box, "commit", "-q", "-m", "recover: record 2026-12-17")
+        stamped = sh(self.box, "rev-parse", "origin/main" if on_github else "HEAD")
+        (self.box / "results" / "2026-12-18_ls2_score.json").write_text(json.dumps({"provenance": {"commit": stamped}}))
+        sh(self.box, "add", "results")
+        sh(self.box, "commit", "-q", "-m", "recover: score")
+        empty(blob_path(self.box, "results/2026-12-17_recover.json"))
+        return sh(self.box, "rev-parse", "HEAD")
+
+    def test_a_study_record_stamped_on_a_commit_github_lacks_is_not_reset_over(self):
+        # the 2026-12-18 review: write_result stamps HEAD, a commit GitHub lacks while pushes fail; the reset dropped
+        # it, and the LS2 record, written once, never verified again
+        tip = self.stamped_score(on_github=False)
+        ok, out = self.run_repair("research")
+        self.assertFalse(ok, out)
+        self.assertIn("results/2026-12-18_ls2_score.json is stamped with a commit GitHub lacks, which the reset would "
+                      "drop: not reset, the owner decides", out)
+        self.assertNotIn("reset:research", out)
+        self.assertEqual(sh(self.box, "rev-parse", "HEAD"), tip)  # nothing dropped
+
+    def test_a_study_record_stamped_on_a_commit_github_has_is_reset_over(self):
+        self.stamped_score(on_github=True)
+        ok, out = self.run_repair("research")
+        self.assertTrue(ok, out)
+        self.assertIn("reset:research", out)
+        self.assertEqual(sh(self.box, "rev-parse", "HEAD^"), sh(self.box, "rev-parse", "origin/main"))
+        self.assertEqual(sh(self.box, "status", "--porcelain"), "")
 
     def test_earlier_box_files_of_the_research_checkout_are_committed_again(self):
         # recover commits only today's dated records, so yesterday's, dropped by the reset, would never reach GitHub
