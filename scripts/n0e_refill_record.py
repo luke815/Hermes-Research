@@ -35,16 +35,16 @@ def last_slot():
     return slot, path
 
 
-def main():
+def read_state(day="2026-12-17"):
+    """The newest refill slot and the recover's ls_board key, read from disk."""
     slot, path = last_slot()
     slot_record = load(path)
-    recover = load(os.path.join(RESULTS, "2026-12-17_recover.json"))
+    recover = load(os.path.join(RESULTS, f"{day}_recover.json"))
     ls_board = load(os.path.join(ROOT, "dashboard", "keys", "ls_board.json"))
     ls_step = next(step for step in recover["steps"] if step["step"] == "ls_board")
     rows = (ls_board.get("longs") or []) + (ls_board.get("shorts") or [])
-    rs7_rows = sum(1 for row in rows if isinstance(row, dict) and row.get("rs7") is not None)
     history = ls_board.get("history") or {}
-    payload = {
+    return {
         "last_slot": slot,
         "last_slot_file": os.path.relpath(path, ROOT),
         "last_slot_ok": (slot_record.get("result") or {}).get("ok"),
@@ -54,9 +54,13 @@ def main():
         "recover_ls_board_exit": ls_step.get("exit"),
         "ls_board_as_of": ls_board.get("as_of"),
         "ls_board_rows": len(rows),
-        "ls_board_rs7_rows": rs7_rows,
+        "ls_board_rs7_rows": sum(1 for row in rows if isinstance(row, dict) and row.get("rs7") is not None),
         "ls_board_history_last_week": history.get("last_week"),
     }
+
+
+def main():
+    payload = read_state()
     out = write_result(
         "n0e_refill", payload,
         inputs=["results/2026-12-17T19_refill_panel_xs.json",
