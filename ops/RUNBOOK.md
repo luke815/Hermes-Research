@@ -385,3 +385,80 @@ first full store will likely need a few. Its column crypto is 1 for coins. A dea
 life of its own with kind unknown and crypto 1; a WARN line names the ones whose type is a guess. The last days of a
 contract that ended this month come from the archive's daily files, in the round after its end, and their funding once the
 month is over; until then a WARN line says so, and neither is a failure.
+
+## The paper desk
+A long/short book on paper, and the LS2 study that decides which list it holds (research/outside/LS2_PREREG.md). No
+order is placed anywhere, and every size is percent of the book. Both run from the scheduler and need no model. Nothing
+here is fixed by hand on the box: post the line, and change files through a pull request or with the commands below.
+
+Every hour at :50, and in the daily refresh, scripts/desk_run.py marks the open book for each closed day, looks at the
+brake and the live record, and on a Tuesday (UTC) freezes the list of Monday in results/desk_targets/<week>.json. It is
+entered on paper at Tuesday's close and never changed. Lines and exits:
+- Exit 0: done. Exit 75, `WAIT <what>`: something is not on file yet; the next hour tries again. Nothing to do.
+  `WAIT another desk_run.py is at work`: two runs met, the other one does it.
+- `FROZEN results/desk_targets/<week>.json: <rule>, N long, N short, N left out`: the list is taken. If it goes on with
+  `missing daily bars alone kept N coins off the list`, the panel has holes: the same names are on the page and in the
+  file. Until 16:00 UTC a list waits while more than 2% of the coins it could have are lost that way, after it while
+  more than 20%.
+- `FUNDED <coin> <day>`: late funding replaced the charge for it. Nothing to do.
+- Exit 2, `DESK-CONFIG <why>`: ops/desk.json cannot be used, or the LS2 score record cannot. No new list is taken; the
+  open book is still marked. The file is put right by a pull request; the record as below.
+- Exit 2, `DESK-FREEZE <error>`: Monday's list could not be sized. Tried again every hour until Tuesday 24:00 UTC. Post
+  it at once: the week is missed otherwise, and a missed week is never filled in.
+- Exit 2, `DESK-LATE none yet for <week>, ...: <what it waits for>`: past 17:00 UTC on Tuesday without a list. Look at
+  the named cause (the panel_append daemon, refill_panel_xs, the list's own script) before 24:00.
+- Exit 3, `DESK-REFUSED <why>`: the book's files do not add up, or an input cannot be read. The book and the page stay
+  as they were. Nothing is lost by it: the days are booked once the cause is gone. A full disk: free space. A file
+  changed or gone: `git checkout HEAD -- results/desk_targets/<week>.json`, or all three of
+  `results/desk_trades.csv results/desk_positions.csv results/desk_nav.csv` together; the next run books the days since
+  that commit again and gets the same. A week git does not have yet (frozen since the last daily refresh): post it and
+  change nothing.
+- The health check posts `desk: <config|score_record|list|book> refused since <date>: <why>` once for each
+  (ops/desk_refused.json, which a clean run removes; do not edit it). `desk_record` in a recover record: a frozen or
+  scored file was changed after it was written and is not committed, so that GitHub keeps the good copy; put it back
+  with the same `git checkout HEAD --`.
+
+The day before a list: `sh scripts/py scripts/desk_run.py --check`. It writes nothing, asks no vendor and takes no
+lock, so it may run at any time, also through the inbox. It prints the config, the rule and its label, the panel's last
+whole day, how many coins are tradeable and eligible, how many lack funding, how many are lost to missing bars, whether
+a list would have to wait, the last list sized on trial, and its time and memory. Exit 0: a list could be frozen. Exit
+75: it would wait, the line `list` says for what. Exit 2 and 3 as above.
+
+ops/desk.json, through a pull request only:
+- `"enabled": false` acts from the next list on. A list that is frozen by then is entered and held to its exit. It
+  leaves no position early: only the exit by time and the brake do.
+- After a stop (the brake, or the look at week 52 or later) everything leaves at the next close and no list is taken.
+  The page names the epoch that starts it again: set `"epoch"` to that number or a higher one. A lower one does
+  nothing. The index starts again at 100 and the stopped record stays. Only the owner restarts it, and a new rule does
+  not.
+- An epoch never goes back: a lower one than was used is a DESK-CONFIG.
+
+The LS2 study, ls2_study, daily at 02:10 UTC, scripts/ls2_run.py --stage auto, one step a night and one attempt. A step
+may take up to 40 minutes; the hour's other jobs then run late and nothing else happens. The gates run the first night
+on which the long history store is complete and passes its check, the score on a later night, once. From then on the
+desk's next list is the verdict's; the book that is open runs to its exit. On a Tuesday the list of the old rule is
+frozen before 02:10 and stays.
+- Exit 75, `SUMMARY ls2 auto <day>: waiting: ...`: the store is not complete. Every night until then, a few seconds, no
+  post.
+- `ls2_study: store refused: Data: <reasons>` from the health check: the store is complete and check_panel_long.py
+  refuses it. Post it. What is real goes into ACCEPTED in that script or into left_out in
+  research/outside/ls2_classes.json, by pull request.
+- Exit 1, `ls2_study: gates failed: <gate>: <detail>`: there is no verdict. The gates run again by themselves only when
+  the code or the data has changed. Post it; no rule, threshold or cost is changed for it.
+- Exit 1 with `FAIL ... does not verify`: the record just written is damaged. Post it, change nothing.
+- Exit 3, `REFUSED ls2 <stage> <day>: <why>`: one of the cases below, or one of the study's files is not as committed.
+  Then `git status` names the file; put it back with `git checkout HEAD -- <file>`.
+- Between gates that passed and the score these five files must not change, or the gates run again and the score comes
+  a night later: regime_tester/ls_core.py, regime_tester/ls2.py, scripts/ls2_run.py, research/outside/LS2_PREREG.md and
+  research/outside/ls2_classes.json. Merge no pull request that touches one of them in those nights.
+A score record is written once and never made again. If it is lost or damaged, both scripts stop and say so:
+- `results/<day>_ls2_score.json was written ... and is not on disk`, or `payload edited after it was written`: the
+  daily refresh has committed it, so `git checkout HEAD -- results/<day>_ls2_score.json`. If git does not have it, post
+  that: the owner decides, and nobody deletes the line in ops/results_ledger.jsonl to have it scored again.
+- `no matching line in ops/results_ledger.jsonl`: the ledger is kept on the box only and lost its line. Run
+  `sh scripts/py scripts/ls2_run.py`: it prints the line whole. Compare its payload_sha256 with the one in GitHub's
+  copy of the record, then append the line at the end of ops/results_ledger.jsonl.
+
+A file edited on the box into the very text that a pull request brings no longer stops the merge: recover puts it back
+to HEAD first and says so (`N file(s) edited here into what origin/main has`, and the field same_as_github in its
+record). Any other edit of a file that main changes still does, and the `sync:research` line names it.

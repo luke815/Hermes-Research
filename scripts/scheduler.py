@@ -5,6 +5,9 @@ copy exits on the lock. The health check reads heartbeats and the hosted files
 and posts to Telegram when the set of problems changes, plus one daily list.
 
 Jobs, UTC:
+  02:10  the next step of the LS2 study (ls2_run.py --stage auto; exit 75, the long history is not complete, counts as
+         ran: that is a few seconds a night, and nothing is posted). One attempt a night, of up to 40 minutes: the gates on
+         one night, the score on the next, then nothing. The hour's jobs run late on those two nights, the desk included
   04:10  Binance universe refresh: settled perps retired, new coin perps added (exit 3, a listing that failed or a
          guard that refused, writes nothing and is tried again like any failure)
   05:30  Coinalyze refresh (refresh_coinalyze.py --deadline 780); exit 75, work
@@ -26,13 +29,16 @@ Jobs, UTC:
   every hour at :45, but 05-07  the long daily store data/panel_xs_long (time-boxed; idle between weekly rounds; exit 3,
                      a listing or a name refused, closes the slot as a failure, on every run while the refusal stands,
                      and the health check names each, as for panel_xs_funding)
+  every hour at :50  the paper desk (desk_run.py): the day's marks, and on a Tuesday the week's list (exit 75, something is
+                     not on file yet, counts as ran; exits 2 and 3 close the slot as a failure, and the health check names
+                     what stands)
   every hour at :05  health check
 
 A daily job may start from its minute until 120 minutes later, the same UTC
 day, so one long job ahead of it does not cost it the day. A slot gets at most
-3 attempts, at least 5 minutes apart. A script that is missing, exits outside
-its ok_codes or times out is recorded as a failure and reported by the health
-check until a clean run replaces it; a daily window that closes without a
+3 attempts (or the job's own number), at least 5 minutes apart. A script that
+is missing, exits outside its ok_codes or times out is recorded as a failure
+and reported by the health check until a clean run replaces it; a daily window that closes without a
 clean run gets a final record saying so, which counts as a failure unless the
 job has no record of an earlier day: a job merged in the afternoon has not
 missed its morning. book_composite.py is not in the repo, so the book-marks job
@@ -65,8 +71,15 @@ STATUS = os.path.join(ROOT, "ops", "sweep_status")
 # although the run is not clean. args: appended to the script, run under the same PY and ENV. standing: a JSON file the
 # script keeps of what a done code is about, {name: {"why", "since"}}; the health check posts each name on its own.
 # notices: such a file of names a clean run leaves for the owner to decide on, posted likewise whatever the exit was.
-# not_hours: the UTC hours an hourly job leaves out.
+# not_hours: the UTC hours an hourly job leaves out. attempts: the most tries a slot gets, when not MAX_ATTEMPTS.
+# page: the key of the LS2 study, whose failed gates and refused store the health check posts whatever the exit was.
 JOBS = [
+    # LS2 (research/outside/LS2_PREREG.md). 02:10: panel_append is through with the day before, the desk had its 00:50 and
+    # 01:50 runs to freeze a Tuesday's list before the one loop is taken for up to 40 minutes, no pull runs, and the 04:10
+    # window and the 05:30 pulls come after it. One attempt: a run that timed out three times would hold the loop for two
+    # hours, and the next night does as well
+    {"name": "ls2_study", "at": "02:10", "script": "scripts/ls2_run.py", "args": ["--stage", "auto"], "timeout": 2400,
+     "ok_codes": [0, 75], "attempts": 1, "page": "dashboard/keys/ls2.json"},
     # after panel_append's day (done about 00:45), so yesterday's zero-volume bars are there to confirm a settled name
     {"name": "universe_refresh", "at": "04:10", "script": "scripts/universe_refresh.py",
      "notices": "ops/universe_relisted.json"},
@@ -99,6 +112,11 @@ JOBS = [
     {"name": "panel_xs_long", "at": ":45", "script": "scripts/panel_xs_long.py", "args": ["--max-seconds", "420"],
      "timeout": 900, "ok_codes": [0, 75], "done_codes": [3], "not_hours": (5, 6, 7),
      "standing": "ops/panel_xs_long_refused.json"},
+    # the paper desk: after the hour's data jobs, so it reads what they stored. An hour it loses to a long job ahead costs
+    # nothing, as the next one books the same days; a Tuesday has 24 of them for the list. Exits 2 and 3 stand until a
+    # person has acted, so they close the slot: two more tries in the hour would say the same
+    {"name": "desk", "at": ":50", "script": "scripts/desk_run.py", "timeout": 900, "ok_codes": [0, 75],
+     "done_codes": [2, 3], "standing": "ops/desk_refused.json"},
     {"name": "health", "at": ":05", "script": None},
 ]
 WINDOW_MIN = 120  # a daily job may start from its minute until this many minutes later, same UTC day
@@ -191,7 +209,7 @@ def already_ran(job, now):
         return False
     result = rec.get("result", {})
     return (clean(job, result) or result.get("exit") in job.get("done_codes", ())
-            or rec.get("attempts", 1) >= MAX_ATTEMPTS or bool(rec.get("final")))
+            or rec.get("attempts", 1) >= job.get("attempts", MAX_ATTEMPTS) or bool(rec.get("final")))
 
 
 def too_soon(job, now):
@@ -325,6 +343,11 @@ def recover_running():
     return False
 
 
+# The line in which a script says itself why it stopped. A failure is shown by it: the last characters of the output can be
+# the middle of a long reason, or a summary that came after it
+REASON = re.compile(r"^(?:REFUSED|DESK-[A-Z]+|FAIL \S+ does not verify:) .*", re.M)
+
+
 def run_script(script, timeout=600, args=(), ok_codes=(0,)):
     if not os.path.exists(os.path.join(ROOT, script)):
         return {"exit": None, "ok": False, "tail": f"missing script {script}"}
@@ -339,7 +362,9 @@ def run_script(script, timeout=600, args=(), ok_codes=(0,)):
     except subprocess.TimeoutExpired as exc:
         partial = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
         return {"exit": None, "ok": False, "tail": f"timeout after {timeout}s: {partial[-200:]}"}
-    return {"exit": proc.returncode, "ok": proc.returncode in ok_codes, "tail": (proc.stdout + proc.stderr)[-300:]}
+    said = {"exit": proc.returncode, "ok": proc.returncode in ok_codes, "tail": (proc.stdout + proc.stderr)[-300:]}
+    reason = None if said["ok"] else REASON.search(proc.stdout)
+    return {**said, "reason": reason[0][:300]} if reason else said
 
 
 STANDING_SHOWN = 10  # refused names with a line of their own; past it one more line counts the rest
@@ -370,6 +395,18 @@ def owner_notices():
     return [line for job in JOBS for line in name_lines(job, "notices", "relisted")]
 
 
+def study_lines(job):
+    """What stands in the way of the LS2 study, from the key it writes, in one line: gates that failed, or a long store
+    that is complete and that its check refuses. The exit code alone would not say the second (75, as on every night before),
+    and would change with the first whenever the store is being rebuilt. Nothing else in the key is a problem."""
+    page = load(os.path.join(ROOT, job["page"])) if job.get("page") else None
+    page = page if isinstance(page, dict) else {}
+    what = {"gates_failed": "gates failed", "data": "store refused"}.get(page.get("stage"))
+    bad = [f"{one.get('name')}: {one.get('detail')}" for one in page.get("gates") or []
+           if isinstance(one, dict) and one.get("ok") is False]
+    return [f"{job['name']}: {what}: {'; '.join(bad)[:200]}"] if what and bad else []
+
+
 def last_hourly(job, now):
     """An hourly job's record of the previous hour, or of the last hour before it that has one.
 
@@ -390,7 +427,8 @@ def failed_jobs(now):
     previous hour: at :05 the current hour's :15 record does not exist yet, so
     reading it hid every intraday_backfill failure. An hour that had no slot is
     passed over (last_hourly). Each line starts with the job name, which
-    problem_key turns into '<job>: failed'.
+    problem_key turns into '<job>: failed'. What stands in the LS2 study's own
+    key is a line besides (study_lines), and its exit 1 for it no second one.
     """
     out = []
     for job in JOBS:
@@ -402,13 +440,15 @@ def failed_jobs(now):
             rec = read_record(job, now) or read_record(job, now - timedelta(days=1))
         if rec is None:
             continue
-        result = rec.get("result", {})
-        if clean(job, result):
+        result, stuck = rec.get("result", {}), study_lines(job)
+        out.extend(stuck)
+        if clean(job, result) or (stuck and result.get("exit") == 1 and "SUMMARY ls2" in str(result.get("tail"))):
             continue
         standing = standing_lines(job)
         if not standing or result.get("exit") not in job.get("done_codes", ()):
             how = rec.get("final") or f"{rec.get('attempts', 1)} attempt(s)"
-            out.append(f"{job['name']}: exit {result.get('exit')}, {how}: {str(result.get('tail', ''))[-120:]}")
+            why = str(result.get("reason") or "")[:200] or str(result.get("tail", ""))[-120:]
+            out.append(f"{job['name']}: exit {result.get('exit')}, {how}: {why}")
         out.extend(standing)
     return out
 
@@ -576,6 +616,8 @@ def problem_key(line):
         if job["script"] is not None and line.startswith(job["name"] + ": "):
             named = re.match(r"(\S+|more names) (refused|relisted)(?= since |: )", line[len(job["name"]) + 2:])
             kept = named and job.get("standing" if named[2] == "refused" else "notices")
+            if job.get("page") and not kept:
+                named = kept = re.match(r"(gates failed|store refused)(?=: )", line[len(job["name"]) + 2:])
             return f"{job['name']}: {named[0] if kept else 'failed'}"
     for pattern, repl in VOLATILE:
         line = pattern.sub(repl, line)

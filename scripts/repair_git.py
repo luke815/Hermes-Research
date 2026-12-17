@@ -86,13 +86,16 @@ FETCH_TIMEOUT = 1800
 def box_owned(name: str) -> tuple:
     """Patterns of the files the box writes itself in each checkout: the only differences a reset may carry over.
     The research patterns cover every file recover.research_files() names (the risk card's record, the l10_refresh
-    record and the digest's joined them on 2026-12-17), and every day's l10_refresh and digest record
-    (recover.l10_records, recover.digest_records). Also the inbox's answers (scripts/inbox_lib.py publish, which writes
-    nothing that is not on this list); of those, a reset takes GitHub's copy: they are published there first."""
+    record and the digest's joined them on 2026-12-17, the LS2 study's and the paper desk's files with them), and every
+    day's l10_refresh, digest, gates, score and targets record (recover.l10_records, digest_records, desk_records). Also
+    the inbox's answers (scripts/inbox_lib.py publish, which writes nothing that is not on this list); of those, a reset takes
+    GitHub's copy: they are published there first."""
     if name == "dashboard":
         return ("data.json",)
     return ("results/*_recover.json", "results/*_ls_board.json", "results/*_risk_daily.json",
             "results/*_l10_refresh.json", "results/*_regime-daily-digest.json", "results/ls_ledger.csv",
+            "results/*_ls2_gates.json", "results/*_ls2_score.json", "results/ls2_ledger.csv",
+            "results/desk_targets/*.json", "results/desk_trades.csv", "results/desk_positions.csv", "results/desk_nav.csv",
             "ops/daemons.default.json", "reports/heat_data.json", "ops/python_path", "outbox/[0-9]*.md")
 
 

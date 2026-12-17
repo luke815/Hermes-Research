@@ -554,7 +554,7 @@ class RefreshRunsContractC8(unittest.TestCase):
             recover.refresh()
         self.assertEqual([c[0] for c in calls], ["coinalyze", "laevitas", "panel", "heat", "ledger", "data_json",
                                                  "derivatives_key", "heat_stats", "macro", "ls_board", "internals",
-                                                 "risk", "assemble"])
+                                                 "risk", "desk", "assemble"])
         by = {c[0]: c for c in calls}
         self.assertTrue(by["ledger"][1][-1].endswith("append_ledger.py"))
         self.assertLessEqual(by["ledger"][2]["timeout"], 300)  # a small step: a long one holds recover.lock
@@ -573,6 +573,9 @@ class RefreshRunsContractC8(unittest.TestCase):
         self.assertEqual((by["internals"][2]["timeout"], tuple(by["internals"][2].get("ok_codes", (0,)))), (300, (0,)))
         self.assertTrue(by["risk"][1][-1].endswith("build_risk.py"))
         self.assertEqual((by["risk"][2]["timeout"], tuple(by["risk"][2].get("ok_codes", (0,)))), (600, (0,)))
+        # the desk after the board it reads and before its key goes on the page; waiting is no failure
+        self.assertTrue(by["desk"][1][-1].endswith("desk_run.py"))
+        self.assertEqual((by["desk"][2]["timeout"], tuple(by["desk"][2]["ok_codes"])), (900, (0, 75)))
         self.assertEqual(by["assemble"][1][-1], "--no-push")
         for name, cmd, _ in calls:
             self.assertEqual(cmd[0], sys.executable, name)
@@ -606,7 +609,7 @@ class RefreshRunsContractC8(unittest.TestCase):
         self.assertFalse(by["risk"]["ok"])
         self.assertIn("RISK-CARD-REFUSED", by["risk"]["detail"])
         self.assertTrue(by["assemble"]["ok"])
-        self.assertEqual(ran[-3:], ["internals.py", "build_risk.py", "--no-push"])
+        self.assertEqual(ran[-4:], ["internals.py", "build_risk.py", "desk_run.py", "--no-push"])
 
     def test_every_daemon_on_changed_code_is_restarted(self):
         # stale_code is procmgr's and means the code changed (tests/test_code_since.py): the supervisor and the

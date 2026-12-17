@@ -341,7 +341,7 @@ class ReportOnAFakeBox(unittest.TestCase):
         self.assertRegex(jobs, r"macro_pull: ran_at 06:59 exit 1 ok False attempts 3 tail macro_pull: no manifest")
         self.assertRegex(jobs, r"laevitas_snapshot: not a scheduler record \(keys \['provenance', 'rows'\]; "
                                r"provenance yes\)")
-        self.assertRegex(jobs, r"\d{4}-\d\d-\d\d no record: universe_refresh, daily_refresh, laevitas_refresh, rerank, "
+        self.assertRegex(jobs, r"\d{4}-\d\d-\d\d no record: ls2_study, universe_refresh, daily_refresh, laevitas_refresh, rerank, "
                                r"laevitas_snapshot, ")
         health = self.section("health")
         self.assertIn("posted True (new) problems 2", health)

@@ -49,7 +49,7 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import code_since  # beside this file, stdlib only: whether code changed between two commits, procmgr's rule too
@@ -856,6 +856,9 @@ def refresh() -> None:
     # the whole risk card from one walk of today's panel, so the push below carries it for panel_end; exit 3 is a
     # card whose parts disagree (RISK-CARD-REFUSED), nothing written. score_r2.py at 06:50 runs the same build again
     run("risk", script("build_risk.py"), timeout=600)
+    # the paper desk, after the board whose list and history test it shows and before its key goes on the page. 75: it
+    # waits for something, or the scheduler's :50 run is at work. 2 and 3 are FAILs: ops/RUNBOOK.md, "The paper desk"
+    run("desk", script("desk_run.py"), timeout=900, ok_codes=(0, 75))
     run("assemble", script("assemble_dashboard.py") + ["--no-push"], timeout=300)  # commit_and_push pushes it
 
 
@@ -952,9 +955,15 @@ def research_files(today: str) -> list:
     # commit_research adds an earlier day's left behind (l10_records)
     # results/<date>_regime-daily-digest.json is the 07:30 digest's record: on GitHub it shows an outside check that the
     # digest ran. The daily refresh is at 06:35, so the digest is usually committed by the next day's (digest_records)
+    # the LS2 study's records, its weekly ledger and the paper desk's files: targets that are on GitHub before their entry
+    # close are what shows that nothing was filled in afterwards. desk_records adds an earlier day's
+    day = date.fromisoformat(today)
+    monday = day - timedelta(days=(day.weekday() - 1) % 7 + 1)  # the last one that is over, whose list is frozen by now
     return [f"results/{today}_recover.json", f"results/{today}_ls_board.json", "results/ls_ledger.csv",
             f"results/{today}_risk_daily.json", f"results/{today}_l10_refresh.json", f"results/{today}{DIGEST}",
-            "ops/daemons.default.json", "reports/heat_data.json"]
+            f"results/{today}_ls2_gates.json", f"results/{today}_ls2_score.json", "results/ls2_ledger.csv",
+            f"results/desk_targets/{monday}.json", "results/desk_trades.csv", "results/desk_positions.csv",
+            "results/desk_nav.csv", "ops/daemons.default.json", "reports/heat_data.json"]
 
 
 def l10_records() -> list:
@@ -1012,12 +1021,48 @@ def digest_records() -> list:
     return out
 
 
+DESK_RECORDS = ("*_ls2_gates.json", "*_ls2_score.json", "desk_targets/*.json")  # in results/
+
+
+def desk_records() -> list:
+    """Every day's LS2 gates and score record and every frozen week of the paper desk on the box, as they were written. The
+    study runs at 02:10 and the desk every hour, so a run may well find one of an earlier day, or one written while it
+    worked past midnight.
+
+    One that was changed since it was written stays on the box and is a FAIL: GitHub's copy is what the runbook puts back,
+    and a changed one committed over it would take that away. So does one that cannot be read."""
+    files = sorted(f for pattern in DESK_RECORDS for f in (ROOT / "results").glob(pattern) if f.is_file())
+    out, changed = [], []
+    if not files:
+        return out
+    try:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from regime_tester.results_io import payload_sha256
+    except ImportError as exc:
+        record("desk_record", False, f"no LS2 or desk record committed, its hash cannot be checked: {exc}")
+        return out
+    for f in files:
+        good = False
+        with contextlib.suppress(OSError, ValueError, KeyError, AttributeError, TypeError):
+            payload = json.loads(f.read_text())
+            good = payload.pop("provenance")["payload_sha256"] == payload_sha256(payload)
+        (out if good else changed).append(f"results/{f.relative_to(ROOT / 'results')}")
+    if changed:
+        record("desk_record", False, f"{len(changed)} changed after it was written, not committed: {', '.join(changed)}; "
+               "ops/RUNBOOK.md, The paper desk, says how to put GitHub's copy back")
+    return out
+
+
 def commit_research(label: str, pe: str | None) -> None:
-    """Commit only the files this run wrote, an earlier day's l10 record and the digest's records (ops/python_path is
-    box state and is never committed)."""
+    """Commit only the files this run wrote, an earlier day's l10 record, the digest's records and those of the LS2 study
+    and the paper desk (ops/python_path is box state and is never committed)."""
     today = datetime.now(timezone.utc).date().isoformat()
-    mine = [m for m in research_files(today) if (ROOT / m).exists() and not m.endswith(DIGEST)]
-    mine += [m for m in l10_records() + digest_records() if m not in mine]
+    by_hash = digest_records() + desk_records()  # these only as a script wrote them, today's too
+    checked = (DIGEST, "_ls2_gates.json", "_ls2_score.json")
+    mine = [m for m in research_files(today) if (ROOT / m).exists() and not m.endswith(checked)
+            and not m.startswith("results/desk_targets/")]
+    mine += [m for m in l10_records() + by_hash if m not in mine]
     if mine:
         git(ROOT, "add", "-f", "--", *mine)
         if git(ROOT, "diff", "--cached", "--name-only", "--", *mine).stdout.strip():
