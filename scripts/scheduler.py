@@ -283,17 +283,31 @@ PULLERS = ("scripts/refresh_coinalyze.py", "scripts/laevitas_refresh.py", "scrip
 
 def recover_running():
     """True while scripts/recover.py holds ops/locks/recover.lock: it runs the same pullers, and two at once double
-    the vendor calls and hit the rate limit."""
+    the vendor calls and hit the rate limit. The GitHub inbox holds the same lock for the seconds of a fetch or a push,
+    with ops/locks/inbox_git.lock around it: that is waited out (a minute at most), since a slot skipped for it would be
+    closed as if a recover had pulled."""
     import fcntl
-    path = os.path.join(ROOT, "ops", "locks", "recover.lock")
-    if not os.path.exists(path):
+    locks = os.path.join(ROOT, "ops", "locks")
+
+    def taken(name):
+        path = os.path.join(locks, name)
+        if not os.path.exists(path):
+            return False
+        with open(path, "a+") as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return True
+            fcntl.flock(fh, fcntl.LOCK_UN)
         return False
-    with open(path, "a+") as fh:
-        try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+
+    until = time.monotonic() + 60
+    while taken("recover.lock"):
+        if not taken("inbox_git.lock"):
+            return taken("recover.lock")  # looked at again: the inbox may have let go of both in between
+        if time.monotonic() >= until:
             return True
-        fcntl.flock(fh, fcntl.LOCK_UN)
+        time.sleep(1)
     return False
 
 

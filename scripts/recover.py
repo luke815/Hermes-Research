@@ -358,9 +358,54 @@ def untrack_box_local(repo: Path) -> None:
             Path(scratch).unlink(missing_ok=True)
 
 
+OUTBOX = ":(glob)outbox/[0-9]*.md"  # the inbox's answers (scripts/inbox_lib.py), README.md aside
+
+
+def restore_outbox() -> list:
+    """Put every outbox/<id>.md that was written by hand in the research checkout back to HEAD's copy, or away when HEAD
+    has none, and return their names. Answers are published straight to GitHub's main and come here by a merge only. A
+    model that writes its answer into that file (2026-12-17, found in review) leaves an edit that makes git refuse every
+    later merge of main, so no merged pull request would reach the box. What was written is kept in
+    ops/inbox_state/strays/. Nothing is touched while a merge is open: its own new answers look the same."""
+    if git(ROOT, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
+        return []
+    r = git(ROOT, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", OUTBOX)
+    paths = [rec[3:] for rec in r.stdout.split("\0") if rec] if r.returncode == 0 else []
+    for path in paths:
+        full = ROOT / path
+        if full.is_file() and not full.is_symlink():
+            strays = ROOT / "ops" / "inbox_state" / "strays"
+            strays.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(full, strays / f"{full.stem}.{time.time_ns()}.md")
+        if git(ROOT, "cat-file", "-e", f"HEAD:{path}").returncode == 0:
+            git(ROOT, "checkout", "-q", "HEAD", "--", path)
+        else:
+            git(ROOT, "rm", "-q", "--cached", "-f", "--ignore-unmatch", "--", path)
+            full.unlink(missing_ok=True)
+    return paths
+
+
+def settle_conflicts(repo: Path, keep_local: tuple = ()) -> bool:
+    """After a merge of origin/main that stopped: True when every conflict could be settled without a judgement, so the
+    merge can be committed. A file in keep_local is generated here: the local build stays. An answer of the inbox
+    (OUTBOX) is GitHub's: a copy committed here by hand gives way."""
+    conflicts = git(repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
+    theirs = git(repo, "diff", "--name-only", "--diff-filter=U", "--", OUTBOX).stdout.split() if repo == ROOT else []
+    if not conflicts or not set(conflicts) <= {*keep_local, *theirs}:
+        return False
+    for path in conflicts:
+        if path in theirs and git(repo, "cat-file", "-e", f"MERGE_HEAD:{path}").returncode != 0:
+            git(repo, "rm", "-q", "-f", "--", path)  # GitHub's main has no such file any more
+            continue
+        git(repo, "checkout", "--theirs" if path in theirs else "--ours", "--", path)
+        git(repo, "add", "--", path)
+    return True
+
+
 def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     """Fetch origin and merge origin/main. Local edits to tracked files are committed first so nothing is lost;
-    for files in keep_local a conflicting hunk keeps the local side (generated files only). A conflict aborts."""
+    for files in keep_local a conflicting hunk keeps the local side (generated files only), and the inbox's answers are
+    always GitHub's (restore_outbox, settle_conflicts). Any other conflict aborts."""
     if not (repo / ".git").exists():
         record(f"sync:{name}", False, f"{repo} is not a git checkout")
         return
@@ -372,8 +417,10 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     if branch != "main":
         record(f"sync:{name}", False, f"{repo} is on {branch!r}, not main; not merged")
         return
+    put_back = []
     if repo == ROOT:
         untrack_box_local(repo)
+        put_back = restore_outbox()
     dirty = [ln[3:] for ln in git(repo, "status", "--porcelain", "--untracked-files=no",
                                   "--ignore-submodules=all").stdout.splitlines() if ln.strip()]
     mine = [p for p in keep_local if p in dirty]
@@ -385,15 +432,13 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     code = [p for p in dirty if p.endswith((".py", ".sh")) or p == "scripts/py"]
     left = (f"{len(dirty)} uncommitted edits left as they were, code first: {code + [p for p in dirty if p not in code]}"
             if dirty else "uncommitted edits left as they were: none")
+    if put_back:
+        left = f"{put_back} written by hand here, put back (copies in ops/inbox_state/strays); {left}"
     behind = git(repo, "rev-list", "--count", "HEAD..origin/main").stdout.strip() or "?"
     ahead = git(repo, "rev-list", "--count", "origin/main..HEAD").stdout.strip() or "?"
     m = git(repo, "merge", "--no-edit", "origin/main")
-    if m.returncode != 0:
-        conflicts = git(repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
-        if conflicts and set(conflicts) <= set(keep_local):  # generated files only: keep the local build
-            git(repo, "checkout", "--ours", "--", *conflicts)
-            git(repo, "add", "--", *conflicts)
-            m = git(repo, "commit", "-q", "--no-edit")
+    if m.returncode != 0 and settle_conflicts(repo, keep_local):
+        m = git(repo, "commit", "-q", "--no-edit")
     if m.returncode != 0:
         conflicts = git(repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
         if git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
@@ -1029,9 +1074,31 @@ def adopt_lock(fd, path: Path):
         return None
 
 
+INBOX_LOCK = "inbox_git.lock"
+INBOX_HOLD = 60  # seconds to wait out the inbox: one hold has at most 40 s of network (inbox_lib.NET_TIMEOUT)
+
+
+def inbox_holds_lock() -> bool:
+    """The GitHub inbox (scripts/inbox_lib.py git_lock, since 2026-12-17) holds recover.lock, for the seconds a fetch
+    or a push takes. It holds ops/locks/inbox_git.lock around that, so whoever finds recover.lock taken can tell. A
+    recover started in those seconds would otherwise end with 'another recover is running', and the daily refresh
+    be lost for a day."""
+    import fcntl
+    path = ROOT / "ops" / "locks" / INBOX_LOCK
+    if not path.exists():
+        return False
+    with open(path, "a+") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return True
+    return False
+
+
 def take_lock(wait: float = 0, inherited=None):
     """One recover at a time: the hourly catch-up and the daily refresh must not run the pullers twice at once.
     wait: seconds to keep trying before giving up (a background child, which starts just after its parent let go).
+    While the holder is the inbox, it is waited out for INBOX_HOLD seconds whatever wait says.
     inherited: the fd of the lock a re-launch handed over (adopt_lock); the file is opened anew only without one."""
     import fcntl
     path = ROOT / "ops" / "locks" / "recover.lock"
@@ -1041,15 +1108,21 @@ def take_lock(wait: float = 0, inherited=None):
         if held is not None:
             return held
     fh = open(path, "a+")
-    until = time.monotonic() + wait
+    start = time.monotonic()
+    again = False  # tried once more since the inbox was last seen to hold it: it may have let go between two looks
     while True:
         try:
             fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return fh  # held until the process exits
         except OSError:
-            if time.monotonic() >= until:
-                fh.close()
-                return None
+            waited, brief = time.monotonic() - start, inbox_holds_lock()
+            if waited >= max(wait, INBOX_HOLD if brief else 0):
+                if brief or again:
+                    fh.close()
+                    return None
+                again = True
+                continue
+            again = False
             time.sleep(1)
 
 
