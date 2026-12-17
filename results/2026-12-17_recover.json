@@ -24,30 +24,30 @@
   {
    "step": "sync:research",
    "ok": true,
-   "detail": "was 21 behind and 0 ahead of origin; merged; uncommitted edits left as they were: ['data/INVENTORY.md', 'data/laevitas/family_closed.json', 'data/macro/usdc.json', 'data/macro/usdt.json', 'ops/done_checks/A1.json', 'ops/hourly.log', 'ops/manifests/changes.jsonl', 'ops/manifests/data__macro.json', 'ops/sweep_status', 'regime_tester/factors.py', 'results/2026-10-29_hourly.json', 'results/2026-11-17_",
-   "behind": "21",
+   "detail": "was 13 behind and 0 ahead of origin; merged; uncommitted edits left as they were: ['data/INVENTORY.md', 'data/laevitas/family_closed.json', 'data/macro/usdc.json', 'data/macro/usdt.json', 'ops/done_checks/A1.json', 'ops/hourly.log', 'ops/manifests/changes.jsonl', 'ops/manifests/data__macro.json', 'ops/sweep_status', 'regime_tester/factors.py', 'results/2026-10-29_hourly.json', 'results/2026-11-17_",
+   "behind": "13",
    "ahead": "0"
   },
   {
    "step": "sync:dashboard",
    "ok": true,
-   "detail": "was 0 behind and 1 ahead of origin; merged; uncommitted edits left as they were: none",
-   "behind": "0",
-   "ahead": "1"
+   "detail": "was 3 behind and 0 ahead of origin; merged; uncommitted edits left as they were: none",
+   "behind": "3",
+   "ahead": "0"
   },
   {
    "step": "disk",
    "ok": true,
    "detail": "/opt/data 30% used, 17.4G free; largest: data 4.3G, data/laevitas 1.2G, data/panel_xs_cache 0.9G, dashboard 0.3G, data/raw 0.2G, data/panel_xs_laevitas_fixed2 0.2G, data/panel_xs_laevitas 0.2G, data/panel_xs_laevitas.prev-20261121T221758Z 0.2G",
-   "used_pct": 29.6,
+   "used_pct": 29.7,
    "largest": [
     [
      "/opt/data/workspace/regime-tester/data",
-     4282021721
+     4283080370
     ],
     [
      "/opt/data/workspace/regime-tester/data/laevitas",
-     1206580613
+     1207389904
     ],
     [
      "/opt/data/workspace/regime-tester/data/panel_xs_cache",
@@ -55,11 +55,11 @@
     ],
     [
      "/opt/data/workspace/regime-tester/dashboard",
-     301153887
+     305483327
     ],
     [
      "/opt/data/workspace/regime-tester/data/raw",
-     243001017
+     243032710
     ],
     [
      "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed2",
@@ -95,11 +95,11 @@
     ],
     [
      "/opt/data/workspace/regime-tester/ops",
-     137932102
+     138589859
     ],
     [
      "/opt/data/workspace/regime-tester/ops/logs",
-     126391312
+     127023078
     ]
    ]
   },
@@ -131,20 +131,22 @@
   {
    "step": "supervise",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): supervise: checked 14, started [], skipped disabled ['sweep_xs']",
+   "detail": "exit 0, 1 attempt(s): supervise: checked 14, dead [], started [], skipped disabled ['sweep_xs'], pidfile repaired ['liq_history', 'liq_daily_sum'] (liq_history 606 -> 604; liq_daily_sum 616 -> 615)",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
   },
   {
    "step": "daemons",
-   "ok": false,
-   "detail": "11 alive; dead: ['liq_daily_sum', 'liq_history']",
+   "ok": true,
+   "detail": "13 alive; dead: none",
    "alive": [
     "delisted_pull",
     "funding_sum",
     "high_low",
     "laevitas_pull",
+    "liq_daily_sum",
+    "liq_history",
     "listed_pull",
     "live",
     "market_backfill",
@@ -153,15 +155,12 @@
     "scheduler",
     "supervisor"
    ],
-   "dead": [
-    "liq_daily_sum",
-    "liq_history"
-   ]
+   "dead": []
   },
   {
    "step": "restart:delisted_pull",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): delisted_pull: stopped (pid 597, terminated) | delisted_pull: started pid 3621 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/delisted_pull.log, version d46a5fb",
+   "detail": "exit 0, 1 attempt(s): delisted_pull: stopped (pid 3621, terminated) | delisted_pull: started pid 9496 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/delisted_pull.log, version 3c417b3",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -169,7 +168,7 @@
   {
    "step": "restart:funding_sum",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): funding_sum: stopped (pid 572, terminated) | funding_sum: started pid 3629 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/funding_sum.log, version d46a5fb",
+   "detail": "exit 0, 1 attempt(s): funding_sum: stopped (pid 3629, terminated) | funding_sum: started pid 9503 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/funding_sum.log, version 3c417b3",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -177,7 +176,7 @@
   {
    "step": "restart:high_low",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): high_low: stopped (pid 578, terminated) | high_low: started pid 3637 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/high_low.log, version d46a5fb",
+   "detail": "exit 0, 1 attempt(s): high_low: stopped (pid 3637, terminated) | high_low: started pid 9511 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/high_low.log, version 3c417b3",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -185,7 +184,23 @@
   {
    "step": "restart:laevitas_pull",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): laevitas_pull: stopped (pid 566, terminated) | laevitas_pull: started pid 3645 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/laevitas_pull.log, version d46a5fb",
+   "detail": "exit 0, 1 attempt(s): laevitas_pull: stopped (pid 3645, terminated) | laevitas_pull: started pid 9520 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/laevitas_pull.log, version 3c417b3",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "restart:liq_daily_sum",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): liq_daily_sum: stopped (pid 615, terminated) | liq_daily_sum: started pid 9527 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/liq_daily_sum.log, version 3c417b3",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "restart:liq_history",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): liq_history: stopped (pid 604, terminated) | liq_history: started pid 9535 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/liq_history.log, version 3c417b3",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -193,7 +208,7 @@
   {
    "step": "restart:listed_pull",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): listed_pull: stopped (pid 587, terminated) | listed_pull: started pid 3652 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/listed_pull.log, version d46a5fb",
+   "detail": "exit 0, 1 attempt(s): listed_pull: stopped (pid 3652, terminated) | listed_pull: started pid 9542 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/listed_pull.log, version 3c417b3",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -201,7 +216,7 @@
   {
    "step": "restart:live",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): live: stopped (pid 556, terminated) | live: started pid 3660 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/live.log, version d46a5fb",
+   "detail": "exit 0, 1 attempt(s): live: stopped (pid 3660, terminated) | live: started pid 9550 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/live.log, version 3c417b3",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -209,7 +224,7 @@
   {
    "step": "restart:market_backfill",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): market_backfill: stopped (pid 623, terminated) | market_backfill: started pid 3667 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/market_backfill.log, version d46a5fb",
+   "detail": "exit 0, 1 attempt(s): market_backfill: stopped (pid 3667, terminated) | market_backfill: started pid 9557 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/market_backfill.log, version 3c417b3",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -217,7 +232,7 @@
   {
    "step": "restart:okx_funding_sum",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): okx_funding_sum: stopped (pid 627, terminated) | okx_funding_sum: started pid 3675 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/okx_funding_sum.log, version d46a5fb",
+   "detail": "exit 0, 1 attempt(s): okx_funding_sum: stopped (pid 3675, terminated) | okx_funding_sum: started pid 9564 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/okx_funding_sum.log, version 3c417b3",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -225,7 +240,7 @@
   {
    "step": "restart:panel_append",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): panel_append: stopped (pid 634, terminated) | panel_append: started pid 3683 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/panel_append.log, version d46a5fb",
+   "detail": "exit 0, 1 attempt(s): panel_append: stopped (pid 3683, terminated) | panel_append: started pid 9583 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/panel_append.log, version 3c417b3",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -233,7 +248,7 @@
   {
    "step": "restart:scheduler",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 561, terminated) | scheduler: started pid 3701 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version d46a5fb",
+   "detail": "exit 0, 1 attempt(s): scheduler: stopped (pid 3701, terminated) | scheduler: started pid 9592 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/scheduler.log, version 3c417b3",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -241,7 +256,7 @@
   {
    "step": "restart:supervisor",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 552, terminated) | supervisor: started pid 3707 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version d46a5fb",
+   "detail": "exit 0, 1 attempt(s): supervisor: stopped (pid 3707, terminated) | supervisor: started pid 9598 (parent 1), log /opt/data/workspace/regime-tester/ops/logs/supervisor.log, version 3c417b3",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -257,7 +272,7 @@
   {
    "step": "laevitas",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): SUMMARY laevitas daily: basis_btc to 2026-12-16 (+42, 23 restated), basis_eth to 2026-12-16 (+42, 23 restated), oiw_funding_btc to 2026-12-16 (+18, 1 filled), oiw_funding_eth to 2026-12-16 (+18, 1 filled), rv_btc to 2026-12-16 (+18, 1 filled), rv_eth to 2026-12-16 (+18, 1 filled) | rv_btc: filled 1 days that had no row, at or before 2026-11-28: 2026-11-22 | rv_eth: filled 1 d",
+   "detail": "exit 0, 1 attempt(s): SUMMARY laevitas daily: basis_btc current 2026-12-16, basis_eth current 2026-12-16, oiw_funding_btc current 2026-12-16, oiw_funding_eth current 2026-12-16, rv_btc current 2026-12-16, rv_eth current 2026-12-16 | {\"date\": \"2026-12-17\", \"gaps\": {}, \"wrote\": null}",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -295,7 +310,7 @@
   {
    "step": "data_json",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3588306 panel_end 2026-12-16 series 122 dates 2522",
+   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3588555 panel_end 2026-12-16 series 122 dates 2522",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -333,35 +348,34 @@
    "gave_up": false
   },
   {
+   "step": "internals",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): internals as_of 2026-12-16 names 877 above_50d 0.1368",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "risk",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): {\"results\": \"results/2026-12-17_risk_daily.json\", \"as_of\": \"2026-12-16\", \"state\": \"risk_off_trend_down\", \"dial\": 0.1429, \"vol_scalar\": 0.7146, \"days_in_state\": 35, \"rules_fired\": [\"below the 200-day by 36.5 percent\", \"weekly band below\"], \"paper\": {\"since\": \"2026-11-20\", \"return\": -0.0415, \"hold_return\": -0.1976, \"through\": \"2026-12-16\"}, \"unavailable\": 17, \"stale\": []}",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
    "step": "assemble",
    "ok": true,
    "detail": "exit 0, 1 attempt(s): keys ['candidates', 'cycle', 'derivatives', 'extremes', 'heat_stats', 'internals', 'ls_board', 'pair_inputs', 'pairs_board', 'q1', 'risk', 'sweep', 'universe_rank']",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
-  },
-  {
-   "step": "push:dashboard",
-   "ok": true,
-   "detail": "   cb1b97c..ccbeb65  HEAD -> main"
-  },
-  {
-   "step": "sync:research",
-   "ok": true,
-   "detail": "was 4 behind and 1 ahead of origin; merged; uncommitted edits left as they were: ['data/INVENTORY.md', 'data/laevitas/family_closed.json', 'data/macro/usdc.json', 'data/macro/usdt.json', 'ops/done_checks/A1.json', 'ops/hourly.log', 'ops/manifests/changes.jsonl', 'ops/manifests/data__macro.json', 'ops/sweep_status', 'regime_tester/factors.py', 'results/2026-10-29_hourly.json', 'results/2026-11-17_a",
-   "behind": "4",
-   "ahead": "1"
-  },
-  {
-   "step": "push:research",
-   "ok": true,
-   "detail": "after merging origin:    3183ccd..ec05497  HEAD -> main"
   }
  ],
- "written_utc": "2026-12-17T12:24:42Z",
+ "written_utc": "2026-12-17T15:44:36Z",
  "provenance": {
   "script": "scripts/recover.py",
-  "script_blob": "48b6b492e5f8f9c0ea7e0c6490562930b1c3013b",
+  "script_blob": "bfc137a5343f1c36da7ba28d95f6970814e18c45",
   "script_tracked": true,
   "script_dirty": false,
   "argv": [],
@@ -369,8 +383,8 @@
    "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
    "scripts/recover.py"
   ],
-  "commit": "ec05497547ec5d129b219aa4a532e50d68a19e15",
-  "written_at": "2026-12-17T12:24:42Z",
+  "commit": "3c417b375e45443b56bd2a6fb58affe5721cea54",
+  "written_at": "2026-12-17T15:44:36Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -378,7 +392,7 @@
     "path": "data/panel.csv",
     "kind": "file",
     "bytes": 418540,
-    "mtime_ns": 1797510159172505134,
+    "mtime_ns": 1797522152718740865,
     "sha256": "8e335c3b250e973a1dc0d69c2d03a17bf0ee0cd68cd1f196fbcd0dcf9477017f"
    },
    {
@@ -389,6 +403,6 @@
     "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
    }
   ],
-  "payload_sha256": "a0b260ea502ff21eb83294d829b16c8802dfcec9352326944518380af1975a26"
+  "payload_sha256": "12b8ee8c9adacba1bcbf766afbefca007bde568cdb1a8b0952df79ce59c355e4"
  }
 }

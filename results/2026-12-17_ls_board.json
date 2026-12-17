@@ -197,8 +197,8 @@
    "--mode",
    "xs"
   ],
-  "commit": "d46a5fbf39500160d4ec389cba4dad59d9aee384",
-  "written_at": "2026-12-17T12:24:31Z",
+  "commit": "3c417b375e45443b56bd2a6fb58affe5721cea54",
+  "written_at": "2026-12-17T15:44:24Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
