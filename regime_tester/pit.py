@@ -2,8 +2,11 @@
 
 A name is listed on a date when that date falls between its first and last
 archive file. Binance publishes no stopped flag, so a name whose last file is
-before the span pull date is delisted, the same rule the other two exchanges
-record explicitly. The cutoff is read from the span files, never typed.
+before that venue's newest one is delisted, the same rule the other two
+exchanges record explicitly (stopped). The cutoff is read from the span files,
+never typed, and from each venue's own file: scripts/universe_refresh.py moves
+the Binance file every day and the other two are not refreshed, so one cutoff
+over all three would call every live Bybit and OKX name delisted.
 """
 
 import csv
@@ -32,18 +35,20 @@ def span_rows(directory=None):
         if not path.exists():
             continue
         with open(path) as handle:
-            for raw in csv.DictReader(handle):
-                rows.append({
-                    "exchange": exchange,
-                    "symbol": raw["symbol"],
-                    "listed_from": raw["first"][:10],
-                    "listed_to": raw["last"][:10],
-                })
+            found = list(csv.DictReader(handle))
+        newest = max((raw["last"][:10] for raw in found), default="")
+        for raw in found:
+            stopped = str(raw.get("stopped") or "").strip()
+            rows.append({
+                "exchange": exchange,
+                "symbol": raw["symbol"],
+                "listed_from": raw["first"][:10],
+                "listed_to": raw["last"][:10],
+                "delisted": int(float(stopped)) if stopped else int(raw["last"][:10] < newest),
+            })
     frame = pd.DataFrame(rows)
     if frame.empty:
         return frame
-    cutoff = frame["listed_to"].max()
-    frame["delisted"] = (frame["listed_to"] < cutoff).astype(int)
     return frame.sort_values(["exchange", "symbol"]).reset_index(drop=True)
 
 

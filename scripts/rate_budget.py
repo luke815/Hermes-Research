@@ -2,8 +2,9 @@
 
 Per-minute token buckets held in a file lock, so every script on this machine
 draws from the same budget: 22 calls for the shared pulls, 8 for the live
-daemon, 8 for the intraday backfill, 200 for Laevitas. A 429 is pacing, not
-failure: honour Retry-After exactly once, then stop. The caller keeps what it
+daemon, 8 for the intraday backfill, 200 for Laevitas, and two for the long
+daily store so it never takes a shared call: 240 for Binance's file archive
+and 40 for its API. A 429 is pacing, not failure: honour Retry-After exactly once, then stop. The caller keeps what it
 has already written and resumes on the next run. No call is ever retried twice
 inside one run.
 
@@ -33,6 +34,8 @@ from datetime import timezone
 BUDGET_PER_MINUTE = 22
 RESERVED_PER_MINUTE = 8
 LAEVITAS_PER_MINUTE = 200
+ARCHIVE_PER_MINUTE = 240  # files from data.binance.vision, which is object storage, not the exchange's API
+LONG_STORE_PER_MINUTE = 40  # panel_xs_long's fapi calls: at most weight 400 of the 2,400 a minute Binance allows
 COINALYZE_PER_MINUTE = 36  # symbol-calls; the vendor's 40 less headroom for a probe
 COINALYZE_HOST = "api.coinalyze.net"
 COINALYZE_KEY = "coinalyze_w"  # [[t, cost], ...] for the last 60 seconds
@@ -51,7 +54,8 @@ def _take(now, allowance):
             state = {}
         stamps = state.setdefault(allowance, [])
         cap = {"live": RESERVED_PER_MINUTE, "laevitas": LAEVITAS_PER_MINUTE,
-               "intraday": RESERVED_PER_MINUTE}.get(
+               "intraday": RESERVED_PER_MINUTE, "archive": ARCHIVE_PER_MINUTE,
+               "long_store": LONG_STORE_PER_MINUTE}.get(
             allowance, BUDGET_PER_MINUTE)
         window = [t for t in stamps if now - t < 60]
         wait = 0.0

@@ -24,3 +24,5 @@ ops/alerts_state.json
 ops/alerts_last_crash
 # every USDT mark, rewritten by the live daemon every five minutes
 data/intraday/marks.json
+# the long daily store and its parts; rebuilt by scripts/panel_xs_long.py
+data/panel_xs_long/

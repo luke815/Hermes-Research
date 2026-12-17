@@ -5,6 +5,8 @@ copy exits on the lock. The health check reads heartbeats and the hosted files
 and posts to Telegram when the set of problems changes, plus one daily list.
 
 Jobs, UTC:
+  04:10  Binance universe refresh: settled perps retired, new coin perps added (exit 3, a listing that failed or a
+         guard that refused, writes nothing and is tried again like any failure)
   05:30  Coinalyze refresh (refresh_coinalyze.py --deadline 780); exit 75, work
          left, closes the slot: recover's catch-up retries it, not this loop
   05:35  laevitas refresh; exit 3, a guard refusing the vendor's daily rows, closes
@@ -21,6 +23,8 @@ Jobs, UTC:
   every hour at :35  funding_rate on data/panel_xs rows without it (time-boxed; idle once current; exit 3, a guard
                      refusing a name's page, closes the slot as a failure, and every run exits 3 while the refusal
                      stands, a run that waits for panel_append included; the health check names each refused name)
+  every hour at :45, but 05-07  the long daily store data/panel_xs_long (time-boxed; idle between weekly rounds; exit 3,
+                     a listing or a name refused, closes the slot as a failure)
   every hour at :05  health check
 
 A daily job may start from its minute until 120 minutes later, the same UTC
@@ -56,7 +60,10 @@ STATUS = os.path.join(ROOT, "ops", "sweep_status")
 # ok_codes: exits that count as a clean run (default [0]). done_codes: exits that close the slot for the day
 # although the run is not clean. args: appended to the script, run under the same PY and ENV. standing: a JSON file the
 # script keeps of what a done code is about, {name: {"why", "since"}}; the health check posts each name on its own.
+# not_hours: the UTC hours an hourly job leaves out.
 JOBS = [
+    # after panel_append's day (done about 00:45), so yesterday's zero-volume bars are there to confirm a settled name
+    {"name": "universe_refresh", "at": "04:10", "script": "scripts/universe_refresh.py"},
     {"name": "daily_refresh", "at": "05:30", "script": "scripts/refresh_coinalyze.py",
      "args": ["--deadline", "780"], "timeout": 900, "done_codes": [75]},
     # exit 3: a guard refused the vendor's daily basis, funding or vol rows (backlog N10); the same rows come back, so
@@ -80,6 +87,10 @@ JOBS = [
     # a clean wait would post the refusal as cleared at 01:05 and as new again at 02:05
     {"name": "panel_xs_funding", "at": ":35", "script": "scripts/panel_xs_funding.py", "args": ["--max-seconds", "420"],
      "timeout": 900, "ok_codes": [0, 75], "done_codes": [3], "standing": "ops/panel_xs_funding_refused.json"},
+    # every USDT perp from its first day, for studies (2026-12-17): its own call allowances, last of the hour, and not
+    # while the 05:30 to 07:00 pulls run. 420 s, then room for the chunk of files in flight
+    {"name": "panel_xs_long", "at": ":45", "script": "scripts/panel_xs_long.py", "args": ["--max-seconds", "420"],
+     "timeout": 900, "ok_codes": [0, 75], "done_codes": [3], "not_hours": (5, 6, 7)},
     {"name": "health", "at": ":05", "script": None},
 ]
 WINDOW_MIN = 120  # a daily job may start from its minute until this many minutes later, same UTC day
@@ -119,7 +130,7 @@ def due(job, now):
     second fire.
     """
     if hourly(job):
-        return now.strftime("%M") >= job["at"][1:]
+        return now.hour not in job.get("not_hours", ()) and now.strftime("%M") >= job["at"][1:]
     start, end = window(job)
     return start <= now.hour * 60 + now.minute < end
 

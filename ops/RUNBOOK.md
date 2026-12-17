@@ -240,6 +240,30 @@ The no-agent jobs go on: daemons are restarted within five minutes and the data 
 stop until the credit returns or the owner pins those jobs to another provider (`hermes cron edit <id> --provider
 <name> --model <model>`); that is the owner's decision.
 
+## The Binance universe
+The scheduler runs scripts/universe_refresh.py daily at 04:10 UTC (since 2026-12-17; before, data/universe.csv was
+frozen at about 2026-11-02). One exchangeInfo call says which USDT perps trade and which settled. A settled name is
+marked delisted with the last day it traded, once data/panel_xs (or Binance's klines) shows no volume after its
+settlement day; a new coin perp is added 7 days after its listing. It never removes a name, and the panel files stay.
+Lines to read:
+- `REFUSED universe_refresh <day>: <reason>; nothing written` (exit 3): the listing failed, came back short, or the run
+  would change more names than a day explains. Post it unedited. The slot tries three times, then again the next day.
+  If the reason ends with `--allow-retire N`, check the names in results/<day>_binance_listing.json (found.ended)
+  against Binance's delisting announcements first; the owner decides.
+- `RETIRED`, `ADDED`: what changed. The backlog of the freeze (about 139 names) leaves 20 a day, for about a week:
+  faster would make the long/short board and the internals read the day as a partial refresh. While it runs, breadth
+  and universe counts fall as names that had not traded for months drop out; that is the repair, not a market move.
+- `HELD`: the exchange and the panel do not agree; the name stays live. `FLAT`: trading per the exchange, no volume for
+  3 days.
+- `RELISTED`: the symbol names a new contract now, a coin listed again or a stock under a dead coin's ticker. The old one
+  is retired at its last trade, also when its row was still live, and the new one is not added: the owner decides. If the
+  line says that days of the new one are in the old file, post it: the boards read data/panel_xs by file, so those days
+  read as the old coin's until the file is repaired.
+- `ENDS-SOON`: a live name with a settlement date set by the exchange.
+Perps on stocks, indices, FX and commodities are not added; data/binance_listings.csv has every USDT perp with its type,
+listing date and status. The files before a change are in data/universe_history/. Do not run build_universe_csv.py to
+refresh: it builds from the span files, and refuses when the Binance one is old.
+
 ## data/panel_xs holes
 The scheduler runs scripts/refill_panel_xs.py every hour at :25 for at most 7 minutes. It asks only for interior holes,
 remembers a run the vendor had no bar for (ops/refill_panel_xs_nobar.json, 14 days) and is idle once filled. It waits
@@ -280,3 +304,25 @@ every cell it fills up to 2026-12-17 in ops/panel_xs_funding_filled.json (box-lo
 out of the past weeks (`history.past_funding` in its key says how many, and an `error` there means past weeks may have
 moved: post it). Never delete or edit that file. The board's
 `FUND-STALE ls_board` line says how many names had none on the day and which decile names were left unfiltered.
+
+## The long history store
+data/panel_xs_long holds every USDT perp Binance ever listed, one file per contract life, daily from its first day, in
+data/panel_xs's columns and units. It exists because the panel's live names start around 2022-10-06 while the names that
+stopped before then are whole. It is for studies; no board reads it, and data/panel_xs is never written from it.
+The scheduler runs scripts/panel_xs_long.py every hour at :45 for at most 7 minutes, not from 05 to 07 UTC. The first
+round takes about 3 to 5 days; then a round a week, a few runs, and idle in between. It has its own request allowances,
+so it does not slow another pull. Any run may be stopped; the next one goes on where it was. Lines to read:
+- `SUMMARY panel_xs_long <day>: to <day>: N symbols built, M of K left, ...` with exit 75: the round goes on next hour.
+  `round complete` ends it and writes results/<day>_long_store.json: names by year alive and dead, holes, the agreement
+  with data/panel_xs, refused names. The same table any time, no network: `sh scripts/py scripts/panel_xs_long.py --report`.
+- `REFUSED panel_xs_long <SYMBOL>: <reason>` (exit 3): the name's closes differ from data/panel_xs, or an archive file
+  is not what its name says. Its file is in data/panel_xs_long/refused/, not in the store. Post the line unedited. Do
+  not copy the file back by hand. `--redo SYMBOL` fetches the name again from nothing.
+- `REFUSED panel_xs_long <day>: no new listing: ...`: the archive's or the exchange's listing came back short. Nothing
+  changed; the next hour tries again.
+- `WAITING panel_xs_long: a request failed for ...`: asked again next hour. The same name for days needs a look.
+Before any study reads the store: `sh scripts/py scripts/check_panel_long.py` (no network, about 10 seconds), or
+`require()` from it in the study. Exit 1 and FAIL lines: do not run the study; post them. A jump, or a file that starts
+long after the listing date, that is real goes into its ACCEPTED table with the reason, through a pull request. The
+first full store will likely need a few. Its column crypto is 1 for coins. A dead coin whose ticker a stock has now is a
+life of its own with kind unknown and crypto 1; a WARN line names the ones whose type is a guess.
