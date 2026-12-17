@@ -608,7 +608,7 @@ class LsBoardDatedReadings(unittest.TestCase):
         c = oi["C"]
         self.assertAlmostEqual(sig.loc["C", "oi_chg30"], c.iloc[-1] / c.iloc[-31] - 1)
         self.assertEqual(sig.loc["C", "oi_date"], day(-1))
-        # the rule's filter is unchanged: the percentile reads the last value it has, as before
+        # fund_pct stays the third column; its 3-day age cut (2026-12-17) is tested in tests/test_ls_funding_age.py
         self.assertEqual(list(sig.columns[:3]), ["rs30", "rs7", "fund_pct"])
 
     def test_a_carried_oi_change_is_still_thirty_days_and_its_base_is_never_carried(self):

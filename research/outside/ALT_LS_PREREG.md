@@ -39,3 +39,19 @@ of the history; a change is a new pre-registration with a new ledger.
 Lag 2; decile = top/bottom 20 percent; hold 14 days; drop the best 3 weeks; a universe without the funding filter;
 the same rule on 2021-2022 only; and whether the spread is explained by beta (regress basket relative returns on BTC's
 return over the hold).
+
+## Amendment 2026-12-17: the funding reading must be fresh (owner decision)
+The 2026-12-17 audit found that no funding reading in data/panel_xs was newer than mid-November: nothing extended the
+column after the A1 rewrite of 2026-11-20 (scripts/panel_xs_funding.py now does). The percentile ranked the last value
+on file however old it was, so fund_pct was the same number for a name every week (2026-12-07, 2026-12-14 and the
+2026-12-16 board), and that frozen reading removed ICNT, IDOL and VVV from the longs and BULLA and AKE from the shorts
+on the 2026-12-16 board.
+From the first week listed after this change, the crowding percentile reads a funding reading only when it is dated at
+most 3 days before the list's date (FUND_MAX_AGE_DAYS in scripts/alt_ls_board.py). A name without one has no
+percentile and is not filtered, as a name with no funding never was, and its board row says "funding stale since
+<date>". This is a data rule, not a tune: it was not chosen on the history or the ledger, and no threshold, horizon,
+decile or cost changes. Weeks already in results/ls_ledger.csv keep their lists; rows listed under the cut carry
+fund_rule max_age_3d and the ledger scores the two apart. The history on the board is recomputed with the cut, so it
+describes the rule as it now runs; history.old_rule gives the same weeks with the reading of any age and names the
+weeks whose baskets differ. Whether the weeks listed before the cut count toward the pass rule's 20 live weeks is the
+owner's call; the ledger keeps them apart either way.
