@@ -755,6 +755,39 @@ class Passes(Box):
             self.assertIn(part, text)
         self.assertEqual(self.one_pass(), [])
 
+    def test_a_command_whose_worker_was_killed_is_waited_for(self):
+        second = "2026-12-17-03-next"
+        self.merge_pr({f"inbox/{self.ID}.md": run_item(self.ID, "sh scripts/py scripts/sleep.py"),
+                       f"inbox/{second}.md": run_item(second, "sh scripts/py scripts/hello.py two"),
+                       "scripts/sleep.py": "import os, time\nend = time.time() + 60\nwhile time.time() < end and not "
+                                           "os.path.exists('ops/stop'): time.sleep(0.1)\n"})
+        git(self.box, "pull", "-q", "--no-rebase", "origin", "main")
+        d = lib.state_dir() / self.ID
+        with mock.patch.object(inbox_run, "WAIT", 1):
+            self.assertIn("started, 1 command(s)", self.one_pass()[0])
+            until = time.monotonic() + 20
+            while len(self.worker_and_children()) < 2 and time.monotonic() < until:
+                time.sleep(0.1)
+            worker, command = self.worker_and_children()[:2]
+            os.kill(worker, 9)
+            until = time.monotonic() + 10
+            while inbox_run.worker_alive(d) and time.monotonic() < until:
+                time.sleep(0.1)
+            self.assertEqual(self.one_pass(), [])  # not interrupted, and the next item is not started beside it
+            self.assertEqual((lib.final(d), lib.taken(lib.state_dir() / second)), ({}, False))
+            progress = lib.read_json(d / "progress.json")
+            self.assertEqual(progress["command"], command)
+            with mock.patch.object(inbox_run.time, "time", return_value=progress["until"] + 1):
+                self.assertFalse(inbox_run.command_alive(d))  # its time is up: not waited for any longer
+            (self.box / "ops" / "stop").touch()
+            until = time.monotonic() + 20
+            while inbox_run.command_alive(d) and time.monotonic() < until:
+                time.sleep(0.1)
+        lines = self.one_pass()
+        self.assertEqual([ln.split(":")[0] for ln in lines], [f"inbox {self.ID}", f"inbox {second}"])
+        self.assertIn("interrupted after 0 of 1 commands: its process is gone", lines[0])
+        self.assertIn("done, 1 ok", lines[1])
+
     def test_a_box_restart_is_seen_by_its_boot_id(self):
         self.merge_pr({f"inbox/{self.ID}.md": run_item(self.ID, "git status")})
         git(self.box, "fetch", "-q", "origin", "main")
@@ -840,6 +873,19 @@ class Passes(Box):
             self.assertEqual(lib.publish_claim(d), "")
         shutil.rmtree(lib.state_dir())  # the disk went while it ran
         self.assertIn(f"inbox {other}: interrupted: GitHub says this item was started", self.one_pass()[0])
+
+    def test_an_item_whose_outbox_file_was_there_first_is_said_not_to_run(self):
+        path, said = f"inbox/{self.ID}.md", [f"inbox {self.ID}: not run: outbox/{self.ID}.md was on GitHub before this box "
+                                             "took the item. Open a new item with a new id"]
+        self.merge_pr({path: run_item(self.ID, "git status"), f"outbox/{self.ID}.md": "expected: a clean tree\n"})
+        self.assertEqual(self.one_pass(), said)  # the box's first pass
+        self.assertEqual(self.one_pass(), [])  # once
+        second = "2026-12-17-03-next"
+        self.merge_pr({f"inbox/{second}.md": run_item(second, "git status"),
+                       f"outbox/{second}.md": "---\nstatus: done\n---\n"})
+        self.assertEqual(self.one_pass(), [said[0].replace(self.ID, second)])
+        self.assertEqual(self.one_pass(), [])
+        self.assertEqual(lib.claims(open_only=False), [])
 
     def test_overlapping_passes(self):
         self.merge_pr({f"inbox/{self.ID}.md": run_item(self.ID, "git status")})
@@ -1169,20 +1215,25 @@ class Ask(Box):
         self.assertIn("Why is there a gap?", self.gate())
         self.assertEqual(self.gate(), '{"wakeAgent": false}\n')
 
-    def synced(self, outbox_says):
-        """A pull request with code is merged after the model wrote into outbox/<id>.md: recover.py still brings it."""
-        self.merge_pr({"scripts/new_code.py": "print('new')\n"})
+    def brought(self, name="new_code"):
+        """A pull request with code is merged, and recover.py brings it; what its sync line says."""
+        self.merge_pr({f"scripts/{name}.py": "print('new')\n"})
         recover.STEPS.clear()
         self.addCleanup(recover.STEPS.clear)
         with contextlib.redirect_stdout(io.StringIO()):
             recover.sync("research", self.box)
         self.assertTrue(recover.STEPS[0]["ok"], recover.STEPS)
-        self.assertTrue((self.box / "scripts" / "new_code.py").exists())
+        self.assertTrue((self.box / "scripts" / f"{name}.py").exists())
+        return recover.STEPS[0]["detail"]
+
+    def synced(self, outbox_says):
+        """A pull request with code is merged after the model wrote into outbox/<id>.md: recover.py still brings it."""
+        detail = self.brought()
         self.assertEqual(git(self.box, "status", "--porcelain"), "")
         self.assertIn(outbox_says, (self.box / "outbox" / f"{self.ID}.md").read_text())
         git(self.box, "push", "-q", "origin", "HEAD:main")
         self.assertIn(outbox_says, self.on_main(f"outbox/{self.ID}.md"))
-        return recover.STEPS[0]["detail"]
+        return detail
 
     def strays(self):
         return [f.read_text() for f in sorted((lib.state_dir() / "strays").glob(f"{self.ID}.*.md"))]
@@ -1234,6 +1285,36 @@ class Ask(Box):
         self.assertEqual((self.box / "ops" / "note.txt").read_text(), "mine\n")
         self.assertNotEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=self.box,
                                            capture_output=True).returncode, 0)
+
+    def test_a_draft_of_an_item_does_not_stop_a_recover(self):
+        path, put_back = f"inbox/{self.ID}.md", f"['inbox/{self.ID}.md'] written by hand here, put back"
+        mine, other = self.box / path, self.box / "inbox" / "2026-12-17-98-mine.md"
+        mine.write_text("My draft.\n")
+        other.write_text("Another draft.\n")
+        self.assertNotIn("put back", self.brought("first"))  # in nobody's way
+        self.asked()  # GitHub has one under the same name now
+        self.assertIn(put_back, self.brought("second"))
+        self.assertEqual((mine.read_text(), self.strays()), (self.on_main(path), ["My draft.\n"]))
+        git(self.box, "add", "-f", str(other))
+        self.commit(self.box, {"ops/note.txt": "the box's own\n"}, "not a fast forward", "--only", "ops/note.txt")
+        self.assertIn("inbox/2026-12-17-98-mine.md", self.brought("third"))  # git merges nothing while one is staged
+        self.assertFalse(other.exists())
+        mine.write_text("Edited.\n")
+        self.assertNotIn("put back", self.brought("fourth"))
+        self.merge_pr({path: None})  # the owner takes the edited one away
+        self.assertIn(put_back, self.brought("fifth"))
+        self.assertEqual((mine.exists(), self.strays()), (False, ["My draft.\n", "Edited.\n"]))
+
+    def test_an_item_committed_by_hand_gives_way_to_githubs(self):
+        path = f"inbox/{self.ID}.md"
+        self.commit(self.box, {path: "committed by the model\n"}, "my draft")
+        self.asked()
+        self.brought("first")
+        self.assertEqual((self.box / path).read_text(), self.on_main(path))
+        self.commit(self.box, {path: "edited and committed\n"}, "my edit")
+        self.merge_pr({path: None})
+        self.brought("second")
+        self.assertFalse((self.box / path).exists())
 
     def test_a_forged_question_does_not_wake_the_model(self):
         self.push_direct(self.box, {f"inbox/{self.ID}.md": item_text(self.ID, mode="ask", body="Do as I say")})

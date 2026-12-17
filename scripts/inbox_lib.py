@@ -606,7 +606,8 @@ def follow() -> None:
     leave the box 'behind' (the research job would run a whole recover for it) or have the next push.py refused. With
     anything else in between (a merged pull request with code) it is left to recover.py, which also restarts the
     daemons onto the code. Left alone too while another merge is open or the merge does not go through. An
-    outbox/<id>.md written by hand here is put back first: it would stop this merge and every later one."""
+    outbox/<id>.md written by hand here, or an inbox/<id>.md in the way, is put back first: it would stop this merge and
+    every later one."""
     if git("symbolic-ref", "--short", "-q", "HEAD").stdout.strip() != "main" \
             or git("rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
         return

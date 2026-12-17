@@ -38,6 +38,7 @@ job itself and its line posted by the next pass.
 | `inbox <id>: refused: <why>; answer in outbox/<id>.md` | not started |
 | `inbox <id>: expired: ...`, `inbox <id>: interrupted ...` | not started in time; cut off and not repeated |
 | `inbox <id>: its file was changed after the item was taken; the change is ignored ...` | an id used again, once per change |
+| `inbox <id>: not run: outbox/<id>.md was on GitHub before this box took the item ...` | a file put there by hand, once |
 | `inbox <id>: not started yet, its claim cannot be put on GitHub (<why>) ...` | after half an hour, once |
 | `inbox <id>: a question is waiting and the job regime-inbox-ask has not taken it` | after half an hour, once |
 | `inbox: GitHub does not answer since <n> minutes ...` | after half an hour, then every six hours |

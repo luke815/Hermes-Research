@@ -359,6 +359,7 @@ def untrack_box_local(repo: Path) -> None:
 
 
 OUTBOX = ":(glob)outbox/[0-9]*.md"  # the inbox's answers (scripts/inbox_lib.py), README.md aside
+ITEMS = ":(glob)inbox/[0-9]*.md"  # and its items, which come by a merged pull request only
 
 
 def restore_outbox() -> list:
@@ -366,11 +367,15 @@ def restore_outbox() -> list:
     has none, and return their names. Answers are published straight to GitHub's main and come here by a merge only. A
     model that writes its answer into that file (2026-12-17, found in review) leaves an edit that makes git refuse every
     later merge of main, so no merged pull request would reach the box. What was written is kept in
-    ops/inbox_state/strays/. Nothing is touched while a merge is open: its own new answers look the same."""
+    ops/inbox_state/strays/. Nothing is touched while a merge is open: its own new answers look the same.
+    The same for an inbox/<id>.md drafted or edited here, once it is in the way: GitHub's main has another one under that
+    name, or it is staged. A draft that stops no merge stays where it is."""
     if git(ROOT, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
         return []
-    r = git(ROOT, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", OUTBOX)
-    paths = [rec[3:] for rec in r.stdout.split("\0") if rec] if r.returncode == 0 else []
+    r = git(ROOT, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", OUTBOX, ITEMS)
+    paths = [rec[3:] for rec in r.stdout.split("\0") if rec and (
+        rec[3:].startswith("outbox/") or rec[0] not in " ?"
+        or git(ROOT, "diff", "--quiet", "HEAD", "origin/main", "--", rec[3:]).returncode == 1)] if r.returncode == 0 else []
     for path in paths:
         full = ROOT / path
         if full.is_file() and not full.is_symlink():
@@ -388,9 +393,10 @@ def restore_outbox() -> list:
 def settle_conflicts(repo: Path, keep_local: tuple = ()) -> bool:
     """After a merge of origin/main that stopped: True when every conflict could be settled without a judgement, so the
     merge can be committed. A file in keep_local is generated here: the local build stays. An answer of the inbox
-    (OUTBOX) is GitHub's: a copy committed here by hand gives way."""
+    (OUTBOX) and an item (ITEMS) are GitHub's: a copy committed here by hand gives way."""
     conflicts = git(repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
-    theirs = git(repo, "diff", "--name-only", "--diff-filter=U", "--", OUTBOX).stdout.split() if repo == ROOT else []
+    theirs = (git(repo, "diff", "--name-only", "--diff-filter=U", "--", OUTBOX, ITEMS).stdout.split()
+              if repo == ROOT else [])
     if not conflicts or not set(conflicts) <= {*keep_local, *theirs}:
         return False
     for path in conflicts:
@@ -404,8 +410,8 @@ def settle_conflicts(repo: Path, keep_local: tuple = ()) -> bool:
 
 def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     """Fetch origin and merge origin/main. Local edits to tracked files are committed first so nothing is lost;
-    for files in keep_local a conflicting hunk keeps the local side (generated files only), and the inbox's answers are
-    always GitHub's (restore_outbox, settle_conflicts). Any other conflict aborts."""
+    for files in keep_local a conflicting hunk keeps the local side (generated files only), and the inbox's answers and
+    items are always GitHub's (restore_outbox, settle_conflicts). Any other conflict aborts."""
     if not (repo / ".git").exists():
         record(f"sync:{name}", False, f"{repo} is not a git checkout")
         return

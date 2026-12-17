@@ -11,12 +11,13 @@ A pass, under ops/locks/inbox.lock so two never overlap:
 1. ask GitHub for main's commit (one line, no lock). The same as last time and nothing open: done.
 2. fetch if it moved.
 3. settle what is open: an item whose worker is gone (the box restarted, the process was killed) is ended as
-   interrupted, with what it had done so far; an answer not on GitHub yet is pushed.
+   interrupted, with what it had done so far; an answer not on GitHub yet is pushed. When only the worker was killed, its
+   command has a session of its own and lives on: the item stays open until that ends or its time is up.
 4. judge the new files. Refused and expired ones are answered at once. The first mode run item that may run is claimed,
    the claim is pushed, and a worker is started; the others wait for the next pass, so two never run at once. When the
    claim cannot be pushed nothing starts and the next pass takes the item again. A mode ask item is left for
    inbox_gate.py. An item that cannot be judged for an error is left for the next pass too, the others go on, and the
-   pass ends with exit 1 and that error.
+   pass ends with exit 1 and that error. One that has an outbox file this box knows nothing of is not run, which is said.
 5. wait up to 40 seconds for the worker, then print the lines not posted yet. A job that needs longer gets a line for
    its start now and one for its end from a later pass.
 
@@ -31,6 +32,7 @@ that is the interrupted case.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -131,9 +133,13 @@ def work(item_id: str, lock_fd: int) -> int:
     d = lib.state_dir() / item_id
     c, results = lib.claim_info(d), []
 
-    def save(current) -> None:
-        lib.write_text(d / "progress.json", json.dumps({"pid": os.getpid(), "results": results, "current": current},
-                                                       indent=1))
+    def save(current, **command) -> None:
+        lib.write_text(d / "progress.json", json.dumps({"pid": os.getpid(), "results": results, "current": current,
+                                                        **command}, indent=1))
+
+    def begun(pid, limit) -> None:
+        with contextlib.suppress(OSError):  # a full disk: the command goes on, only its process id is not known
+            save(len(results), command=pid, until=time.time() + limit)
 
     try:
         blind, room = lib.load_mask(), ALL_KEEP
@@ -145,7 +151,7 @@ def work(item_id: str, lock_fd: int) -> int:
             except inbox_commands.Refused as exc:
                 results.append({"state": "refused", "why": lib.short(exc, 300), "exit": None, "seconds": 0})
                 continue
-            r = inbox_commands.run(kind, argv, raw)
+            r = inbox_commands.run(kind, argv, raw, begun)
             text = f"(withheld: {blind})" if blind else kept_output(raw, room)
             room -= len(text)
             lib.write_text(d / f"{i + 1}.txt", text + "\n")
@@ -191,6 +197,20 @@ def start(item_id: str, item: dict) -> tuple:
 
 
 # ---------------------------------------------------------------- the pass
+def command_alive(d: Path) -> bool:
+    """The command a killed worker left behind (kill -9, out of memory) still runs, or something of its process group
+    does, and its time is not up. Past that nothing is waited for: the number may be another process's by then, which is
+    also why nothing is killed by it."""
+    progress = lib.read_json(d / "progress.json")
+    if not progress.get("command") or time.time() > progress.get("until", 0):
+        return False
+    try:
+        os.killpg(progress["command"], 0)
+    except OSError:
+        return False
+    return True
+
+
 def gone(d: Path, c: dict) -> str:
     """Why an item that started and has no end will not get one, or '' while it still may."""
     if c["boot"] and c["boot"] != lib.boot_id():
@@ -202,7 +222,7 @@ def gone(d: Path, c: dict) -> str:
     if lock is None:
         return ""
     lock.close()
-    return "" if lib.final(d) else "its process is gone (killed, or the box restarted)"
+    return "" if lib.final(d) or command_alive(d) else "its process is gone (killed, or the box restarted)"
 
 
 def interrupt(d: Path, c: dict, why: str) -> None:
@@ -293,6 +313,13 @@ def take_new(tip: str, seen: dict) -> tuple:
         try:
             verdict, why, item = ("wait", "", {}) if away else lib.judge(tip, item_id, raw, line)
             if verdict == "done":
+                if item_id not in seen.setdefault("answered", []):
+                    seen["answered"].append(item_id)
+                    where = lib.outbox_path(item_id)
+                    # a box that lost its state finds its own answers there, with a status or taken away since: not said
+                    if seen.get("tip") or (lib.blob(tip, where) and lib.answered(tip, item_id) == "removed"):
+                        post(f"inbox {item_id}: not run: {where} was on GitHub before this box took the item. Open a new "
+                             "item with a new id")
                 continue
             item = {**item, "file": lib.file_id(raw)}
             if verdict in ("refused", "expired"):

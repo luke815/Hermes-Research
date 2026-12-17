@@ -309,15 +309,17 @@ def stop_group(p: subprocess.Popen) -> None:
             continue
 
 
-def run(kind: str, argv: list, out: Path) -> dict:
+def run(kind: str, argv: list, out: Path, begun=lambda pid, limit: None) -> dict:
     """Run one checked command, its output (stdout and stderr together) into the file `out`. Into a file, not a pipe:
-    a daemon that recover.py starts could keep a pipe open and this would wait for it. Never raises."""
+    a daemon that recover.py starts could keep a pipe open and this would wait for it. Never raises. begun is told the
+    command's process id, which is its process group's too, and its time limit; it must not raise."""
     limit, began, why = SCRIPT_TIMEOUT if kind == "script" else READ_TIMEOUT, time.monotonic(), ""
     try:
         with open(out, "wb") as fh:
             p = subprocess.Popen(argv, cwd=str(recover.ROOT), stdin=subprocess.DEVNULL, stdout=fh,
                                  stderr=subprocess.STDOUT, start_new_session=True, close_fds=True,
                                  env=plain_env() if kind == "read" else None)  # None: a script gets this run's own
+            begun(p.pid, limit)
             while True:
                 try:
                     code = p.wait(timeout=0.5)
