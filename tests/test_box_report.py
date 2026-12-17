@@ -330,13 +330,19 @@ class ReportOnAFakeBox(unittest.TestCase):
         self.assertIn("rows 2 span ('2026-12-01', '2026-12-02')", dg)
         self.assertIn("CAKEUSDT rows 1", dg)
 
+    def test_the_jobs_section_knows_every_daily_job_of_the_scheduler(self):
+        with mock.patch.object(sys, "path", [str(REPO / "scripts"), *sys.path]):
+            import scheduler
+        self.assertEqual(list(load().JOBS), [j["name"] for j in scheduler.JOBS if not scheduler.hourly(j)])
+
     def test_jobs_health_audit_cron_consumers(self):
         jobs = self.section("jobs")
         self.assertIn("macro_pull 2", jobs)  # scheduler.log runs that day
         self.assertRegex(jobs, r"macro_pull: ran_at 06:59 exit 1 ok False attempts 3 tail macro_pull: no manifest")
         self.assertRegex(jobs, r"laevitas_snapshot: not a scheduler record \(keys \['provenance', 'rows'\]; "
                                r"provenance yes\)")
-        self.assertRegex(jobs, r"\d{4}-\d\d-\d\d no record: daily_refresh, laevitas_refresh, laevitas_snapshot, ")
+        self.assertRegex(jobs, r"\d{4}-\d\d-\d\d no record: universe_refresh, daily_refresh, laevitas_refresh, rerank, "
+                               r"laevitas_snapshot, ")
         health = self.section("health")
         self.assertIn("posted True (new) problems 2", health)
         self.assertIn("posted False (unchanged) problems 2", health)

@@ -74,8 +74,8 @@ PARSE_LIMIT = 64 * 1024 * 1024  # JSON files larger than this (coinalyze_ohlcv_1
 DAY = 86400
 KEYS = ("COINALYZE_API_KEY", "LAEVITAS_API_KEY", "GITHUB_TOKEN", "TELEGRAM_BOT_TOKEN")
 BOX_PYTHONS = ("/opt/hermes/.venv/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3")
-JOBS = ("daily_refresh", "laevitas_refresh", "laevitas_snapshot", "derivatives_key", "heat_stats", "risk_state",
-        "macro_pull")
+JOBS = ("universe_refresh", "daily_refresh", "laevitas_refresh", "rerank", "laevitas_snapshot", "derivatives_key",
+        "heat_stats", "risk_state", "macro_pull")  # the scheduler's daily jobs, in its order (a test compares them)
 LAEVITAS_STEMS = ("basis_btc", "basis_eth", "oiw_funding_btc", "oiw_funding_eth", "rv_btc", "rv_eth", "atmiv_btc",
                   "atmiv_eth", "atm_iv_btc", "atm_iv_eth")
 CRON_WORDS = ("coinalyze", "save_mcp_result", "extract_items", "merge_items", "basis_btc", "oiw_funding",
