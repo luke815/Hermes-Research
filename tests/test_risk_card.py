@@ -4,7 +4,8 @@ The hosted card was put together from three scripts run on different days: input
 paper track of 2026-11-21, and the daily state and dial, with a vol scalar of 1.0 the dial had not used (it used
 0.7147) and a paper track whose start followed the key's as_of, so it restarted every day. Here every dated part
 equals the card's as_of, a stale or missing source is unavailable and says so, the inputs no builder computes are
-listed with the reason, the paper track keeps its start, and a card that disagrees with itself is not written.
+listed with the reason, the paper track keeps its start (from the key, or from the newest recorded card when the
+key has none), a card that disagrees with itself is not written, and score_r1 no longer overwrites the key.
 Every test writes to a temporary directory; nothing calls the network or write_result.
 """
 
@@ -183,7 +184,7 @@ class PaperTrack(unittest.TestCase):
             key = os.path.join(tmp, "risk.json")
             with open(key, "w") as fh:
                 json.dump(first, fh)
-            since = risk_card.prior_since(key)
+            since = risk_card.prior_since(key, tmp)
         later, walked = risk_card.build_card(panel, market, since)
         self.assertEqual(later["paper"]["since"], "2026-12-11")  # was the new as_of, 2026-12-16
         self.assertEqual(later["paper"]["through"], "2026-12-16")
@@ -196,12 +197,33 @@ class PaperTrack(unittest.TestCase):
     def test_a_key_without_a_start_or_with_a_bad_one_gives_none(self):
         with tempfile.TemporaryDirectory() as tmp:
             key = os.path.join(tmp, "risk.json")
-            self.assertIsNone(risk_card.prior_since(key))
+            self.assertIsNone(risk_card.prior_since(key, tmp))
             for body in ('{"as_of": "2026-12-15"}', '{"paper": {"since": null}}', '{"paper": {"since": "soon"}}',
                          "not json", "[]"):
                 with open(key, "w") as fh:
                     fh.write(body)
-                self.assertIsNone(risk_card.prior_since(key), body)
+                self.assertIsNone(risk_card.prior_since(key, tmp), body)
+
+    def test_a_key_without_a_start_takes_it_from_the_newest_recorded_card(self):
+        # score_r1 used to overwrite the key with {as_of, inputs, note}; the next card then restarted the track
+        with tempfile.TemporaryDirectory() as tmp:
+            key = os.path.join(tmp, "risk.json")
+            results = os.path.join(tmp, "results")
+            os.makedirs(results)
+            with open(key, "w") as fh:
+                json.dump({"as_of": "2026-12-16", "inputs": [], "note": "R1 readings."}, fh)
+            for day, body in (("2026-12-15", {"paper": {"since": "2026-11-20"}}),
+                              ("2026-12-16", {"paper": {"since": "2026-11-21"}}),
+                              ("2026-12-17", {"paper": {"since": None}})):  # newest, but no start: skipped
+                with open(os.path.join(results, f"{day}_risk_daily.json"), "w") as fh:
+                    json.dump(body, fh)
+            with open(os.path.join(results, "2026-12-18_r2_state.json"), "w") as fh:  # another record: not read
+                json.dump({"paper": {"since": "2026-12-01"}}, fh)
+            self.assertEqual(risk_card.prior_since(key, results), "2026-11-21")
+            self.assertIsNone(risk_card.prior_since(key, None))
+            with open(key, "w") as fh:  # the key's own start wins over any record
+                json.dump({"paper": {"since": "2026-11-19"}}, fh)
+            self.assertEqual(risk_card.prior_since(key, results), "2026-11-19")
 
 
 class Writers(unittest.TestCase):
@@ -215,13 +237,16 @@ class Writers(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.panel_path = os.path.join(self.tmp.name, "panel.csv")
         self.key = os.path.join(self.tmp.name, "keys", "risk.json")
+        self.results = os.path.join(self.tmp.name, "results")  # the box's results/ holds real risk_daily records
         self.panel, self.market = panel_and_market()
         self.write_panel(self.panel.iloc[:-1])
         self.patches = [mock.patch.object(build_risk, "PANEL", self.panel_path),
                         mock.patch.object(build_risk, "KEY", self.key),
+                        mock.patch.object(build_risk, "RESULTS", self.results),
                         mock.patch.object(build_risk, "market_measures", lambda: self.market),
                         mock.patch.object(score_r5, "PANEL", self.panel_path),
                         mock.patch.object(score_r5, "KEY", self.key),
+                        mock.patch.object(score_r5, "RESULTS", self.results),
                         mock.patch.object(score_r5, "market_measures", lambda: self.market)]
         for p in self.patches:
             p.start()
@@ -249,6 +274,38 @@ class Writers(unittest.TestCase):
         card, facts = self.refresh()
         self.assertEqual((card["as_of"], card["paper"]["since"], facts["paper_since_kept"]),
                          ("2026-12-16", "2026-12-15", True))
+
+    def test_a_key_overwritten_without_a_start_keeps_the_recorded_start(self):
+        card, _ = self.refresh()
+        os.makedirs(self.results)
+        with open(os.path.join(self.results, "2026-12-16_risk_daily.json"), "w") as fh:  # as main() records it
+            json.dump(card, fh)
+        with open(self.key, "w") as fh:  # what a hand run of score_r1 used to leave
+            json.dump({"as_of": "2026-12-15", "inputs": card["inputs"], "note": "R1 readings."}, fh)
+        self.write_panel(self.panel)
+        card, facts = self.refresh()
+        self.assertEqual((card["as_of"], card["paper"]["since"], facts["paper_since_kept"]),
+                         ("2026-12-16", "2026-12-15", True))
+
+    def test_score_r1_writes_no_key(self):
+        # it overwrote the whole key with {as_of, inputs, note}: no state, no dial, no paper track
+        import importlib
+        import dashboard_io
+        import score_r1
+        try:
+            with mock.patch.object(dashboard_io, "write_key") as write_key:
+                importlib.reload(score_r1)  # binds the mock if the script imports write_key
+                with mock.patch.object(score_r1, "PANEL", self.panel_path), \
+                        mock.patch.object(score_r1, "market_measures", lambda: self.market), \
+                        mock.patch.object(score_r1, "write_result", return_value="r1.json") as recorded, \
+                        redirect_stdout(io.StringIO()):
+                    score_r1.main()
+        finally:
+            importlib.reload(score_r1)
+        write_key.assert_not_called()
+        self.assertFalse(os.path.exists(self.key))
+        self.assertEqual(recorded.call_args.args[0], "r1_inputs")
+        self.assertEqual(recorded.call_args.args[1]["as_of"], "2026-12-15")
 
     def test_a_card_that_disagrees_is_refused_and_nothing_is_written(self):
         os.makedirs(os.path.dirname(self.key))

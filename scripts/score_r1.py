@@ -1,11 +1,17 @@
-"""Write the R1 readings onto the panel and into the risk key.
+"""Write the R1 readings onto the panel and record them.
 
 Every input in research/RISK_REGIME.md section 1 is computed from the
 panel and the derivatives store, trailing only. A series the files do not
 hold is recorded unavailable rather than filled. The readings become
-columns on data/panel.csv, written as a sibling and swapped in. The risk
-key gets the same inputs for the last closed day. The results file is
-written by this script.
+columns on data/panel.csv, written as a sibling and swapped in. The
+results file, with the inputs for the last closed day, is written by this
+script.
+
+Until 2026-12-17 it also wrote dashboard/keys/risk.json whole, as
+{as_of, inputs, note}: a hand run dropped the card's state, dial and paper
+track, and the next card restarted the paper track. scripts/build_risk.py
+is now the only writer of that key; its inputs keep this list's names
+and order.
 """
 
 import json
@@ -21,11 +27,10 @@ sys.path.insert(0, ROOT)
 from regime_tester.derivatives import market_measures  # noqa: E402
 from regime_tester.results_io import write_result  # noqa: E402
 from regime_tester.risk import inputs_on, percentile, readings  # noqa: E402
-from dashboard_io import write_csv_atomic, write_key  # noqa: E402
+from dashboard_io import write_csv_atomic  # noqa: E402
 
 PANEL = os.path.join(ROOT, "data", "panel.csv")
 OUT = os.path.join(ROOT, "data", "panel_r1.csv")
-KEY = os.path.join(ROOT, "dashboard", "keys", "risk.json")
 
 # Section 1 names, and the column the readings frame stores each one in.
 # A name whose column is absent, or null on the last day, is unavailable:
@@ -147,17 +152,9 @@ def main():
     for item in items:
         item["value"] = _num(item["value"]) if item["available"] else None
         item["pct"] = _num(item["pct"])
-    key = {
-        "as_of": last.strftime("%Y-%m-%d"),
-        "inputs": items,
-        "note": (
-            "R1 readings. A series not on disk is unavailable, not filled. "
-            "The dial and the backtest belong to later items."),
-    }
-    write_key(KEY, key)
     payload = {
         "item": "R1",
-        "as_of": key["as_of"],
+        "as_of": last.strftime("%Y-%m-%d"),
         "panel_rows": int(len(merged)),
         "panel_out": "data/panel.csv",
         "columns_added": added,

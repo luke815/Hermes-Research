@@ -32,6 +32,7 @@ from regime_tester.risk import STATES, days_in_state, dial_of, inputs_on, risk_f
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PANEL = os.path.join(ROOT, "data", "panel.csv")
 KEY = os.path.join(ROOT, "dashboard", "keys", "risk.json")
+RESULTS = os.path.join(ROOT, "results")  # build_risk records each card here as <date>_risk_daily.json
 STALE_DAYS = 3  # a source whose last value is more than this many days before the card's as_of is stale
 SERIES_DAYS = 365
 ANALOGS = 10
@@ -133,14 +134,29 @@ def load_panel(path=PANEL):
     return panel.dropna(subset=["btc_price"]).sort_index()
 
 
-def prior_since(path=KEY):
-    """The paper track's start date in the key already on disk, or None. The track never moves once started."""
+def _since_in(path):
+    """paper.since of the card JSON at path, or None when the file, the field or its date is missing or bad."""
     try:
         with open(path) as handle:
             since = (json.load(handle).get("paper") or {}).get("since")
     except (OSError, ValueError, AttributeError):
         return None
     return since if isinstance(since, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", since) else None
+
+
+def prior_since(path=KEY, results=RESULTS):
+    """The paper track's start date, or None. The track never moves once started.
+
+    Read from the key already on disk; when the key has none (a key another hand overwrote, or a lost one), from the
+    newest results/<date>_risk_daily.json that has one, the record build_risk commits with each card.
+    """
+    since = _since_in(path)
+    if since is None and results:
+        for record in sorted(glob.glob(os.path.join(results, "*_risk_daily.json")), reverse=True):
+            since = _since_in(record)
+            if since is not None:
+                break
+    return since
 
 
 def input_paths(root=ROOT):

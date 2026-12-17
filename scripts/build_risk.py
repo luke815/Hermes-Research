@@ -4,7 +4,8 @@ Reads data/panel.csv and the derivatives store (regime_tester.derivatives.market
 frame once, walks the state machine once, and writes the whole key from that walk through regime_tester.risk_card:
 the state, dial and rules, the vol scalar the dial used, the inputs on the same row with each source's last date
 and a stale flag, the analogs, the transitions, the paper track and the last 365 days of dial and state. The paper
-track keeps the start date of the key already on disk and starts on the card's as_of only when that key has none.
+track keeps the start date of the key already on disk, or, when that key has none, of the newest
+results/<date>_risk_daily.json; it starts on the card's as_of only when neither has one.
 
 A card whose parts disagree (risk_card.check_card: a part for another day, or a dial that is not the state's dial
 at the vol scalar shown) is not written: one line starting RISK-CARD-REFUSED, exit 3, nothing written. Otherwise
@@ -34,6 +35,7 @@ from dashboard_io import clean, write_key  # noqa: E402
 
 PANEL = risk_card.PANEL
 KEY = risk_card.KEY
+RESULTS = risk_card.RESULTS
 
 
 def refresh():
@@ -42,7 +44,7 @@ def refresh():
     Exits 3 after a RISK-CARD-REFUSED line, with nothing written, when check_card finds a disagreement.
     """
     panel = risk_card.load_panel(PANEL)
-    since = risk_card.prior_since(KEY)
+    since = risk_card.prior_since(KEY, RESULTS)
     card, _ = risk_card.build_card(panel, market_measures(), since)
     problems = risk_card.check_card(card)
     if problems:
