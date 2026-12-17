@@ -159,8 +159,8 @@ def results(bars, weeks, chosen, charges=True):
     at, rows, coins, last = {one.t: one for one in weeks}, {}, {}, None
     closed = (pd.Series(dtype=float), 0.0)
 
-    def trade(t, week, adv, new, old):
-        cost = ls.trade_cost(*new, *old, adv)
+    def trade(t, week, new, old):
+        cost = ls.trade_cost(*new, *old, ls.median_volume(bars, t, new[0].index.union(old[0].index)))
         names = cost.index[:-1]
         size = (new[0].reindex(names, fill_value=0.0) - old[0].reindex(names, fill_value=0.0)).abs()
         hedge = float(cost.iloc[-1])
@@ -173,7 +173,7 @@ def results(bars, weeks, chosen, charges=True):
         coins[week] = coins[week].sub(cost.iloc[:-1], fill_value=0.0)
 
     def close(t):
-        trade(t + 7 * DAY, t, ls.risk(bars, t + 7 * DAY)["adv"], closed, _drifted(bars, t, chosen[t]))
+        trade(t + 7 * DAY, t, closed, _drifted(bars, t, chosen[t]))
 
     for t, book in chosen.items():
         got = ls.week(bars, t, book.w, book.h, at[t].risk["beta"], charges)
@@ -190,7 +190,7 @@ def results(bars, weeks, chosen, charges=True):
         follows = last == t - 7 * DAY
         if last is not None and not follows:
             close(last)
-        trade(t, t, at[t].risk["adv"], (book.w, book.h), _drifted(bars, last, chosen[last]) if follows else closed)
+        trade(t, t, (book.w, book.h), _drifted(bars, last, chosen[last]) if follows else closed)
         last = t
     if last is not None:
         close(last)
@@ -302,18 +302,29 @@ def judge(net, btc, alts, coins):
     t_alpha = regress(net, btc.loc[net.index], alts.loc[net.index])[1]
     weeks = float(net.sort_values().iloc[:-BEST_WEEKS].mean())
     coin = float((net.sum() - (coins.max() if len(coins) else 0.0)) / len(net))
+    percent = lambda mean: f"{mean * 100:+.{decimals(mean * 100, lambda one: one > 0)}f}%"  # noqa: E731
     tests = (
-        (f"t after costs of at least {T_ALL:g} over all weeks: {t_all:.2f}", t_all >= T_ALL),
-        (f"t after costs of at least {T_RECENT:g} since July 2024: {t_recent:.2f}", t_recent >= T_RECENT),
-        (f"Mean above zero in 2026: {year.mean() * 100:+.2f}% a week", year.mean() > 0),
-        (f"Mean above zero without the best {BEST_WEEKS} weeks: {weeks * 100:+.2f}%, and without the best coin: "
-         f"{coin * 100:+.2f}%", weeks > 0 and coin > 0),
-        (f"t of at least {T_ALPHA:g} for what BTC and the alts as a group do not explain: {t_alpha:.2f}",
+        (f"t after costs of at least {T_ALL:g} over all weeks: {t_text(t_all, T_ALL)}", t_all >= T_ALL),
+        (f"t after costs of at least {T_RECENT:g} since July 2024: {t_text(t_recent, T_RECENT)}", t_recent >= T_RECENT),
+        (f"Mean above zero in 2026: {percent(year.mean())} a week", year.mean() > 0),
+        (f"Mean above zero without the best {BEST_WEEKS} weeks: {percent(weeks)}, and without the best coin: "
+         f"{percent(coin)}", weeks > 0 and coin > 0),
+        (f"t of at least {T_ALPHA:g} for what BTC and the alts as a group do not explain: {t_text(t_alpha, T_ALPHA)}",
          t_alpha >= T_ALPHA))
     conditions = [{"text": text, "ok": bool(ok)} for text, ok in tests]
     if all(one["ok"] for one in conditions):
         return "PASS", conditions
     return "FAIL" if net.mean() <= 0 or recent.mean() <= 0 else "NOT PROVEN", conditions
+
+
+def decimals(value, passes, least=2):
+    """How many decimals a figure is shown with: least, or as many as it takes for the rounded figure to pass or fail as the
+    figure does. A t of 3.597 under a bar of 3.6 is not shown as 3.60."""
+    return next((n for n in range(least, 12) if passes(round(value, n)) == passes(value)), 12)
+
+
+def t_text(t, bar):
+    return f"{t:.{decimals(t, lambda one: one >= bar)}f}"
 
 
 def desk_book(verdicts):
@@ -543,8 +554,9 @@ def placebo(bars, weeks, runs):
     held, flat = [NOBODY] * runs, (np.zeros((runs, len(columns))), np.zeros(runs))
     first, number, last = {}, -1, None
 
-    def trade(week, names, adv, new, old):
-        rate = ls.trade_cost(pd.Series(1.0, index=names), 1.0, pd.Series(dtype=float), 0.0, adv).to_numpy()
+    def trade(week, t, names, new, old):
+        rate = ls.trade_cost(pd.Series(1.0, index=names), 1.0, pd.Series(dtype=float), 0.0,
+                             ls.median_volume(bars, t, names)).to_numpy()
         at = [where[name] for name in names]
         cost[:, week] += np.abs(new[0][:, at] - old[0][:, at]) @ rate[:-1] + np.abs(new[1] - old[1]) * rate[-1]
 
@@ -578,15 +590,15 @@ def placebo(bars, weeks, runs):
         old = None if last is None else left(*last)
         names = list(at.risk.index)
         if follows:
-            trade(number, names + [name for name in old[2] if name not in at.risk.index], at.risk["adv"], (w, h), old)
+            trade(number, at.t, names + [name for name in old[2] if name not in at.risk.index], (w, h), old)
         else:
             if old:
-                trade(number - 1, old[2], ls.risk(bars, last[0].t + 7 * DAY)["adv"], flat, old)
-            trade(number, names, at.risk["adv"], (w, h), flat)
+                trade(number - 1, last[0].t + 7 * DAY, old[2], flat, old)
+            trade(number, at.t, names, (w, h), flat)
         last = (at, (w, h))
     if last is not None:
         old = left(*last)
-        trade(number, old[2], ls.risk(bars, last[0].t + 7 * DAY)["adv"], flat, old)
+        trade(number, last[0].t + 7 * DAY, old[2], flat, old)
     rows = results(bars, weeks, chain(weeks, lambda at: first[at.t]), charges=False).rows
     if not np.allclose(rows[["before", "trading"]].to_numpy().T, [before[0], cost[0]], rtol=0, atol=1e-9):
         raise ArithmeticError("the placebo's books and the study's do not earn the same from the same scores")
@@ -628,7 +640,9 @@ def gate_planted(bars, weeks):
     def mean(some):
         got = [ls.week(some, t, book.w, book.h, at[t].risk["beta"], charges=False) for t, book in chosen.items()]
         return float(np.mean([one["price"].sum() + one["funding"].sum() for one in got])) * 100 if got else float("nan")
-    base, spans_of = mean(bars), {"held": (1, 8), "before": (0, 1), "after": (8, 9)}  # days after t, from close to close
+    # Days after t, from close to close. The week's point is spread over its seven days, so a book entered a day late or left
+    # a day early has six sevenths of it; one held a day before or after the week has the whole point planted there
+    base, spans_of = mean(bars), {"held": (1, 8), "before": (0, 1), "after": (8, 9)}
     moved = {name: mean(planted(bars, chosen, *span)) - base for name, span in spans_of.items()}
     ok = all(abs(moved[name] - want) <= PLANT_TOL for name, want in (("held", 2), ("before", 0), ("after", 0)))
     detail = (f"one point a name, planted between entry and exit, moves the weekly mean by {moved['held']:+.3f} points; "
@@ -638,19 +652,21 @@ def gate_planted(bars, weeks):
 
 
 def planted(bars, chosen, start, stop):
-    """The bars with each long's return from the close of t+start to the close of t+stop one point higher and each short's
-    one point lower. The whole step falls on the day after t+start and every later close keeps it, so no other day's return
-    changes."""
+    """The bars with each long's return from the close of t+start to the close of t+stop one point higher and each short's one
+    point lower, the point spread evenly over the days between: after j of n days the return since t+start has moved by j/n
+    of it. Every later close keeps the whole, so no day outside changes. A close never goes below a hundredth of its own: a
+    short that has lost nearly all cannot lose another point."""
     close = bars.close.where(ls.traded(bars)).ffill(limit=SPLIT_DAYS).to_numpy()
     step, index = np.ones(close.shape), bars.close.index
+    share = np.arange(stop - start + 1)[:, None] / (stop - start)
     for t, book in chosen.items():
         a, b = index.get_loc(t) + start, index.get_loc(t) + stop
         if b >= len(index):
             continue
         at = bars.close.columns.get_indexer(book.w.index)
-        with np.errstate(invalid="ignore"):
-            more = 1 + np.sign(book.w.to_numpy()) * POINT * close[a, at] / close[b, at]
-        step[a + 1, at] *= np.where(np.isnan(more), 1.0, more)
+        more = 1 + np.sign(book.w.to_numpy()) * POINT * share * close[a, at] / close[a:b + 1, at]
+        more = pd.DataFrame(more).ffill().fillna(1.0).clip(lower=0.01).to_numpy()
+        step[a + 1:b + 1, at] *= more[1:] / more[:-1]
     return replace(bars, close=bars.close * np.cumprod(step, axis=0))
 
 

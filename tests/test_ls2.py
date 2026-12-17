@@ -280,9 +280,9 @@ class Books(unittest.TestCase):
                     total -= abs(n) * funding.loc[d, at.risk.index].abs().median() if np.isnan(paid) else n * paid
             net[at.t] = total
             after = chosen.get(x - DAY)
-            known = ls.risk(bars, x - DAY)["adv"]
+            known = bars.volume_usd.loc[x - 30 * DAY:x - DAY].median()  # every name's, also of one that left the list
             for name in set(end) | (set(after.w.index) if after else set()):
-                rate = 0.0015 if known.get(name, 0) >= 100e6 else 0.0030
+                rate = 0.0015 if known[name] >= 100e6 else 0.0030
                 cost_of[at.t if after is None else x - DAY] += rate * abs((after.w.get(name, 0.0) if after else 0.0) - end.get(name, 0.0))
             h_end = book.h * bars.btc_close[x] / bars.btc_close[e]
             cost_of[at.t if after is None else x - DAY] += 0.0006 * abs((after.h if after else 0.0) - h_end)
@@ -296,6 +296,27 @@ class Books(unittest.TestCase):
         settled = rows["costs"] + rows["trading"]
         self.assertLess(settled.iloc[6], -0.0005)  # 5% of both weights, and of nobody else's in the other weeks
         self.assertAlmostEqual(settled.iloc[6], -0.05 * chosen[weeks[6].t].w[halted].abs().sum(), delta=1e-12)
+
+    def test_a_liquid_name_that_left_the_list_pays_the_liquid_rate(self):
+        """One hole in its last week takes a coin of $500M a day off the next list. What it costs to sell is set by its volume."""
+        bars, weeks = small()
+        one, two = weeks[9], weeks[10]
+        book = ls2.chain(weeks, self.scores(bars, weeks))[one.t]
+        name = book.longs[0]
+        bars = edited(bars, volume_usd=lambda f: f.__setitem__(name, f[name].where(f[name].isna(), 5e8)))
+        hole = lambda f: f.loc.__setitem__((two.t - 3 * DAY, name), np.nan)  # noqa: E731
+        bars = edited(bars, close=hole, high=hole, low=hole, volume_usd=hole)
+        weeks = [ls2.monday(bars, one.t), ls2.monday(bars, two.t)]
+        self.assertNotIn(name, weeks[1].risk.index)
+        after = ls2.choose(pd.Series(np.arange(len(weeks[1].names), dtype=float), index=weeks[1].names), weeks[1])
+        for chosen in ({one.t: book, two.t: after}, {one.t: book}):  # sold into the next book, and at a final exit
+            charged = []
+            real = ls.trade_cost
+            with mock.patch.object(ls, "trade_cost", lambda *a, **k: charged.append((a, real(*a, **k))) or charged[-1][1]):
+                ls2.results(bars, weeks, chosen)
+            (w_new, _, w_old, _, _), cost = charged[1]
+            self.assertNotIn(name, w_new)
+            self.assertAlmostEqual(cost[name] / abs(w_old[name]), 0.0015, delta=1e-15)
 
     def test_the_split_and_the_coins_add_up(self):
         bars, weeks = small()
@@ -489,6 +510,27 @@ class Verdict(unittest.TestCase):
             with mock.patch.object(ls2, "nw_t", side_effect=lambda x, t=t: t):
                 self.assertEqual(self.judge(0.01, 0.01, 0.01)[1][0], ok)
 
+    def test_a_figure_is_shown_on_the_side_of_the_bar_it_is_on(self):
+        for value, text in ((3.597, "3.597"), (3.6, "3.60"), (3.59, "3.59"), (3.604, "3.60"), (-3.6, "-3.60"),
+                            (3.5999996, "3.5999996"), (float("nan"), "nan")):
+            self.assertEqual(ls2.t_text(value, 3.6), text)
+        with mock.patch.object(ls2, "nw_t", side_effect=lambda x: 3.597):
+            net = 0.01 + 0.02 * self.noise
+            verdict, conditions = ls2.judge(net, self.btc, self.alts, pd.Series([net.sum() - 1e-9]))
+        self.assertEqual((verdict, conditions[0]), ("NOT PROVEN", {
+            "text": "t after costs of at least 3.6 over all weeks: 3.597", "ok": False}))
+        self.assertRegex(conditions[3]["text"], r"without the best coin: \+0\.0000000003%$")  # above zero, and it passes
+        self.assertTrue(conditions[3]["ok"])
+
+    def test_the_page_shows_it_there_too(self):
+        one = {"mean_pct": 0.00002, "t": 3.59996, "ci_pct": [0, 0], "sharpe": 1, "sd_pct": 1, "worst_week_pct": 1,
+               "trading_cost_pct": 1, "split_pct": {}, "fifths_pct": []}
+        got = run.page_book("three", {"verdict": "NOT PROVEN", "conditions": [], "spans": {"all": one}})
+        self.assertEqual((got["t"], got["mean_pct"]), (3.59996, 0.00002))
+        one.update(mean_pct=0.91234, t=4.40017)
+        got = run.page_book("three", {"verdict": "PASS", "conditions": [], "spans": {"all": one}})
+        self.assertEqual((got["t"], got["mean_pct"]), (4.4, 0.9123))
+
     def test_the_book_the_desk_takes(self):
         order = [("three", "PASS"), ("funding", "PASS"), ("three", "NOT PROVEN"), ("funding", "NOT PROVEN")]
         for three, funding in itertools.product(("PASS", "NOT PROVEN", "FAIL"), repeat=2):
@@ -592,16 +634,46 @@ class Gates(unittest.TestCase):
         self.assertFalse(got["ok"])
         self.assertGreater(abs(got["figures"]["after_points"]), 1.5)
 
-    def test_planting_moves_one_day_of_the_names_it_is_for(self):
+    @staticmethod
+    def held(first, last):
+        """ls_core.week for a book that is held from the close of t+first to the close of t+last."""
+        def week(bars, t, w, h, beta, charges=True):
+            row = (pd.Timestamp(t) - bars.close.index[0]).days
+            got = ls._days(bars, row + first, row + first + 1, row + last, w, h, beta, charges)
+            return {part: pd.Series(values.sum(axis=0), index=[*w.index, ls.BTC]) for part, values in got.items()}
+        return week
+
+    def test_a_week_that_is_short_at_either_end_fails_it(self):
+        """An exit a day early or a day after the entry, and an entry a day late: each lacks the planted return of its days."""
+        for (first, last), points in (((1, 7), 2 * 6 / 7), ((1, 2), 2 / 7), ((2, 8), 2 * 6 / 7), ((1, 8), 2)):
+            with mock.patch.object(ls, "week", self.held(first, last)):
+                got = ls2.gate_planted(self.bars, self.weeks)
+            self.assertEqual(got["ok"], points == 2, (first, last))
+            self.assertAlmostEqual(got["figures"]["held_points"], points, delta=0.05)
+
+    def test_planting_spreads_the_point_over_the_days_of_the_names_it_is_for(self):
         at = self.weeks[40]
         book = ls2.choose(pd.Series(np.arange(len(at.names), dtype=float), index=at.names), at)
-        got = ls2.planted(self.bars, {at.t: book}, 1, 8)
-        old, new = (one.close.ffill().pct_change(fill_method=None).fillna(0) for one in (self.bars, got))
-        self.assertEqual(set(np.flatnonzero((abs(new - old) > 1e-9).any(axis=1))), {(at.t + 2 * DAY - old.index[0]).days})
-        e, x = at.t + DAY, at.t + 8 * DAY
-        more = got.close.loc[x] / got.close.loc[e] - self.bars.close.loc[x] / self.bars.close.loc[e]
-        np.testing.assert_allclose(more[book.longs].dropna(), 0.01, atol=1e-12)
-        np.testing.assert_allclose(more[book.shorts].dropna(), -0.01, atol=1e-12)
+        for start, stop in ((1, 8), (0, 1), (8, 9)):
+            got = ls2.planted(self.bars, {at.t: book}, start, stop)
+            old, new = (one.close.ffill().pct_change(fill_method=None).fillna(0) for one in (self.bars, got))
+            row = (at.t - old.index[0]).days
+            self.assertEqual(np.flatnonzero((abs(new - old) > 1e-9).any(axis=1)).tolist(), [*range(row + start + 1, row + stop + 1)])
+            self.assertEqual({*old.columns[(abs(new - old) > 1e-9).any()]}, {*book.w.index})
+            first = at.t + start * DAY
+            for n in range(1, stop - start + 1):  # after n of the days, n parts of the point
+                day = first + n * DAY
+                more = got.close.loc[day] / got.close.loc[first] - self.bars.close.loc[day] / self.bars.close.loc[first]
+                np.testing.assert_allclose(more[book.longs].dropna(), 0.01 * n / (stop - start), atol=1e-12)
+                np.testing.assert_allclose(more[book.shorts].dropna(), -0.01 * n / (stop - start), atol=1e-12)
+
+    def test_a_price_that_lost_nearly_all_stays_above_zero(self):
+        at = self.weeks[40]
+        book = ls2.choose(pd.Series(np.arange(len(at.names), dtype=float), index=at.names), at)
+        crash = edited(self.bars, close=lambda f: f.loc.__setitem__((slice(at.t + 4 * DAY, None), book.shorts[0]),
+                                                                    f.loc[at.t + 4 * DAY:, book.shorts[0]] * 1e-5))
+        got = ls2.planted(crash, {at.t: book}, 1, 8).close[book.shorts[0]]
+        self.assertTrue((got.dropna() > 0).all())
 
     def test_the_placebo_has_the_studys_own_accounts(self):
         """The first run goes both ways inside placebo(); here the others do, over a skipped Monday."""
@@ -793,7 +865,15 @@ class Runner(unittest.TestCase):
     def write(self, name, payload, **kw):
         return results_io.write_result(name, payload, root=self.root, argv0=os.path.join(self.root, "scripts", "ls2_run.py"), **kw)
 
-    def go(self, stage="auto", now=NOW, write=None):
+    def appended(self, day, done=True):
+        """panel_append's state: which day it is at, and whether it is through with it."""
+        os.makedirs(os.path.join(self.root, "ops"), exist_ok=True)
+        with open(os.path.join(self.root, "ops", "panel_append_state.json"), "w") as handle:
+            json.dump({"day": day, "done": done, "tries": {}, "gaps": []}, handle)
+
+    def go(self, stage="auto", now=NOW, write=None, done=True):
+        """A run at that time, with the bars of the day before appended, or still being appended when not done."""
+        self.appended(f"{now - DAY:%Y-%m-%d}", done)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = run.main(["--stage", stage], root=self.root, now=now, write=write or self.write)
@@ -981,6 +1061,66 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.go("score")[0], 0)
         self.assertEqual(self.go("score")[0], 3)
 
+    def test_a_score_record_that_is_lost_stops_everything_until_it_is_back(self):
+        """Otherwise the next night would score the study a second time."""
+        self.go("gates")
+        self.assertEqual(self.go("score")[0], 0)
+        path = self.results("score")[0]
+        kept = read(path)
+        os.remove(path)
+        with open(os.path.join(self.root, "ops", "results_ledger.jsonl"), "a") as handle:
+            handle.write('{"path": "results/cut o\n[1]\n')  # a line a crash cut off, and one that is no record
+        later = datetime(2026, 12, 23, 2, 10, tzinfo=timezone.utc)
+        with mock.patch.object(ls2, "gates", side_effect=AssertionError), mock.patch.object(ls2, "score", side_effect=AssertionError):
+            for stage in ("auto", "gates", "score", "week"):
+                code, out = self.go(stage, now=later)
+                self.assertEqual((code, self.results("score")), (3, []), stage)
+                self.assertIn("results/2026-12-20_ls2_score.json was written", out)
+                self.assertIn("put the file back", out)
+        with open(path, "wb") as handle:
+            handle.write(kept)
+        self.assertEqual(self.go("auto", now=later)[0], 0)
+
+    def test_a_record_whose_line_in_the_ledger_is_gone_says_which_line_that_was(self):
+        """The process died between the two writes, or the ledger was lost. Nothing mends it by itself, and nothing is scored
+        again; the line that is printed is the one that was there."""
+        self.go("gates")
+        self.go("score")
+        ledger = os.path.join(self.root, "ops", "results_ledger.jsonl")
+        with open(ledger) as handle:
+            lines = handle.read().splitlines(True)
+        with open(ledger, "w") as handle:
+            handle.writelines(lines[:-1])
+        for stage in ("auto", "week"):
+            code, out = self.go(stage)
+            self.assertEqual(code, 3)
+            self.assertIn("does not verify: no matching line in ops/results_ledger.jsonl", out)
+            self.assertTrue(out.endswith(f"this line belongs at the end of that file: {lines[-1]}"), out)
+        self.assertEqual(self.go("score")[0], 3)
+        with open(ledger, "a") as handle:
+            handle.write(lines[-1])
+        self.assertEqual(self.go()[0], 0)
+        # with anything else wrong there is no such line
+        record = run.read_json(self.results("score")[0])
+        with open(self.results("score")[0], "w") as handle:
+            json.dump({**record, "weeks": 31}, handle)
+        code, out = self.go()
+        self.assertEqual((code, "belongs at the end" in out, "payload edited" in out), (3, False, True))
+
+    def test_a_gates_record_that_cannot_be_read_is_kept_as_it_is(self):
+        self.go("gates")
+        path = self.results("gates")[0]
+        with open(path, "a") as handle:
+            handle.write("x")
+        text = read(path).decode()
+        code, out = self.go("gates")
+        self.assertEqual(code, 0)
+        self.assertIn("NOTE 2026-12-20_ls2_gates.json could not be read", out)
+        self.assertEqual(run.read_json(path)["earlier"], [{"unreadable": text}])
+        self.go("gates")  # and it stays with the runs after it
+        self.assertEqual([set(one) == {"unreadable"} for one in run.read_json(path)["earlier"]], [True, False])
+        self.assertEqual(results_io.verify_result(path, root=self.root), [])
+
     def test_no_figure_before_the_record_and_a_crash_allows_a_rerun(self):
         self.go("gates")
         page = read(os.path.join(self.root, run.KEY))
@@ -1159,10 +1299,65 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.go("week", now=tuesday)[0], 75)
         half = self.bars.close.columns[:30]
         self.loaded = edited(self.through("2026-12-07"), close=lambda f: f.loc.__setitem__(("2026-12-07", half), np.nan))
-        code, out = self.go("week", now=tuesday)
+        code, out = self.go("week", now=tuesday, done=False)
         self.assertEqual(code, 75)
-        self.assertRegex(out, r"\d+ of \d+ contracts have their bar of 2026-12-07")
+        self.assertRegex(out, r"Monday's bar \(2026-12-07\) is not complete on file: \d+ contracts have it, and up to \d+ had one")
+        # nor is it enough that all have it at 01:00, as far as anyone can tell, while the appending goes on
+        self.loaded = self.through("2026-12-07")
+        self.assertEqual(self.go("week", now=tuesday, done=False)[0], 75)
         self.assertFalse(os.path.exists(os.path.join(self.root, run.LEDGER)))
+        self.assertEqual(self.go("week", now=tuesday)[0], 0)
+
+    def test_the_list_waits_for_a_panel_that_is_half_caught_up_after_an_outage(self):
+        """Down from 3 to 8 December: half the names have all the days since and the others none. Sunday is no yardstick."""
+        self.scored()
+        rest = self.bars.close.columns[35:]
+        gone = lambda f: f.loc.__setitem__((slice(pd.Timestamp("2026-12-03"), None), rest), np.nan)  # noqa: E731
+        self.loaded = edited(self.through("2026-12-07"), **dict.fromkeys(("close", "high", "low", "volume_usd", "funding"), gone))
+        for hour, done in ((7, False), (17, False)):
+            self.assertEqual(self.go("week", now=datetime(2026, 12, 8, hour, 0, tzinfo=timezone.utc), done=done)[0], 75)
+        # Monday's bar came for all, and the days between are still missing for half of them
+        gone = lambda f: f.loc.__setitem__((slice(pd.Timestamp("2026-12-03"), pd.Timestamp("2026-12-06")), rest), np.nan)  # noqa: E731
+        self.loaded = edited(self.through("2026-12-07"), **dict.fromkeys(("close", "high", "low", "volume_usd", "funding"), gone))
+        code, out = self.go("week", now=datetime(2026, 12, 8, 17, 0, tzinfo=timezone.utc))
+        self.assertEqual(code, 75)
+        self.assertRegex(out, r"days are missing from the bars of \d+ of \d+ contracts")
+        self.assertFalse(os.path.exists(os.path.join(self.root, run.LEDGER)))
+
+    def test_the_list_waits_for_mondays_funding(self):
+        """The bars are in at 00:50 and the funding comes an hour later. From 16:00 on the list is made without it."""
+        self.scored()
+        full, monday = self.through("2026-12-07"), pd.Timestamp("2026-12-07")
+        unpaid = edited(full, funding=lambda f: f.loc.__setitem__(monday, np.nan))
+        for loaded in (unpaid, edited(unpaid, funding=lambda f: f.loc.__setitem__((monday, f.columns[:30]), 1e-4))):
+            self.loaded = loaded
+            code, out = self.go("week", now=datetime(2026, 12, 8, 0, 50, tzinfo=timezone.utc))
+            self.assertEqual(code, 75)
+            self.assertRegex(out, r"only \d+ of \d+ tradeable names have their funding of 2026-12-07")
+        # nor does it say that under 40 names are eligible when that is for want of the funding
+        self.loaded = edited(unpaid, funding=lambda f: f.loc.__setitem__((monday - DAY, f.columns[:60]), np.nan))
+        self.assertLess(len(ls.eligible(self.loaded, monday)), 40)
+        self.assertEqual(self.go("week", now=datetime(2026, 12, 8, 0, 50, tzinfo=timezone.utc))[0], 75)
+        self.assertFalse(os.path.exists(os.path.join(self.root, run.LEDGER)))
+        self.loaded = full
+        code, out = self.go("week", now=datetime(2026, 12, 8, 1, 50, tzinfo=timezone.utc))
+        self.assertEqual((code, "although" in out), (0, False), out)
+        score = ls2.scores(ls2.signals(self.bars, self.weeks[-1]), self.weeks[-1])["three"]
+        self.assertEqual([r["symbol"] for r in self.ledger() if r["side"] == "long"], [n[:-4] for n in ls.pick(score, (), ())[0]])
+        os.remove(os.path.join(self.root, run.LEDGER))
+        self.loaded = unpaid
+        self.assertEqual(self.go("week", now=datetime(2026, 12, 8, 15, 59, tzinfo=timezone.utc))[0], 75)
+        code, out = self.go("week", now=datetime(2026, 12, 8, 16, 0, tzinfo=timezone.utc))
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"made after 16:00 UTC although only 0 of \d+ tradeable names have their funding of 2026-12-07")
+        self.assertTrue(self.ledger())
+
+    def test_a_name_that_never_has_funding_holds_nothing_up(self):
+        self.scored()
+        never = self.weeks[-1].names[:3]
+        self.loaded = edited(self.through("2026-12-07"), funding=lambda f: f.__setitem__(never, np.nan))
+        self.assertEqual(self.go("week", now=datetime(2026, 12, 8, 2, 0, tzinfo=timezone.utc))[0], 0)
+        self.assertFalse({n[:-4] for n in never} & {r["symbol"] for r in self.ledger()})
 
     def test_a_monday_under_forty_names_has_no_list(self):
         self.scored()
@@ -1254,6 +1449,10 @@ class OnDisk(unittest.TestCase):
             pd.DataFrame(rows).to_csv(os.path.join(folder, f"binance_{symbol}.csv"), index=False)
 
     def go(self, stage, *day):
+        os.makedirs(os.path.join(self.root, "ops"), exist_ok=True)
+        with open(os.path.join(self.root, "ops", "panel_append_state.json"), "w") as handle:
+            json.dump({"day": f"{datetime(*day) - DAY:%Y-%m-%d}", "done": True}, handle)
+
         def write(name, payload, **kw):
             return results_io.write_result(name, payload, root=self.root, argv0=os.path.join(self.root, "scripts", "ls2_run.py"), **kw)
         out = io.StringIO()

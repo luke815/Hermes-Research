@@ -11,9 +11,11 @@ Usage: sh scripts/py scripts/ls2_run.py [--stage auto|gates|score|week]
   score  the study, once (§14), written to results/<date>_ls2_score.json. Refused unless the newest gates record passed
          with the same code and the same data, and whenever a score record exists, also an unverified one. No figure is
          printed, and none reaches the page, before the record is on disk; a crash before that leaves nothing behind. The
-         one corrected run §14 allows needs a pull request that changes this rule
+         one corrected run §14 allows needs a pull request that changes this rule. A record that ops/results_ledger.jsonl
+         has a line for and that is gone from disk stops every stage until it is put back
   week   this Monday's list for the book §15 puts on the desk, appended to results/ls2_ledger.csv between the Monday close
-         and the Tuesday entry close, once. A list that was missed is not written later
+         and the Tuesday entry close, once. A list that was missed is not written later. It waits for Monday's bars, for
+         days the panel lacks and for Monday's funding; from 16:00 UTC on it is made on what there is, and the line says so
 
 What "the same" means: the sha256 of the files in CODE, and of every value the study reads. The store's files are rebuilt
 weekly, so the values are hashed and not the files: those through 2026-11-30 and, apart, those of the two weeks after it.
@@ -21,7 +23,7 @@ weekly, so the values are hashed and not the files: those through 2026-11-30 and
 Every stage rewrites dashboard/keys/ls2.json from the records on disk. Prints a SUMMARY line, last.
 Exit 0: done, or nothing left to do. 1: a gate failed and nothing has changed since, or a record just written does not
 verify. 3: refused, also while one of the study's files is not as committed. 75: not possible yet (history incomplete,
-Monday's bars not in, the week's list closed, or another run holds ops/locks/ls2.lock).
+Monday's bars or funding not in, the week's list closed, or another run holds ops/locks/ls2.lock).
 """
 
 from __future__ import annotations
@@ -63,7 +65,7 @@ STORE, PANEL = "data/panel_xs_long", "data/panel_xs"
 FRAMES = ("close", "high", "low", "volume_usd", "funding")
 FIELDS = ["book", "week", "side", "symbol", "rank", "score", "listed_at"]
 NAMES = {"three": "Three signals", "funding": "Funding alone", "calm": "Low volatility", "age": "Listing age"}
-READY_SHARE = 0.98  # of the contracts that traded on Sunday, the share that must have Monday's bar before the week's list
+NO_LINE = "no matching line in ops/results_ledger.jsonl"  # as verify_result says it
 
 
 class Waiting(Exception):
@@ -163,6 +165,26 @@ def newest(root, name):
     return read_json(found[-1]), os.path.relpath(found[-1], root), verify_result(found[-1], root=root)
 
 
+def scored(root):
+    """The score records on disk, or Refused while one that was written is not there: without it LS2 would be scored twice."""
+    lost = ls.lost_scores(root)
+    if lost:
+        raise Refused(f"{', '.join(lost)} was written, says ops/results_ledger.jsonl, and is not on disk: put the file back. "
+                      "LS2 is scored once (§14)")
+    return records(root, "score")
+
+
+def unverified(root, path, problems):
+    """What is wrong with a score record, and the way back when it is only its line in the ledger: a crash between the two
+    writes, or a ledger that was lost. Nothing here mends it, so nobody can take an edited record for a good one unseen."""
+    text = f"{path} does not verify: {'; '.join(problems)}"
+    if problems != [NO_LINE]:
+        return text
+    stamp = read_json(os.path.join(root, path))["provenance"]
+    line = json.dumps({"path": path, **{key: stamp.get(key) for key in ("payload_sha256", "commit", "script", "written_at")}})
+    return f"{text}. All else about it holds; after a crash or a lost ledger this line belongs at the end of that file: {line}"
+
+
 def differs(record, code, data):
     """What is no longer as it was when the record was written, by name."""
     was = record.get("code") or {}
@@ -192,7 +214,7 @@ def same_code(root, code):
 
 
 def run_gates(root, today, write):
-    if records(root, "score"):
+    if scored(root):
         raise Refused("the study has been scored: nothing runs again (§14)")
     return _gates(root, today, write, code_hashes(root), *study_bars(root, today))
 
@@ -210,22 +232,31 @@ def _gates(root, today, write, code, bars, data):
                "first_week": f"{counted[0]:%Y-%m-%d}" if counted else None,
                "last_week": f"{counted[-1]:%Y-%m-%d}" if counted else None, "code": code, "data": data, "seed": ls2.SEED,
                "versions": versions(), "seconds": round(time.monotonic() - start, 1)}
-    path = os.path.join(root, "results", f"{today}_ls2_gates.json")
+    path, notes = os.path.join(root, "results", f"{today}_ls2_gates.json"), []
     if os.path.exists(path):  # every gate run is kept (§13), and the file is named by its day
-        before = read_json(path)
-        payload["earlier"] = [*before.pop("earlier", []), before]
+        payload["earlier"], notes = earlier(path)
     same_code(root, code)
     path = write("ls2_gates", clean(payload), inputs=inputs(), date=today)
     wrong = verified(root, path)
     lines = [f"{ {True: 'OK', False: 'FAIL', None: 'SKIP'}[one['ok']]} {one['name']}: {one['detail']}" for one in got]
-    lines += [*wrong, f"SUMMARY ls2 gates {today}: {'passed' if passed else 'FAILED'}, {len(counted)} weeks; "
+    lines += [*notes, *wrong, f"SUMMARY ls2 gates {today}: {'passed' if passed else 'FAILED'}, {len(counted)} weeks; "
                       f"{os.path.relpath(path, root)}"]
     return 0 if passed and not wrong else 1, lines
 
 
+def earlier(path):
+    """(the gate runs a file holds, oldest first; what to print). One that cannot be read is kept as its text."""
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    before = read_json(path)
+    if not before:
+        return [{"unreadable": text}], [f"NOTE {os.path.basename(path)} could not be read; its text is kept in the new record"]
+    return [*before.pop("earlier", []), before], []
+
+
 def run_score(root, today, write):
     """Every refusal comes before a number is computed."""
-    done = records(root, "score")
+    done = scored(root)
     if done:
         raise Refused(f"a score record exists ({os.path.relpath(done[-1], root)}): LS2 is scored once (§14)")
     gates, path, problems = newest(root, "gates")
@@ -266,8 +297,11 @@ def _score(root, today, write, code, bars, data, gates_path):
         "next_study_counts_from": 150}
     same_code(root, code)
     path = write("ls2_score", clean(plain(payload)), inputs=[*inputs(), gates_path], date=today)
-    lines = [f"LS2 {one['name']}: {one['verdict']}, {one['mean_pct']:+.2f}% of a side a week, t {one['t']} against "
-             f"{ls2.T_ALL} over {len(counted)} weeks" for one in payload["books"]]
+    lines = []
+    for one in payload["books"]:
+        mean = f"{one['mean_pct']:+.{ls2.decimals(one['mean_pct'], above_zero)}f}"
+        lines.append(f"LS2 {one['name']}: {one['verdict']}, {mean}% of a side a week, t {one['t']} against {ls2.T_ALL} over "
+                     f"{len(counted)} weeks")
     wrong = verified(root, path)
     found = ", ".join(f"{NAMES[book]} {verdict}" for book, verdict in verdicts.items())
     lines += [*wrong, f"SUMMARY ls2 score {today}: {found}; the desk takes {NAMES.get(payload['held_by_desk'], 'neither book')}; "
@@ -276,9 +310,10 @@ def _score(root, today, write, code, bars, data, gates_path):
 
 
 def run_auto(root, today, write):
+    scored(root)
     _, done, problems = newest(root, "score")
     if problems:
-        raise Refused(f"{done} does not verify: {'; '.join(problems)}; neither the page nor the desk uses it")
+        raise Refused(f"neither the page nor the desk uses the score record: {unverified(root, done, problems)}")
     if done:
         return 0, [f"SUMMARY ls2 {today}: scored in {done}, nothing left to do"]
     code = code_hashes(root)
@@ -314,14 +349,16 @@ def plain(value):
 
 
 # ---------------------------------------------------------------- the weekly list
-def run_week(root, today, write=None):
+def run_week(root, now):
     """Append this Monday's list. The held names are the list of the Monday before in the same file; after a Monday without
     a list the desk was flat, so nothing is held."""
+    today = f"{now:%Y-%m-%d}"
+    scored(root)
     record, path, problems = newest(root, "score")
     if path is None:
         raise Waiting("no score record, so no LS2 book is on the desk")
     if problems:
-        raise Refused(f"{path} does not verify: {'; '.join(problems)}")
+        raise Refused(unverified(root, path, problems))
     book = ls2.desk_book(record.get("verdicts") or {})
     if book is None:
         return 0, [f"SUMMARY ls2 week {today}: both books failed, so there is no list"]
@@ -336,12 +373,10 @@ def run_week(root, today, write=None):
         raise Waiting(f"the list of {week} could be written until its entry close on {t + ls2.DAY:%Y-%m-%d}; the next one "
                       f"is written on {t + 8 * ls2.DAY:%Y-%m-%d}")
     bars = load(root, today)
-    if bars.close.index[-1] < t or not bars.btc_close.get(t, np.nan) > 0:
-        raise Waiting(f"no BTC bar of {week} yet")
-    sunday = ls.traded(bars).loc[t - ls2.DAY]
-    here = bars.close.loc[t, sunday.index[sunday]].notna()
-    if not len(here) or here.mean() < READY_SHARE:
-        raise Waiting(f"{int(here.sum())} of {len(here)} contracts have their bar of {week}")
+    waits, late = ls.list_waits_for(bars, t, now, ls.appended(root)), now.hour >= ls.MAKE_DO_HOUR
+    unpaid = None if waits else unfunded(bars, t)
+    if waits or (unpaid and not late):
+        raise Waiting(waits or unpaid)
     at = ls2.monday(bars, t)
     if not at.counted:
         return 0, [f"SUMMARY ls2 week {week}: {len(at.names)} eligible names, under {ls.MIN_NAMES}: no list (§2)"]
@@ -363,9 +398,24 @@ def run_week(root, today, write=None):
                              "rank": place[side][name], "score": f"{score[name]:.6f}", "listed_at": today})
     os.makedirs(os.path.dirname(ledger), exist_ok=True)
     write_atomic(ledger, lambda handle: handle.write(text + out.getvalue()))  # the weeks before keep their bytes
-    paid = int(bars.funding.loc[t, at.names].notna().sum())
+    out, of = ls.kept_out(bars, t)
+    short_of = [unpaid] if unpaid else []
+    short_of += [f"days are missing from the bars of {out} of {of} contracts"] if of - out < ls.READY_SHARE * of else []
+    note = f"; made after {ls.MAKE_DO_HOUR}:00 UTC although {' and '.join(short_of)}" if short_of else ""
     return 0, [f"SUMMARY ls2 week {week}: {NAMES[book]}, {len(longs)} longs and {len(shorts)} shorts of {len(at.names)} "
-               f"eligible names; {paid} of them have their funding of {week}; {LEDGER}"]
+               f"eligible names{note}; {LEDGER}"]
+
+
+def unfunded(bars, t):
+    """In words, when Monday's funding is not on file yet, or None. It comes after the bars (scripts/panel_xs_funding.py), and
+    a list made in between ranks every name on six days of it and loses those that lack another. Counted are the tradeable
+    names that had funding in the six days before; one that never has any does not hold the list up."""
+    names = ls.tradeable(bars, t)
+    paid = bars.funding.loc[t - 6 * ls2.DAY:t, names].notna()
+    there = paid.iloc[-1][paid.iloc[:-1].any()]
+    if not names or (len(there) and there.mean() >= ls.READY_SHARE):
+        return None
+    return f"only {int(there.sum())} of {len(names)} tradeable names have their funding of {t:%Y-%m-%d}"
 
 
 def read_ledger(path):
@@ -387,11 +437,18 @@ def short(value, digits=4):
     return None if value is None or not np.isfinite(value) else round(float(value), digits) + 0.0
 
 
+def above_zero(value):
+    return value > 0
+
+
 def page_book(book, got):
-    """One book of the key, from ls2.score's result. Percentages are of one side."""
+    """One book of the key, from ls2.score's result. Percentages are of one side. The mean and the t keep the decimals that
+    leave them on the side of their bar the verdict is on."""
     every = got["spans"]["all"]
-    return {"id": book, "name": NAMES[book], "verdict": got["verdict"], "mean_pct": short(every["mean_pct"]),
-            "ci_pct": [short(one) for one in every["ci_pct"]], "t": short(every["t"], 3),
+    return {"id": book, "name": NAMES[book], "verdict": got["verdict"],
+            "mean_pct": short(every["mean_pct"], ls2.decimals(every["mean_pct"], above_zero, 4)),
+            "ci_pct": [short(one) for one in every["ci_pct"]],
+            "t": short(every["t"], ls2.decimals(every["t"], lambda t: t >= ls2.T_ALL, 3)),
             "sharpe": short(every["sharpe"], 3), "sd_pct": short(every["sd_pct"]),
             "worst_week_pct": short(every["worst_week_pct"]),
             "cost_pct": short(every["trading_cost_pct"]),
@@ -428,14 +485,14 @@ def page(root, today, waiting=None):
     return out
 
 
-STAGES = {"auto": run_auto, "gates": run_gates, "score": run_score, "week": run_week}
+STAGES = {"auto": run_auto, "gates": run_gates, "score": run_score}
 
 
 def main(argv=None, root=ROOT, now=None, write=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--stage", choices=sorted(STAGES), default="auto", help="see the head of this file")
-    stage = parser.parse_args(argv).stage
-    today = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+    parser.add_argument("--stage", choices=[*sorted(STAGES), "week"], default="auto", help="see the head of this file")
+    stage, now = parser.parse_args(argv).stage, now or datetime.now(timezone.utc)
+    today = f"{now:%Y-%m-%d}"
     write = write or functools.partial(write_result, root=root)
     os.makedirs(os.path.dirname(os.path.join(root, LOCK)), exist_ok=True)
     with open(os.path.join(root, LOCK), "a") as lock:
@@ -446,7 +503,7 @@ def main(argv=None, root=ROOT, now=None, write=None):
             return 75
         waiting = None
         try:
-            code, lines = STAGES[stage](root, today, write)
+            code, lines = run_week(root, now) if stage == "week" else STAGES[stage](root, today, write)
         except Waiting as exc:
             waiting = str(exc)
             code, lines = 75, [f"SUMMARY ls2 {stage} {today}: waiting: {exc}"]
