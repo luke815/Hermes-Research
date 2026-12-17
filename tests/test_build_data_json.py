@@ -174,12 +174,14 @@ class CoverageNote(unittest.TestCase):
         self.assertTrue(others)
         self.assertTrue(all(r["note"] == "" for r in others))
 
-    def test_dead_series_have_rows_and_say_so_outside_the_note(self):
+    def test_the_n10_series_have_rows_and_a_producer_again(self):
+        # basis, OI-weighted funding and realized vol had no committed puller from 2026-11-28 until
+        # laevitas_refresh.py took them on (backlog N10); the rows stay, the dead-producer label goes
         rows = {r["series"]: r for r in b.data_health(["2026-11-18"])}
-        for name in ("Basis 90d", "OI-weighted funding", "Realized vol"):
-            self.assertEqual(rows[name]["producer"], "no committed puller since 2026-11-28")
+        for name in ("Basis 90d", "OI-weighted funding", "Realized vol", "DVOL"):
+            self.assertEqual(rows[name]["producer"], "")
             self.assertEqual(rows[name]["note"], "")
-        self.assertEqual(rows["DVOL"]["producer"], "")
+        self.assertEqual(rows["Realized vol"]["venue"], "aggregate spot")
         # nothing on disk: no invented date, and a missing source is a lag
         self.assertTrue(all(r["last"] is None and r["raw_last"] is None for r in rows.values()))
         self.assertTrue(all(r["status"] == "lag" for r in rows.values()))

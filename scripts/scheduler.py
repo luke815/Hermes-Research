@@ -7,7 +7,8 @@ and posts to Telegram when the set of problems changes, plus one daily list.
 Jobs, UTC:
   05:30  Coinalyze refresh (refresh_coinalyze.py --deadline 780); exit 75, work
          left, closes the slot: recover's catch-up retries it, not this loop
-  05:35  laevitas refresh
+  05:35  laevitas refresh; exit 3, a guard refusing the vendor's daily rows, closes
+         the slot as a failure: the same rows would come back
   05:45  universe re-rank (scripts/universe_rank.py)
   06:30  laevitas realtime snapshot
   06:40  derivatives key from the raw store
@@ -53,7 +54,9 @@ STATUS = os.path.join(ROOT, "ops", "sweep_status")
 JOBS = [
     {"name": "daily_refresh", "at": "05:30", "script": "scripts/refresh_coinalyze.py",
      "args": ["--deadline", "780"], "timeout": 900, "done_codes": [75]},
-    {"name": "laevitas_refresh", "at": "05:35", "script": "scripts/laevitas_refresh.py"},
+    # exit 3: a guard refused the vendor's daily basis, funding or vol rows (backlog N10); the same rows come back, so
+    # the slot closes on it, still reported as a failure, as recover records it without a retry
+    {"name": "laevitas_refresh", "at": "05:35", "script": "scripts/laevitas_refresh.py", "done_codes": [3]},
     {"name": "rerank", "at": "05:45", "script": "scripts/universe_rank.py"},
     {"name": "laevitas_snapshot", "at": "06:30", "script": "scripts/laevitas_snapshot.py", "timeout": 2400},
     {"name": "derivatives_key", "at": "06:40", "script": "scripts/build_derivatives_key.py"},

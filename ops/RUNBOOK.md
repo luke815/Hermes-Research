@@ -41,8 +41,14 @@ PYTHONUSERBASE, HOME, user site), and is committed again with the push results o
   prints how it ended. recover.py holds a lock, so two runs never overlap, and the scheduler skips its own pullers
   while one runs.
 - WARN source_lag=col:date on the hourly line: that column is blank on the panel's last day and the date is its last
-  value. It is a source with no live producer (basis_btc and basis_eth since 2026-11-28), not a failure: nothing is
-  filled, heat does not use it, and no refresh can fill it. It is posted once when it changes.
+  value. It is a source that did not reach the panel's last day, not a failure: nothing is filled and heat does not
+  use it. It is posted once when it changes. basis_btc and basis_eth come from laevitas_refresh.py (recover's
+  laevitas step and the 05:35 slot), which extends them into data/raw/basis_<asset>_v.json. When its guard refuses
+  the vendor's rows it writes nothing, prints a line naming the series and the reason, and exits 3: a laevitas FAIL
+  that is not retried, because the same rows come back. Report that line to the owner; do not pull by hand. It never
+  rewrites a saved day: a line '<stem>: kept the saved row on N overlap days the vendor now reports differently' is a
+  vendor revision it did not take, and a 'restated' or 'filled' line names days it wrote that held another quantity
+  or nothing. Both are history changes: post them to the owner. results/<date>_l10_refresh.json lists every day.
 - GitHub behind or ahead: merged, never reset or forced. A conflict is aborted and reported, except on
   dashboard/data.json, where the box's freshly built copy wins.
 - Push rejected: the repo is merged with GitHub once and pushed again.

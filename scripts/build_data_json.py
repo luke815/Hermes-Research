@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dashboard_io import update_keys  # noqa: E402
 from regime_tester.derivatives import TENORS  # noqa: E402
+from regime_tester.panel import venue_mean  # noqa: E402
 
 ROOT = Path("/opt/data/workspace/regime-tester")
 RAW = ROOT / "data" / "raw"
@@ -75,8 +76,14 @@ def epoch_frame(rows, value_fn):
 
 
 def load_list(pattern):
+    """Rows of every raw file the pattern matches.
+
+    A <stem>_v.json (scripts/laevitas_refresh.py's daily basis, OI-weighted
+    funding and realized vol) is read last, so where one value per day is kept,
+    its row is the one kept on a day an older file also has.
+    """
     rows = []
-    for path in sorted(RAW.glob(pattern)):
+    for path in sorted(RAW.glob(pattern), key=lambda p: (p.stem.endswith("_v"), p.name)):
         payload = json.loads(path.read_text())
         if isinstance(payload, list):
             rows.extend(payload)
@@ -107,6 +114,21 @@ def coinalyze(blob, field, extra=None):
                     value = (value or 0) + (other or 0) if value is not None or other is not None else None
                 column[day] = value
     return frames
+
+
+def venue_basis(rows):
+    """Daily basis, the mean across venues of venue-shaped rows only (regime_tester.panel.venue_mean).
+
+    The tenor-curve rows saved under the same stem for 2026-11-05..11-28 are a
+    different quantity: they are skipped, so they cannot blank or replace a
+    venue row for their day.
+    """
+    out = {}
+    for day, row in rows_by_day(rows):
+        value = venue_mean(row)
+        if value is not None:
+            out[day] = value
+    return out
 
 
 def tenor_mean(rows):
@@ -210,12 +232,14 @@ def factor_rows(heat):
 
 
 def _laevitas_span(stem):
-    """Newest bar and row count across the daily files of one Laevitas series.
+    """Newest bar and day count across the daily files of one Laevitas series.
 
     The _p and _t files are hourly windows of the same series (data/INVENTORY.md);
-    counting them made the row count hourly.
+    counting them made the row count hourly. Days, not rows: laevitas_refresh's
+    <stem>_v.json overlaps the older files, and a day in both counts once. For
+    basis only venue-shaped rows count; the tenor-curve rows are not the series.
     """
-    newest, count = 0, 0
+    newest, days = 0, set()
     for path in RAW.glob(f"{stem}_*.json"):
         if re.search(r"_[pt]\d+$", path.stem):
             continue
@@ -224,12 +248,15 @@ def _laevitas_span(stem):
         except (OSError, json.JSONDecodeError):
             continue
         rows = payload if isinstance(payload, list) else []
-        count += len(rows)
         for row in rows:
+            if not isinstance(row, dict) or (stem.startswith("basis_") and venue_mean(row) is None):
+                continue
             stamp = row.get("date")
             if isinstance(stamp, (int, float)):
-                newest = max(newest, int(stamp) // 1000 if stamp > 10_000_000_000 else int(stamp))
-    return newest, count
+                seconds = int(stamp) // 1000 if stamp > 10_000_000_000 else int(stamp)
+                newest = max(newest, seconds)
+                days.add(seconds // 86_400)
+    return newest, len(days)
 
 
 def liq_note():
@@ -259,11 +286,12 @@ HEALTH = [
     ("DVOL", "Laevitas", "Deribit", "dvol_btc", "dvol_btc"),
     ("Basis 90d", "Laevitas", "cross-venue", "basis_btc", "basis_btc"),
     ("OI-weighted funding", "Laevitas", "cross-venue", "oiw_funding_btc", "oiw_funding_btc"),
-    ("Realized vol", "Laevitas", "Deribit", "rv_btc", "rv_btc"),
+    ("Realized vol", "Laevitas", "aggregate spot", "rv_btc", "rv_btc"),
 ]
-# The old LLM daily refresh pulled these through MCP; it last ran on 2026-11-29 and
-# no committed script writes them. A fact about the code, so it is its own field.
-NO_PULLER = {key: "no committed puller since 2026-11-28" for key in ("basis_btc", "oiw_funding_btc", "rv_btc")}
+# A series with no committed puller, and since when: a fact about the code, so it is its own field. Basis,
+# OI-weighted funding and realized vol had none from 2026-11-28 (the old LLM daily refresh pulled them through MCP)
+# until scripts/laevitas_refresh.py took them on (backlog N10), so none is listed now.
+NO_PULLER = {}
 
 
 def _coinalyze_span(filename):
@@ -461,7 +489,7 @@ DERIVATIVES = {
         ("Implied minus realized", "vrp_btc", "vol pts", 1, "positive: options price more movement than is happening"),
         ("Skew", "skew_btc", "vol pts", 1, "Laevitas skew, mean across tenors"),
         ("25d risk reversal", "rr_btc", "vol pts", 1, "calls minus puts; negative means puts bid"),
-        ("Basis, annualized", "basis_btc", "%", 2, "futures over spot, mean across tenors"),
+        ("Basis, annualized", "basis_btc", "%", 2, "90-day tenor, mean across venues"),
         ("Funding, Binance", "btc_funding", "% / 8h", 4, "daily close of the perp funding rate"),
         ("Funding, OI-weighted", "oiw_funding_btc", "% / 8h", 4, "cross-venue"),
     ],
@@ -472,7 +500,7 @@ DERIVATIVES = {
         ("Implied minus realized", "vrp_eth", "vol pts", 1, "positive: options price more movement than is happening"),
         ("Skew", "skew_eth", "vol pts", 1, "Laevitas skew, mean across tenors"),
         ("25d risk reversal", "rr_eth", "vol pts", 1, "calls minus puts; negative means puts bid"),
-        ("Basis, annualized", "basis_eth", "%", 2, "futures over spot, mean across tenors"),
+        ("Basis, annualized", "basis_eth", "%", 2, "90-day tenor, mean across venues"),
         ("Funding, Binance", "eth_funding", "% / 8h", 4, "daily close of the perp funding rate"),
         ("Funding, OI-weighted", "oiw_funding_eth", "% / 8h", 4, "cross-venue"),
     ],
@@ -613,6 +641,28 @@ def headline(dates, heat, forecast):
     return regime, outlook
 
 
+def laevitas_series() -> dict:
+    """The Laevitas series by day, as the charts ship them. The panel's basis columns replace basis_btc and
+    basis_eth afterwards; venue_basis gives the same quantity, so a panel without them cannot bring the
+    tenor-curve rows back."""
+    return {
+        "basis_btc": venue_basis(load_list("basis_btc*.json")),
+        "basis_eth": venue_basis(load_list("basis_eth*.json")),
+        "oiw_funding_btc": epoch_frame(load_list("oiw_funding_btc*.json"), lambda r: num(r.get("funding"))),
+        "oiw_funding_eth": epoch_frame(load_list("oiw_funding_eth*.json"), lambda r: num(r.get("funding"))),
+        "rv_btc": tenor_mean(load_list("rv_btc_*.json")),
+        "rv_eth": tenor_mean(load_list("rv_eth_*.json")),
+        "dvol_btc": epoch_frame(load_list("dvol_btc_*.json"), lambda r: num(r.get("dvol"))),
+        "dvol_eth": epoch_frame(load_list("dvol_eth_*.json"), lambda r: num(r.get("dvol"))),
+        "skew_btc": tenor_mean(load_list("skew_btc_*.json")),
+        "skew_eth": tenor_mean(load_list("skew_eth_*.json")),
+        "atm_iv_btc": atm_iv("btc"),
+        "atm_iv_eth": atm_iv("eth"),
+        "rr_btc": tenor_mean(load_list("rr_btc_*.json")),
+        "rr_eth": tenor_mean(load_list("rr_eth_*.json")),
+    }
+
+
 def main() -> None:
     panel = pd.read_csv(PANEL, index_col=0, parse_dates=True)
     panel.index = pd.to_datetime(panel.index, utc=True)
@@ -649,23 +699,7 @@ def main() -> None:
     for token, mapping in named(lsr).items():
         series[f"lsr_{token}"] = [round_or_none(v, 4) for v in align(dates, mapping)]
 
-    extras = {
-        "basis_btc": tenor_mean(load_list("basis_btc*.json")),
-        "basis_eth": tenor_mean(load_list("basis_eth*.json")),
-        "oiw_funding_btc": epoch_frame(load_list("oiw_funding_btc*.json"), lambda r: num(r.get("funding"))),
-        "oiw_funding_eth": epoch_frame(load_list("oiw_funding_eth*.json"), lambda r: num(r.get("funding"))),
-        "rv_btc": tenor_mean(load_list("rv_btc_*.json")),
-        "rv_eth": tenor_mean(load_list("rv_eth_*.json")),
-        "dvol_btc": epoch_frame(load_list("dvol_btc_*.json"), lambda r: num(r.get("dvol"))),
-        "dvol_eth": epoch_frame(load_list("dvol_eth_*.json"), lambda r: num(r.get("dvol"))),
-        "skew_btc": tenor_mean(load_list("skew_btc_*.json")),
-        "skew_eth": tenor_mean(load_list("skew_eth_*.json")),
-        "atm_iv_btc": atm_iv("btc"),
-        "atm_iv_eth": atm_iv("eth"),
-        "rr_btc": tenor_mean(load_list("rr_btc_*.json")),
-        "rr_eth": tenor_mean(load_list("rr_eth_*.json")),
-    }
-    for name, mapping in extras.items():
+    for name, mapping in laevitas_series().items():
         series[name] = [round_or_none(v, 4) for v in align(dates, mapping)]
 
     for column in panel.columns:

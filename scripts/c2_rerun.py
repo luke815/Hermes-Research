@@ -42,6 +42,7 @@ from regime_tester.events import (  # noqa: E402
     rolling_percentile,
     streak,
 )
+from regime_tester.panel import venue_mean  # noqa: E402
 def load_series(name, fields):
     """One frame per asset from a retained Coinalyze file. No pull."""
     blob = json.loads((RAW / name).read_text())
@@ -59,14 +60,17 @@ def load_series(name, fields):
 
 
 def load_basis_series(token):
+    """Every venue reading of a day pooled into one mean. Venue rows only (regime_tester.panel.venue_mean): the
+    rows keyed by tenor for 2026-11-05..11-28 are the OI-weighted tenor curve, another quantity, and pooling them
+    with laevitas_refresh's basis_<token>_v.json venue rows for those days would splice the two."""
     rows = []
     for path in sorted(RAW.glob(f"basis_{token.lower()}*.json")):
         rows.extend(json.loads(path.read_text()))
     by_date = {}
     for row in rows:
-        venues = [v for k, v in row.items() if k != "date" and isinstance(v, (int, float))]
-        if not venues or "date" not in row:
+        if "date" not in row or venue_mean(row) is None:
             continue
+        venues = [v for k, v in row.items() if k != "date" and isinstance(v, (int, float))]
         stamp = pd.to_datetime(row["date"], unit="ms", utc=True).normalize()
         by_date.setdefault(stamp, []).extend(venues)
     series = pd.Series({stamp: float(np.mean(values)) for stamp, values in by_date.items()})
