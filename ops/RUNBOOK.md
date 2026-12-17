@@ -39,7 +39,12 @@ PYTHONUSERBASE, HOME, user site), and is committed again with the push results o
   supervise pass, which logs "PIDFILE <name> <old> -> <new> by=<who>". orphan shows as "blocked [<name>] (<name> lock
   held by pid P '<command>', not its daemon; not started, not killed)": nothing restarts that daemon until the holder
   exits, and nothing kills the holder. Post the line with `python3 scripts/box_report.py --only daemons` and
-  `ps -o pid,ppid,lstart,args -p P`; the owner decides whether P is stopped. Do not kill it by hand.
+  `ps -o pid,ppid,lstart,args -p P`; the owner decides whether P is stopped. Do not kill it by hand. "held by an
+  unknown process" means no process this user can read has the lock file open: post the line; the owner finds it.
+  A row with lock "held" (holder_note "lock held by a process procmgr cannot name") is counted as running by
+  supervise and named apart from dead by recover's daemons step: post the status row. A daemon supervise adopted
+  (PIDFILE) is stopped by its pid alone when its process group holds other processes (a copy started by hand from a
+  shell): the STOP line ends "pid_only".
 - Panel stale: the committed pullers fetch only the missing days. refresh_coinalyze.py paces itself against the
   vendor, waits for its own lock, and exits 75 with a SUMMARY line naming what is still behind; that is a FAIL line.
   A pull still stopped after its last retry is a FAIL line too, whatever its exit code; it never reads OK.

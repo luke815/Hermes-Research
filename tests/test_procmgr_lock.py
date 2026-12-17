@@ -63,6 +63,16 @@ def dead_pid():
     return p.pid
 
 
+def read(path):
+    with open(path) as f:
+        return f.read()
+
+
+def stat_line(pid, ppid, pgrp):
+    """A /proc/PID/stat line: state S, ppid, process group, start time (field 22) 100."""
+    return f"{pid} (python3) S {ppid} {pgrp} " + " ".join(["0"] * 16) + " 100 0 0\n"
+
+
 class LockBase(Base):
     def lockfile(self, n):
         return os.path.join(self.ops, "locks", f"{n}.lock")
@@ -112,6 +122,12 @@ class LockBase(Base):
             os.makedirs(os.path.join(self.proc, str(pid), "fd"), exist_ok=True)
             os.symlink(self.lockfile(n), os.path.join(self.proc, str(pid), "fd", "3"))
 
+    def proc_stat(self, *rows):
+        """Fake /proc/PID/stat for each (pid, ppid): the process group is the real one, as stop's group check reads it
+        from /proc and signals through the kernel."""
+        for pid, ppid in rows:
+            write(os.path.join(self.proc, str(pid), "stat"), stat_line(pid, ppid, os.getpgid(pid)))
+
     def stale_pidfile(self, n):
         """What the losing start of a double start leaves: its own exited pid in the pidfile, no identity file (the
         procmgr of the morning of 2026-12-17 wrote none)."""
@@ -153,15 +169,88 @@ class PidfileStale(LockBase):
         running = self.start_daemon("a")
         gone = self.stale_pidfile("a")
         self.proc_lock("a", running, [(running, cmd)])
+        self.proc_stat((running, 1))  # start() made it: its group holds it alone, so the group is signalled
         p = self.pm("restart", "a")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn(f"a: stopped (pid {running}, terminated)", p.stdout)
+        self.assertIn(f"a: stopped (pid {running}, terminated)\n", p.stdout)
         self.assertIn("a: started pid", p.stdout)
         wait_for(lambda: not alive(running), "the old copy to exit")
         self.assertNotIn(self.pid("a"), (running, gone))
         self.assertTrue(alive(self.pid("a")))
         self.assertRegex(self.lines("PIDFILE", "a ")[0], rf"PIDFILE a {gone} -> {running} by=test$")
         self.assertRegex(self.lines("STOP", "a ")[0], rf"STOP a pid={running} by=test$")
+
+
+class AdoptedStop(LockBase):
+    """A copy started by hand shares its shell's process group with whatever else that shell ran. Once adopted, stop
+    used to signal that whole group (review of 2026-12-17: an unrelated sleep and the shell were killed too)."""
+
+    def hand_start(self, n):
+        """sh runs NAME's daemon and an unrelated sleeper in the background, all in sh's one process group (no job
+        control), and the pidfile names an exited process. Returns (daemon pid, sleeper pid, sh)."""
+        cmd = self.register_daemon(n)
+        os.makedirs(os.path.join(self.ops, "pids"), exist_ok=True)
+        write(os.path.join(self.ops, "pids", f"{n}.pid"), str(dead_pid()))
+        other = os.path.join(self.dir, "other.pid")
+        sleeper = f"import os, time; open({other!r}, 'w').write(str(os.getpid())); time.sleep(120)"
+        sh = subprocess.Popen(["sh", "-c", '"$0" "$1" & "$0" -c "$2" & wait', sys.executable, cmd[1], sleeper],
+                              cwd=self.dir, start_new_session=True, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL)
+        self.own.append(sh)
+        hb = os.path.join(self.ops, f"{n}_heartbeat")
+        wait_for(lambda: os.path.exists(hb) and os.path.exists(other) and read(other), "the hand start")
+        running, sleeping = json.loads(read(hb))["pid"], int(read(other))
+        self.assertEqual(os.getpgid(running), os.getpgid(sleeping))
+        self.proc_lock(n, running, [(running, cmd)])
+        self.proc_stat((running, sh.pid), (sleeping, sh.pid), (sh.pid, os.getpid()))
+        return running, sleeping, sh
+
+    def test_stop_after_the_pass_adopted_it_signals_the_pid_not_the_shells_group(self):
+        running, sleeping, sh = self.hand_start("a")
+        self.assertIn("pidfile repaired ['a']", self.supervise())
+        with open(os.path.join(self.ops, "pids", "a.id")) as f:
+            self.assertEqual({k: v for k, v in json.load(f).items() if k in ("pid", "adopted")},
+                             {"pid": running, "adopted": True})
+        p = self.pm("stop", "a")
+        self.assertEqual(p.stdout.strip().splitlines()[-1],
+                         f"a: stopped (pid {running}, terminated; pid only, its process group holds other processes)")
+        self.assertRegex(self.lines("STOP", "a ")[0], rf"STOP a pid={running} by=test pid_only$")
+        wait_for(lambda: not alive(running), "the adopted daemon to exit")
+        time.sleep(0.3)
+        self.assertTrue(alive(sleeping))
+        self.assertIsNone(sh.poll())
+
+    def test_restart_adopts_and_stops_the_pid_only_then_starts_its_own(self):
+        running, sleeping, sh = self.hand_start("a")
+        p = self.pm("restart", "a")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn(f"a: stopped (pid {running}, terminated; pid only, its process group holds other processes)",
+                      p.stdout)
+        self.assertIn("a: started pid", p.stdout)
+        time.sleep(0.3)
+        self.assertTrue(alive(sleeping))
+        self.assertIsNone(sh.poll())
+        new = self.pid("a")
+        self.assertNotIn(new, (running, None))
+        with open(os.path.join(self.ops, "pids", "a.id")) as f:
+            self.assertNotIn("adopted", json.load(f))  # procmgr's own start: its group is its own again
+
+    def test_disable_stops_a_copy_running_under_another_pid(self):
+        # disable used to stop only when the pidfile's pid was alive, and supervise skips a disabled name: the copy ran
+        # on
+        cmd = self.register_daemon("a")
+        running = self.start_daemon("a")
+        self.stale_pidfile("a")
+        self.proc_lock("a", running, [(running, cmd)])
+        self.proc_stat((running, 1))
+        p = self.pm("disable", "a", "review: off until the copy is understood")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn(f"a: stopped (pid {running}, terminated)\n", p.stdout)
+        self.assertIn("a: disabled (review: off until the copy is understood)", p.stdout)
+        wait_for(lambda: not alive(running), "the copy to exit")
+        os.remove(os.path.join(self.proc, "locks"))
+        row = self.status("a")
+        self.assertEqual((row["alive"], row["disabled"], row["lock"]), (False, True, "free"))
 
 
 class Orphan(LockBase):
@@ -199,6 +288,22 @@ class Orphan(LockBase):
         self.release(holder)  # the owner stops it: the next pass starts the daemon
         os.remove(os.path.join(self.proc, "locks"))
         self.assertEqual(self.supervise(), "supervise: checked 1, dead ['a'], started ['a'], skipped disabled []")
+
+    def test_a_key_on_the_holders_command_line_is_masked(self):
+        self.register_daemon("a")
+        holder = self.hold("a")
+        token = "ghp_" + "0123456789abcdefABCDEF" * 2
+        self.proc_lock("a", holder, [(holder, ["python3", "/opt/x/pull.py", "--api-key", "k3y-v4lue-0123",
+                                               f"TOKEN={token}", token, "--days", "30"])])
+        masked = "python3 /opt/x/pull.py --api-key *** TOKEN=*** *** --days 30"
+        p = self.pm("status", "a")
+        row = json.loads(p.stdout.strip().splitlines()[-1])
+        self.assertEqual(row["holder_cmd"], masked)
+        line = self.supervise()
+        self.assertIn(f"lock held by pid {holder} '{masked}', not its daemon", line)
+        for out in (p.stdout, line, read(os.path.join(self.ops, "supervise_last.json"))):
+            self.assertNotIn("k3y-v4lue", out)
+            self.assertNotIn("0123456789abcdef", out)
 
     def test_a_child_that_kept_the_lock_after_its_daemon_exited_is_found_by_its_fd(self):
         # a fork without exec copies the fd. /proc/locks keeps the exited taker's pid in the root pid namespace and
@@ -243,8 +348,27 @@ class FreeAndUnknown(LockBase):
         no_proc = os.path.join(self.dir, "no_proc")
         row = json.loads(self.pm("status", "a", proc=no_proc).stdout.strip().splitlines()[-1])
         self.assertEqual((row["alive"], row["lock"], row["holder_pid"]), (False, "held", None))
+        self.assertEqual(row["holder_note"], "a lock held by a process procmgr cannot name (this system has no "
+                                             "/proc/locks); supervise counts it as running and starts nothing")
         self.assertEqual(self.supervise(proc=no_proc), "supervise: checked 1, dead [], started [], skipped disabled []")
         self.assertEqual(self.lines("START"), [])
+
+    def test_on_linux_a_holder_nobody_can_see_is_held_and_the_row_says_so(self):
+        # /proc/locks exists but has no line for the file, and no process in this /proc has it open: a holder in
+        # another pid namespace sharing ops/, or another user's process. Status cannot call it alive, supervise counts
+        # it as running: the row's note says why the two differ, and recover names it apart from the dead.
+        self.register_daemon("a")
+        os.makedirs(os.path.join(self.ops, "pids"), exist_ok=True)
+        write(os.path.join(self.ops, "pids", "a.pid"), str(dead_pid()))
+        self.hold("a")
+        write(os.path.join(self.proc, "locks"), "")
+        row = self.status("a")
+        self.assertEqual((row["alive"], row["lock"], row["holder_pid"]), (False, "held", None))
+        self.assertEqual(row["holder_note"], "a lock held by a process procmgr cannot name (no /proc/locks line and "
+                                             "no process this user can read has the lock file open (a holder in "
+                                             "another pid namespace, or another user's process)); supervise counts "
+                                             "it as running and starts nothing")
+        self.assertEqual(self.supervise(), "supervise: checked 1, dead [], started [], skipped disabled []")
 
 
 class ProcLocksParsing(unittest.TestCase):
@@ -312,12 +436,28 @@ class ProcLocksParsing(unittest.TestCase):
                          {"pid": 4343, "argv": ["python3", "scripts/a.py"], "inherited": True, "taker": None})
         self.assertEqual(procmgr.lock_holder("a", scan=False), {})  # status of a running daemon does not scan
 
-    def test_a_holder_nobody_can_find_is_reported_by_the_taker_pid(self):
+    def test_a_holder_nobody_can_find_is_unknown_not_the_taker(self):
+        # the taker is gone (or its pid now names a process without the file) and no readable process has the file
+        # open: the note must not send anyone to the taker's pid
         write(os.path.join(self.proc, "locks"), f"1: FLOCK  ADVISORY  WRITE 4242 {self.dev} 0 EOF\n")
-        self.assertEqual(procmgr.lock_holder("a"), {"pid": 4242, "argv": None, "inherited": True, "taker": 4242})
+        self.assertEqual(procmgr.lock_holder("a"), {"pid": None, "argv": None, "inherited": True, "taker": 4242})
         self.assertEqual(procmgr._holder_note("a", procmgr.lock_holder("a")),
-                         "a lock held by pid 4242 '?' (a copy of the fd of pid 4242, which took it and exited), "
-                         "not its daemon")
+                         "a lock held by an unknown process (pid 4242, which took it, has exited; no process this "
+                         "user can read has the lock file open), not its daemon")
+        self.process(4242, ["bash"], has_lock=False)  # the pid given to another process
+        self.assertIsNone(procmgr.lock_holder("a")["pid"])
+
+
+class Masked(unittest.TestCase):
+    def test_values_that_look_like_keys_are_masked_and_paths_stay(self):
+        argv = ["python3", "/opt/data/workspace/regime-tester/scripts/liq_history_pull.py", "--token", "abc",
+                "api_key=zzz", "--x=envsecret99", "123e4567-e89b-12d3-a456-426614174000", "--days", "30",
+                "-c", "print('hold the lock')"]
+        with mock.patch.dict(os.environ, {"LAEVITAS_API_KEY": "envsecret99"}):
+            self.assertEqual(procmgr._masked(argv), [
+                "python3", "/opt/data/workspace/regime-tester/scripts/liq_history_pull.py", "--token", "***",
+                "api_key=***", "--x=***", "***", "--days", "30", "-c", "print('hold the lock')"])
+        self.assertEqual(procmgr._masked(None), [])
 
 
 class SuperviseLine(unittest.TestCase):
@@ -366,9 +506,30 @@ class RecoverAndHourly(unittest.TestCase):
         self.assertEqual(detail, "2 alive; dead: ['panel_append']; blocked: liq_history lock held by pid 4242 "
                                  "'python3 -c x', not its daemon (not started, not killed)")
         self.assertEqual(extra["blocked"], {"liq_history": {"pid": 4242, "cmd": "python3 -c x"}})
-        self.assertEqual(extra["dead"], ["panel_append"])
+        self.assertEqual((extra["dead"], extra["held"]), (["panel_append"], []))
         # the daemon found under another pid is alive, so a code change restarts it like any other
         self.assertEqual(ran, ["supervise", "restart:liq_daily_sum"])
+
+    def test_recover_names_a_held_lock_and_redacts_the_holders_command(self):
+        sys.path.insert(0, os.path.dirname(SCRIPTS))
+        import recover
+        rows = [{"name": "live", "alive": True, "lock": "own"},
+                {"name": "liq_history", "alive": False, "lock": "held", "holder_pid": None,
+                 "holder_note": "liq_history lock held by a process procmgr cannot name (...)"},
+                {"name": "x", "alive": False, "lock": "orphan", "holder_pid": 9,
+                 "holder_cmd": "pull.py s3cr3t-value-77",
+                 "holder_note": "x lock held by pid 9 'pull.py s3cr3t-value-77', not its daemon"}]
+        with mock.patch.dict(os.environ, {"COINALYZE_API_KEY": "s3cr3t-value-77"}):
+            ok, detail, extra = recover.daemons_step(rows)
+        self.assertFalse(ok)
+        self.assertEqual(detail, "1 alive; dead: none; blocked: x lock held by pid 9 'pull.py s3cr3t-value-77', not "
+                                 "its daemon (not started, not killed); lock held by a process procmgr cannot name: "
+                                 "['liq_history'] (supervise counts them as running; see holder_note in procmgr "
+                                 "status)")  # record() redacts the detail
+        self.assertEqual(extra["held"], ["liq_history"])
+        self.assertEqual(extra["blocked"], {"x": {"pid": 9, "cmd": "pull.py ***"}})
+        self.assertEqual(recover.daemons_step(rows[:1]), (True, "1 alive; dead: none",
+                                                          {"alive": ["live"], "dead": [], "held": [], "blocked": {}}))
 
     def test_hourly_posts_a_blocked_daemon_once_and_a_repair_once(self):
         try:

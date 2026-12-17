@@ -452,6 +452,30 @@ def code_changed(since: str) -> bool:
     return r.returncode != 0 or bool(r.stdout.strip())
 
 
+def daemons_step(rows: list) -> tuple:
+    """(ok, detail, extra) of the daemons step from procmgr status rows. blocked: the lock is held by a process that is
+    not the daemon (procmgr lock 'orphan'), so supervise cannot start it and kills nothing. held: the lock is held by a
+    process procmgr cannot name, and supervise counts the daemon as running. dead: nothing holds it. On 2026-12-17
+    status said dead while supervise saw the lock held, and nothing said which."""
+    live = [r for r in rows if not r.get("disabled")]
+    alive = [r.get("name") for r in rows if r.get("alive")]
+    blocked = [r for r in live if r.get("lock") == "orphan"]
+    held = [r.get("name") for r in live if r.get("lock") == "held" and not r.get("alive")]
+    dead = [r.get("name") for r in live if not r.get("alive") and r not in blocked and r.get("name") not in held]
+    detail = f"{len(alive)} alive; dead: {dead or 'none'}"
+    if blocked:
+        detail += "; blocked: " + "; ".join(r.get("holder_note") or f"{r.get('name')} lock held by pid "
+                                            f"{r.get('holder_pid')}" for r in blocked) + " (not started, not killed)"
+    if held:
+        detail += (f"; lock held by a process procmgr cannot name: {held} (supervise counts them as running; see "
+                   f"holder_note in procmgr status)")
+    # the holder's command line reaches the committed record: masked here too, as the detail is by record()
+    extra = {"alive": alive, "dead": dead, "held": held,
+             "blocked": {r.get("name"): {"pid": r.get("holder_pid"), "cmd": redact(str(r.get("holder_cmd") or ""))
+                                         or None} for r in blocked}}
+    return not dead and not blocked and not held, detail, extra
+
+
 def supervise() -> None:
     run("supervise", script("procmgr.py") + ["supervise"], timeout=180)
     p = subprocess.run(script("procmgr.py") + ["status"], cwd=str(ROOT), capture_output=True, text=True, timeout=120)
@@ -461,17 +485,8 @@ def supervise() -> None:
             rows.append(json.loads(ln))
         except Exception:  # noqa: BLE001
             continue
-    alive = [r.get("name") for r in rows if r.get("alive")]
-    # blocked: the lock is held by a process that is not the daemon (procmgr lock 'orphan'), so supervise cannot start
-    # it and kills nothing; dead: nothing holds it. On 2026-12-17 status said dead while supervise saw the lock held.
-    blocked = [r for r in rows if r.get("lock") == "orphan" and not r.get("disabled")]
-    dead = [r.get("name") for r in rows if not r.get("alive") and not r.get("disabled") and r not in blocked]
-    detail = f"{len(alive)} alive; dead: {dead or 'none'}"
-    if blocked:
-        detail += "; blocked: " + "; ".join(r.get("holder_note") or f"{r.get('name')} lock held by pid "
-                                            f"{r.get('holder_pid')}" for r in blocked) + " (not started, not killed)"
-    record("daemons", not dead and not blocked, detail, alive=alive, dead=dead,
-           blocked={r.get("name"): {"pid": r.get("holder_pid"), "cmd": r.get("holder_cmd")} for r in blocked})
+    ok, detail, extra = daemons_step(rows)
+    record("daemons", ok, detail, **extra)
     # a long-running daemon keeps the code it started with until restarted, so after a merge restart every one that
     # started on an older commit: the supervisor and the scheduler always (they import procmgr and hourly_health once),
     # the others when their code changed since their start (code_changed)
@@ -830,8 +845,8 @@ def main(argv=None) -> int:
         record("registry", isinstance(reg, dict) and len(reg) > 0, f"{len(reg) if isinstance(reg, dict) else 'unreadable'} daemons registered")
         p = subprocess.run(script("procmgr.py") + ["status"], cwd=str(ROOT), capture_output=True, text=True, timeout=120)
         rows = [json.loads(ln) for ln in p.stdout.splitlines() if ln.startswith("{")]
-        dead = [r["name"] for r in rows if not r.get("alive") and not r.get("disabled")]
-        record("daemons", p.returncode == 0 and not dead, f"{len(rows) - len(dead)} alive; dead: {dead or 'none'}")
+        ok, detail, _ = daemons_step(rows)
+        record("daemons", p.returncode == 0 and ok, detail)
         record_panel_end()
         behind = {}
         for name, repo in (("research", ROOT), ("dashboard", DASH)):

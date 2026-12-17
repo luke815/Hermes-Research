@@ -143,7 +143,8 @@ def build_tree(base: Path) -> dict:
     write(root / "ops" / "daemons.log", f"{iso_today}T06:00:00Z DISABLE sweep_xs: N1 retired, off for good\n"
           f"{iso_today}T06:39:58Z BOOT boot_id=b-2 btime={iso_today}T06:39:00Z up_since={iso_today}T06:39:00Z "
           f"uptime=58s previous=b-1 previous_last_seen={iso_today}T06:35:00Z by=cron-supervise\n"
-          f"{iso_today}T06:39:59Z START scheduler pid=612 version=abc1234 by=cron-supervise\n")
+          f"{iso_today}T06:39:59Z START scheduler pid=612 version=abc1234 by=cron-supervise\n"
+          f"{iso_today}T06:41:00Z PIDFILE liq_history 612 -> 604 by=recover.py\n")
     put_json(root / "ops" / "boot.json", {"boot_id": "b-2", "up_since": f"{iso_today}T06:39:00Z"})
     put_json(root / "results" / f"{iso_today}_daily_refresh.json", {"job": "daily_refresh", "slot": iso_today,
              "ran_at": f"{iso_today}T05:30:00Z", "result": {"exit": 0, "ok": True, "tail": (
@@ -332,9 +333,10 @@ class ReportOnAFakeBox(unittest.TestCase):
 
     def test_box_section_reads_procmgr_records(self):
         box = self.section("box")
-        self.assertIn("ops/daemons.log START/STOP/DEAD/BOOT/SUPERVISE lines: 2, last 2:", box)
+        self.assertIn("ops/daemons.log START/STOP/DEAD/BOOT/SUPERVISE/PIDFILE lines: 3, last 3:", box)
         self.assertIn("BOOT boot_id=b-2", box)
         self.assertIn("START scheduler pid=612", box)
+        self.assertIn("PIDFILE liq_history 612 -> 604 by=recover.py", box)  # a repair by start, stop or restart
         self.assertNotIn("DISABLE", box)
         self.assertIn('ops/boot.json: {"boot_id":"b-2"', box)
         self.assertIn("ops/supervise_last.json: unavailable (missing)", box)
@@ -765,7 +767,7 @@ class ProcReaders(unittest.TestCase):
                       "memory.events low 0 high 0 max 2 oom 1 oom_kill 1", text)
         self.assertIn("ops/boot.json: unavailable (missing)", text)
         self.assertIn("ops/supervise_last.json: 2026-12-17T08:40:00Z by hourly: supervise: checked 14, dead []", text)
-        self.assertIn("ops/daemons.log START/STOP/DEAD/BOOT/SUPERVISE lines: 16, last 15:", text)
+        self.assertIn("ops/daemons.log START/STOP/DEAD/BOOT/SUPERVISE/PIDFILE lines: 16, last 15:", text)
         self.assertNotIn("START d0 ", text)  # the 16th from the end is not shown
         self.assertIn("START d15 pid=615", text)
         self.assertNotIn("ENABLE", text)
