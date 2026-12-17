@@ -8,7 +8,8 @@
         run_loop("live", interval_sec=300, cycle=cycle, align=True, offset_sec=20)
 
 Guarantees:
-  - Single instance: an exclusive flock on ops/locks/NAME.lock; a second copy exits at once with a message.
+  - Single instance: an exclusive flock on ops/locks/NAME.lock; a second copy exits at once with a message. A child
+    the daemon forks without exec closes its copy of the lock's fd, so the lock never outlives the daemon.
   - Heartbeat ops/NAME_heartbeat is JSON with ts, ts_epoch, phase (starting|working|idle|error),
     cycles, last_error, version (git short hash at start), and whatever the cycle returned.
   - The first cycle runs immediately. Sleep comes after work, never before.
@@ -20,7 +21,12 @@ Guarantees:
     key, and it used to end the daemon. Nothing inside a cycle can kill the daemon except a signal.
   - Per-cycle budget: if a cycle runs longer than max_cycle_sec it is reported in the heartbeat
     (phase stays "working" with a started_at), so a hung pull is visible from the outside.
-  - SIGTERM, SIGINT and SIGHUP end the loop after the current cycle; the heartbeat records phase "stopped".
+  - SIGTERM, SIGINT and SIGHUP end the loop after the current cycle; the heartbeat records phase "stopped". Each
+    signal is also logged at once to ops/daemons.log as "SIGNAL NAME sig=SIGTERM pid=P", flushed to disk: the DEAD line
+    a later supervise pass writes says exit=signal N only if the loop got to its end, and when the whole box goes down
+    the daemon is killed before that. A STOP line from procmgr comes with one. SIGNAL lines just before a BOOT, with no
+    STOP, say something asked the daemons to stop as the box went down; none says they were killed outright. That is a
+    clue, not a verdict: an orderly stop that signals only the platform's main process leaves none either.
   - The way out is always logged, as "NAME: exiting (<reason>) after N cycles", with the reason in the heartbeat
     (exit_reason); a fatal error in the interpreter itself dumps its traceback to the log (faulthandler). A daemon
     whose log just stops, with no such line, was killed by SIGKILL: stop's last resort, or the whole box going down.
@@ -49,6 +55,33 @@ def _log(msg):
     sys.stdout.flush()
 
 
+def _close_lock_copy(fd, ident):
+    """In a child made by fork() without exec: close its copy of the lock's fd, if fd still names the lock file."""
+    try:
+        st = os.fstat(fd)
+        if (st.st_dev, st.st_ino) == ident:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def _signal_line(name, signum):
+    """'SIGNAL NAME sig=SIGTERM pid=P' in ops/daemons.log (procmgr's lifecycle log, same stamp), synced, so it
+    survives a box that powers off a moment later. Best effort: a full disk must not stop the daemon stopping."""
+    try:
+        sig = signal.Signals(signum).name
+    except ValueError:
+        sig = str(signum)
+    try:
+        os.makedirs("ops", exist_ok=True)
+        with open("ops/daemons.log", "a") as f:
+            f.write(time.strftime("%Y-%m-%dT%H:%M:%SZ ", time.gmtime()) + f"SIGNAL {name} sig={sig} pid={os.getpid()}\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        pass
+
+
 def run_loop(name, interval_sec, cycle, align=True, offset_sec=0, max_cycle_sec=None):
     global _STOP
     try:
@@ -68,6 +101,12 @@ def run_loop(name, interval_sec, cycle, align=True, offset_sec=0, max_cycle_sec=
     # the lock file carries the pid, so procmgr can see a copy it did not start
     os.ftruncate(lock_fd, 0)
     os.write(lock_fd, str(os.getpid()).encode())
+    # The fd is not inherited across exec, but fork() without exec copies it, and an flock belongs to the open file,
+    # not to a process: a child that outlived this daemon would keep NAME's lock, and supervise would take NAME as
+    # running while nothing runs it (procmgr reports that as lock 'orphan'). Each forked child drops its copy at once.
+    # It closes the copy, never LOCK_UN, which would unlock this process too.
+    st = os.fstat(lock_fd)
+    os.register_at_fork(after_in_child=lambda: _close_lock_copy(lock_fd, (st.st_dev, st.st_ino)))
     hb_path = f"ops/{name}_heartbeat"
     version = _head()
     max_cycle_sec = max_cycle_sec or interval_sec
@@ -77,6 +116,8 @@ def run_loop(name, interval_sec, cycle, align=True, offset_sec=0, max_cycle_sec=
     def on_sig(signum, frame):
         global _STOP
         _STOP = True
+        if signum not in stop_signal:  # once per kind: a second SIGTERM while finishing the cycle is not news
+            _signal_line(name, signum)
         stop_signal.append(signum)
         _log(f"{name}: signal {signum}, stopping after this cycle")
     signal.signal(signal.SIGTERM, on_sig)

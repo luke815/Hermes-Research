@@ -96,9 +96,10 @@ class Wrappers(unittest.TestCase):
         dead = ("live: started pid 5 (parent 1), log ops/logs/live.log, version abc1234\n"
                 "supervise: checked 14, dead ['live', 'scheduler'], started ['live'], skipped disabled ['sweep_xs'], "
                 "started by another process ['scheduler']\n")
-        # the other passes had already started everything, but this one saw the restart first
+        # the other passes had already started everything, but this one saw the restart first; since 2026-12-17 the
+        # reason rides in the same parentheses, so the post alone tells an update from a crash
         boot = ("supervise: checked 14, dead [], started [], skipped disabled ['sweep_xs']; box restarted at "
-                "2026-12-17T07:52:10Z (previous boot last seen 2026-12-17T07:45:01Z)\n")
+                "2026-12-17T07:52:10Z (previous boot last seen 2026-12-17T07:45:01Z; image 1.0.5 -> 1.0.6)\n")
         for shell in SHELLS:
             with self.subTest(shell=shell):
                 self.fake_py(routine)
@@ -131,7 +132,8 @@ class Wrappers(unittest.TestCase):
         more = ("supervise: checked 14, dead ['live', 'scheduler'], started ['live', 'scheduler'], "
                 "skipped disabled ['sweep_xs']\n")
         stuck = more[:-1] + ", still not running ['scheduler']\n"
-        boot = more[:-1] + "; box restarted at 2026-12-17T07:52:10Z (previous boot last seen 2026-12-17T07:45:01Z)\n"
+        boot = more[:-1] + ("; box restarted at 2026-12-17T07:52:10Z (previous boot last seen 2026-12-17T07:45:01Z; "
+                            "same image and machine version, prev mem avail 212 MB, prev oom_kill 2 over that boot)\n")
         crash = "Traceback (most recent call last):\nOSError: [Errno 28] No space left on device\n"
         for shell in SHELLS:
             with self.subTest(shell=shell):
@@ -153,6 +155,7 @@ class Wrappers(unittest.TestCase):
                 self.fake_py(boot)
                 for _ in range(2):  # procmgr reports each restart once, so each report is a restart: always posted
                     self.assertEqual(self.run_script(SUPERVISE, shell), (0, boot))
+                self.assertEqual(state.read_text().splitlines()[1], "dead ['live', 'scheduler']")  # the reason is no key
                 self.fake_py(crash, 1)
                 self.assertEqual(self.run_script(SUPERVISE, shell),
                                  (0, "regime_supervise crashed: OSError: [Errno 28] No space left on device\n"))
@@ -161,6 +164,28 @@ class Wrappers(unittest.TestCase):
                     state.write_text(record)
                     self.fake_py(first)
                     self.assertEqual(self.run_script(SUPERVISE, shell), (0, first))
+
+    def test_supervise_posts_a_blocked_daemon_and_a_repaired_pidfile(self):
+        # 2026-12-17: two daemons read dead by pidfile while their locks were held; the line now says which (both
+        # clauses only when non-empty, after the old fields, so the dead list and the quiet case read as before)
+        state = self.repo / "ops" / "supervise_last_post"
+        routine = "supervise: checked 14, dead [], started [], skipped disabled ['sweep_xs']"
+        blocked = (routine + ", blocked ['liq_history'] (liq_history lock held by pid 4242 'python3 -c x', not its "
+                   "daemon; not started, not killed)\n")
+        repaired = routine + ", pidfile repaired ['liq_history'] (liq_history 612 -> 604)\n"
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                (self.repo / "ops").mkdir(exist_ok=True)
+                state.unlink(missing_ok=True)
+                self.fake_py(blocked)
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, blocked))
+                self.assertEqual(state.read_text().splitlines()[1], "dead [], blocked ['liq_history']")
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, ""))  # still blocked: once in six hours
+                self.fake_py(routine + "\n")
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, ""))
+                self.fake_py(repaired)
+                self.assertEqual(self.run_script(SUPERVISE, shell), (0, repaired))
+                self.assertEqual(state.read_text().splitlines()[1], "dead [], pidfile repaired ['liq_history']")
 
     def test_supervise_posts_when_its_record_cannot_be_written(self):
         # no ops/ folder here: every pass that found something is posted, and nothing goes to stderr

@@ -11,7 +11,8 @@ re-launches itself under one if the first cannot import pandas):
   sh scripts/py scripts/recover.py            all steps: sync both repos, check, restart daemons, refresh, rebuild, push
   sh scripts/py scripts/recover.py --check    read only (git fetch and ops/python_path aside): repos, disk, keys,
                                               registry, daemons, panel
-  sh scripts/py scripts/recover.py --refresh  restart daemons, pull missing bars, rebuild panel and dashboard, push (no sync)
+  sh scripts/py scripts/recover.py --refresh  restart daemons, pull missing bars, rebuild panel and dashboard, push
+                                              (no sync; re-launches only when a git repair moved the branch to new code)
   sh scripts/py scripts/recover.py --background [--by NAME]  start --refresh detached and return at once; output in
                                               ops/logs/recover.log (the scheduled jobs use this: a refresh can outlive a tool call)
   sh scripts/py scripts/recover.py --last     the last background run's SUMMARY line, or its last line if it crashed
@@ -24,7 +25,14 @@ output tail is redacted against the values in /opt/data/.env); nothing is writte
 is a committed script (refresh_coinalyze.py, laevitas_refresh.py, macro_pull.py), never a hand pull; git is merged,
 never reset or forced, and a merge that conflicts is aborted and reported.
 Writes results/<date>_recover.json (write_result when available), commits only the files it names, pushes with
-scripts/push.py, and prints one line per step. Exit 0 when the panel is fresh and the push succeeded, else 1.
+scripts/push.py, and prints one line per step. Exit 0 when the panel is fresh, the push succeeded and no code
+arrived at the push (code_after_push), else 1.
+
+A running process keeps the code it started with. On 2026-12-17 the first sync merged three pull requests (PRs 16
+to 18), and the run went on with the step list and restart logic it had loaded before them (no internals or risk
+step), then merged the fourth (PR 19) at the push and restarted nothing. So when the first sync or a git repair
+brings Python before the work begins, the run re-launches itself once on that code (the relaunch step), and code
+that arrives later is a FAIL that says to run it again.
 """
 
 from __future__ import annotations
@@ -65,6 +73,7 @@ STEPS: list[dict] = []
 # from a fresh shell. Now a candidate is saved only after a fresh process imports pandas in a known environment.
 PY_FILE = ROOT / "ops" / "python_path"
 PY_NEEDS = "import sys, numpy, pandas; sys.exit(0 if int(pandas.__version__.split('.')[0]) >= 2 else 3)"
+# RECOVER_RESYNCED and RECOVER_CARRY (relaunch) are not stripped: a tier re-launch of a re-launched run carries them
 PY_STRIP = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "PYTHONSTARTUP", "PYTHONNOUSERSITE", "PYTHONPLATLIBDIR",
             "HERMES_REEXEC")
 PY_NAME = re.compile(r"python3(\.\d+)?")
@@ -279,6 +288,23 @@ def git(repo: Path, *args: str, auth: bool = False, timeout: int = 300,
 
 
 BOX_LOCAL = ("ops/python_path",)  # box state, gitignored; a checkout that still tracks one stops tracking it here
+# The repository's Python: this script, what it imports in-process (push.py, env_token.py, repair_git.py,
+# regime_tester/results_io.py) and every script and daemon it starts. A process keeps the code it loaded, so a merge
+# that changes any of it leaves this run, and each daemon, on the old code until it starts again. scripts/py is not
+# here: a re-launch execs this interpreter directly, so a new launcher takes effect at the next run anyway.
+CODE = ("scripts/*.py", "regime_tester/*.py")
+
+
+def head(repo: Path | None = None) -> str:
+    """The full hash of HEAD, or '' when git cannot say."""
+    r = git(repo or ROOT, "rev-parse", "--verify", "-q", "HEAD")
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def code_files(old: str, new: str) -> list | None:
+    """The files under CODE that differ between two commits of the research checkout; None when git cannot say."""
+    r = git(ROOT, "diff", "--name-only", old, new, "--", *CODE)
+    return [ln for ln in r.stdout.splitlines() if ln.strip()] if r.returncode == 0 else None
 
 
 def untrack_box_local(repo: Path) -> None:
@@ -351,6 +377,11 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     if mine:  # only the generated files this script owns are committed; other edits stay uncommitted
         git(repo, "commit", "-q", "-m", f"recover: {', '.join(mine)} before sync", "--", *mine)
     dirty = [p for p in dirty if p not in mine]
+    # the detail is cut at 400 characters, so code edits go first and the full list goes in its own field:
+    # a code file edited on the box changes what every run computes and must never be cut off the record
+    code = [p for p in dirty if p.endswith((".py", ".sh")) or p == "scripts/py"]
+    left = (f"{len(dirty)} uncommitted edits left as they were, code first: {code + [p for p in dirty if p not in code]}"
+            if dirty else "uncommitted edits left as they were: none")
     behind = git(repo, "rev-list", "--count", "HEAD..origin/main").stdout.strip() or "?"
     ahead = git(repo, "rev-list", "--count", "origin/main..HEAD").stdout.strip() or "?"
     m = git(repo, "merge", "--no-edit", "origin/main")
@@ -365,10 +396,104 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
         if git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
             git(repo, "merge", "--abort")
         record(f"sync:{name}", False, f"merge with origin/main failed ({conflicts or tail(m.stdout + m.stderr)}); "
-               f"aborted; uncommitted edits left as they were: {dirty or 'none'}")
+               f"aborted; {left}", uncommitted=dirty, uncommitted_code=code)
         return
-    record(f"sync:{name}", True, f"was {behind} behind and {ahead} ahead of origin; merged; uncommitted edits left as they were: {dirty or 'none'}",
-           behind=behind, ahead=ahead)
+    record(f"sync:{name}", True, f"was {behind} behind and {ahead} ahead of origin; merged; {left}",
+           behind=behind, ahead=ahead, uncommitted=dirty, uncommitted_code=code)
+
+
+# ---------------------------------------------------------------- re-launch on merged code
+# Set by relaunch() for the one process it execs, read and removed by relaunched(). RESYNCED holds <old>..<new>: the
+# syncs and the disk, keys and git checks are done and HEAD moved to new code, so the new process does none of them
+# again and never re-launches (at most one re-launch per run, never a loop). CARRY holds the steps recorded before
+# the re-launch, how HEAD moved, the fd of the held recover.lock and the interpreter a tier re-launch came from, so
+# the record is whole and the lock never let go.
+RESYNCED = "RECOVER_RESYNCED"
+CARRY = "RECOVER_CARRY"
+# What recover.py prints for --relaunch-protocol when it takes over a run handed to it as above. One without the flag
+# (an older recover.py, a revert of this say) would open recover.lock anew once exec'd, find it held by the very fd it
+# inherited, print 'another recover is running' and do nothing; so it is not exec'd. Change the number with the carry.
+PROTOCOL = "recover relaunch protocol 1"
+SELF = Path(__file__).resolve()
+
+
+def relaunch(before: str, lock, argv=None, synced: str | None = None) -> None:
+    """After the syncs and the git check, before any daemon or refresh step: when HEAD moved from `before` (the commit
+    this process loaded its code from) and the move changed CODE, replace this process with a fresh one of the
+    recover.py now on disk, same interpreter, same arguments, same environment plus RESYNCED and CARRY. Returns only
+    when it did not re-launch. Nothing before this point is done twice: the new process carries the steps so far,
+    goes on from the registry check, and keeps the lock (its fd is inherited across the exec).
+
+    synced: HEAD right after the research sync. A move after it came from the git check, whose repair can point the
+    branch at GitHub's (a reset, not a merge), and the lines say so.
+
+    A recover.py on disk that cannot start, or that does not take over a handed-over run (PROTOCOL), is not exec'd:
+    a FAIL relaunch step, and this run goes on with the code it started with rather than dying with no record or
+    doing nothing."""
+    after = head()
+    if not before or not after or before == after:
+        return
+    files = code_files(before, after)
+    if files == []:
+        return  # results, data or docs only: the code this process loaded is still the checkout's
+    synced = synced or after
+    how = "merged" if synced == after else "git repair moved" if synced == before else "merged and git repair moved"
+    rng, count = f"{before[:7]}..{after[:7]}", "?" if files is None else str(len(files))
+    what = f"{how} {rng} with code changes to {count} files"
+    try:  # stdlib only and read only, like --last: it proves the file compiles, imports and parses its arguments
+        p = subprocess.run([sys.executable, str(SELF), "--relaunch-protocol"], cwd=str(ROOT), capture_output=True,
+                           text=True, timeout=120, stdin=subprocess.DEVNULL)
+        out = (p.stdout or "") + (p.stderr or "")
+        takes = p.returncode == 0 and PROTOCOL in (p.stdout or "").splitlines()
+        # argparse refuses a flag it does not know with exit 2: that recover.py starts, it is just older
+        starts = p.returncode == 0 or (p.returncode == 2 and "unrecognized arguments" in out)
+        why = f"exit {p.returncode}: {tail(out, 2)}"
+    except Exception as exc:  # noqa: BLE001
+        takes, starts, why = False, False, f"{type(exc).__name__}: {exc}"
+    if not takes:
+        record("relaunch", False, f"{what}, but recover.py at {after[:7]} " + (
+            "does not take over a re-launched run (an older recover.py, a revert say); this run goes on with the code "
+            "it started with; run recover.py again" if starts else
+            f"does not start ({why}); this run goes on with the code it started with; run recover.py again once a fix "
+            "is merged"))
+        return
+    fd = lock.fileno() if hasattr(lock, "fileno") else None
+    carry = {"steps": [s for s in STEPS if s.get("step") != "interpreter"], "lock_fd": fd,
+             "reexec_from": REEXEC_FROM or None, "how": how, "count": count, "files": (files or [])[:30],
+             "to": after[:7]}
+    args = sys.argv[1:] if argv is None else list(argv)
+    print(f"relaunch: {what}; re-launching recover.py on {after[:7]}", flush=True)
+    try:
+        if fd is not None:
+            os.set_inheritable(fd, True)  # the flock belongs to the open file, which the exec keeps open
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execve(sys.executable, [sys.executable, str(SELF), *args],
+                  {**os.environ, RESYNCED: rng, CARRY: json.dumps(carry, default=str)})
+    except OSError as exc:
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.set_inheritable(fd, False)
+        record("relaunch", False, f"{what}, but the re-launch failed ({exc}); this run goes on with the code it "
+               "started with; run recover.py again")
+
+
+def relaunched() -> dict:
+    """What relaunch() handed this process: {} for a run that was not re-launched. Read after ensure_interpreter, so
+    a tier re-launch of the re-launched process still carries it; removed from the environment, so the scripts and
+    daemons this run starts never see it."""
+    global REEXEC_FROM
+    rng, raw = os.environ.pop(RESYNCED, ""), os.environ.pop(CARRY, "")
+    if not rng:
+        return {}
+    try:
+        carry = json.loads(raw) if raw else {}
+    except ValueError:
+        carry = {}
+    carry = carry if isinstance(carry, dict) else {}
+    # the tier re-launch's source, which HERMES_REEXEC would carry only by also blocking a needed tier re-launch here
+    REEXEC_FROM = REEXEC_FROM or str(carry.get("reexec_from") or "")
+    return {**carry, "range": rng}
 
 
 # ---------------------------------------------------------------- checks
@@ -448,29 +573,98 @@ def code_changed(since: str) -> bool:
     """Daemon code (a .py under scripts/ or regime_tester/) differs between the commit a daemon started from and HEAD.
     Unknown counts as changed. This run's own commits of results and data.json move HEAD every run, so HEAD alone
     would restart every daemon on every run."""
-    r = git(ROOT, "diff", "--name-only", since, "HEAD", "--", "scripts/*.py", "regime_tester/*.py")
+    r = git(ROOT, "diff", "--name-only", since, "HEAD", "--", *CODE)
     return r.returncode != 0 or bool(r.stdout.strip())
+
+
+def daemon_rows() -> list:
+    """procmgr status, one dict per registered daemon (lines that are not JSON skipped)."""
+    p = subprocess.run(script("procmgr.py") + ["status"], cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+    rows = []
+    for ln in (p.stdout or "").splitlines():
+        try:
+            row = json.loads(ln)
+        except Exception:  # noqa: BLE001
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def restart_due(row: dict) -> bool:
+    """supervise()'s rule: a live daemon is restarted when it started on another commit (procmgr's stale_code, never
+    set for a daemon with no version file, '?') and is the supervisor or the scheduler (they import procmgr and
+    hourly_health once), or its code changed since its start (code_changed)."""
+    if not row.get("stale_code") or row.get("disabled"):
+        return False
+    return row.get("name") in ("supervisor", "scheduler") or code_changed(str(row.get("version")))
+
+
+def code_after_push(since: str) -> str:
+    """Code that reached the checkout after the daemons were restarted and the refresh began on `since`: the merge
+    before a rejected push, or the git repair after a push that failed on a damaged object. Returns the number of such
+    commits ('' when none) and records a FAIL naming the files and the code of the daemons the next run restarts.
+
+    CODE is the set supervise() restarts on, whichever script changed: the daemons import more than their own file, and
+    this run built the page with the code from before, so any of it is reported. Reported, not acted on: this process
+    is the code from before that merge, so restarting daemons onto code it never loaded would repeat 2026-12-17 one
+    step later; the next run re-launches on it, restarts the daemons through supervise() and rebuilds the page with
+    it. Until then the daemons run what they ran before."""
+    now = head()
+    if not since or not now or since == now:
+        return ""
+    files = code_files(since, now)
+    if files == []:
+        return ""
+    n = git(ROOT, "rev-list", "--count", f"{since}..{now}", "--", *CODE).stdout.strip() or "?"
+    shown = "unknown files, git diff failed" if files is None else \
+        ", ".join(files[:6]) + (f" and {len(files) - 6} more" if len(files) > 6 else "")
+    try:
+        rows = daemon_rows()
+    except Exception:  # noqa: BLE001 - the report must not cost the record
+        rows = []
+    stale = [r for r in rows if restart_due(r)]  # the ones the next run restarts: a version '?' is never among them
+    versions = sorted({str(r.get("version")) for r in stale})
+    runs = f"daemons run {', '.join(versions)}" if versions else "no running daemon is on the older code"
+    record("code_after_push", False, f"{n} commits with code arrived during this run ({shown}); {runs}; "
+           "run recover.py again",
+           commits=n, files=files, since=since[:7], head=now[:7], stale_daemons=[r.get("name") for r in stale])
+    return n
+
+
+def daemons_step(rows: list) -> tuple:
+    """(ok, detail, extra) of the daemons step from procmgr status rows. blocked: the lock is held by a process that is
+    not the daemon (procmgr lock 'orphan'), so supervise cannot start it and kills nothing. held: the lock is held by a
+    process procmgr cannot name, and supervise counts the daemon as running. dead: nothing holds it. On 2026-12-17
+    status said dead while supervise saw the lock held, and nothing said which."""
+    live = [r for r in rows if not r.get("disabled")]
+    alive = [r.get("name") for r in rows if r.get("alive")]
+    blocked = [r for r in live if r.get("lock") == "orphan"]
+    held = [r.get("name") for r in live if r.get("lock") == "held" and not r.get("alive")]
+    dead = [r.get("name") for r in live if not r.get("alive") and r not in blocked and r.get("name") not in held]
+    detail = f"{len(alive)} alive; dead: {dead or 'none'}"
+    if blocked:
+        detail += "; blocked: " + "; ".join(r.get("holder_note") or f"{r.get('name')} lock held by pid "
+                                            f"{r.get('holder_pid')}" for r in blocked) + " (not started, not killed)"
+    if held:
+        detail += (f"; lock held by a process procmgr cannot name: {held} (supervise counts them as running; see "
+                   f"holder_note in procmgr status)")
+    # the holder's command line reaches the committed record: masked here too, as the detail is by record()
+    extra = {"alive": alive, "dead": dead, "held": held,
+             "blocked": {r.get("name"): {"pid": r.get("holder_pid"), "cmd": redact(str(r.get("holder_cmd") or ""))
+                                         or None} for r in blocked}}
+    return not dead and not blocked and not held, detail, extra
 
 
 def supervise() -> None:
     run("supervise", script("procmgr.py") + ["supervise"], timeout=180)
-    p = subprocess.run(script("procmgr.py") + ["status"], cwd=str(ROOT), capture_output=True, text=True, timeout=120)
-    rows = []
-    for ln in p.stdout.splitlines():
-        try:
-            rows.append(json.loads(ln))
-        except Exception:  # noqa: BLE001
-            continue
-    alive = [r.get("name") for r in rows if r.get("alive")]
-    dead = [r.get("name") for r in rows if not r.get("alive") and not r.get("disabled")]
-    record("daemons", not dead, f"{len(alive)} alive; dead: {dead or 'none'}", alive=alive, dead=dead)
+    rows = daemon_rows()
+    ok, detail, extra = daemons_step(rows)
+    record("daemons", ok, detail, **extra)
     # a long-running daemon keeps the code it started with until restarted, so after a merge restart every one that
-    # started on an older commit: the supervisor and the scheduler always (they import procmgr and hourly_health once),
-    # the others when their code changed since their start (code_changed)
+    # started on an older commit and whose code changed since, the supervisor and the scheduler on any (restart_due)
     for r in rows:
-        if not r.get("stale_code") or r.get("disabled"):
-            continue
-        if r.get("name") in ("supervisor", "scheduler") or code_changed(str(r.get("version"))):
+        if restart_due(r):
             run(f"restart:{r['name']}", script("procmgr.py") + ["restart", r["name"]], timeout=120)
 
 
@@ -604,14 +798,27 @@ def research_files(today: str) -> list:
     git repair refuses to reset over a recovery commit GitHub lacks (a test checks this)."""
     # reports/heat_data.json is tracked and only the box can build it (the heat step): committed here, so the box
     # copy never sits dirty and a later merge cannot be refused over it
+    # results/<date>_l10_refresh.json is the record of laevitas_refresh.py (recover's laevitas step and the 05:35
+    # slot, merged across the day's runs); the N10 notice cites it, so it goes to GitHub with the run's record.
+    # commit_research adds an earlier day's left behind (l10_records)
     return [f"results/{today}_recover.json", f"results/{today}_ls_board.json", "results/ls_ledger.csv",
-            f"results/{today}_risk_daily.json", "ops/daemons.default.json", "reports/heat_data.json"]
+            f"results/{today}_risk_daily.json", f"results/{today}_l10_refresh.json", "ops/daemons.default.json",
+            "reports/heat_data.json"]
+
+
+def l10_records() -> list:
+    """Every day's results/<date>_l10_refresh.json on the box. An earlier day's can be left uncommitted: a run past
+    midnight commits under the new date, and the 2026-12-17 one, which the N10 notice cites, was written by a
+    recover.py that did not commit it. git add of one already committed and unchanged adds nothing."""
+    return sorted(f"results/{f.name}" for f in (ROOT / "results").glob("*_l10_refresh.json") if f.is_file())
 
 
 def commit_research(label: str, pe: str | None) -> None:
-    """Commit only the files this run wrote (ops/python_path is box state and is never committed)."""
+    """Commit only the files this run wrote, and an earlier day's l10 record (ops/python_path is box state and is
+    never committed)."""
     today = datetime.now(timezone.utc).date().isoformat()
     mine = [m for m in research_files(today) if (ROOT / m).exists()]
+    mine += [m for m in l10_records() if m not in mine]
     if mine:
         git(ROOT, "add", "-f", "--", *mine)
         if git(ROOT, "diff", "--cached", "--name-only", "--", *mine).stdout.strip():
@@ -749,12 +956,36 @@ def spawn_background(by: str) -> str:
     return f"started recover --refresh in the background, pid {p.pid}, log ops/logs/recover.log; previous run: {previous}"
 
 
-def take_lock(wait: float = 0):
+def adopt_lock(fd, path: Path):
+    """The recover.lock a re-launch handed over as an open fd, or None when fd is not that file or the lock cannot be
+    had on it. The exec keeps the fd open and the flock belongs to the open file, so the lock is never let go between
+    the two processes; locking it again on the same open file succeeds at once. A second open() of the file would be
+    refused by that very lock."""
+    import fcntl
+    if not isinstance(fd, int) or isinstance(fd, bool) or fd < 0:
+        return None
+    try:
+        got, want = os.fstat(fd), os.stat(path)
+        if (got.st_dev, got.st_ino) != (want.st_dev, want.st_ino):
+            return None  # the number names another file now: not ours to lock or close
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.set_inheritable(fd, False)  # no further exec of this run needs it
+        return os.fdopen(fd, "a+")
+    except (OSError, ValueError):
+        return None
+
+
+def take_lock(wait: float = 0, inherited=None):
     """One recover at a time: the hourly catch-up and the daily refresh must not run the pullers twice at once.
-    wait: seconds to keep trying before giving up (a background child, which starts just after its parent let go)."""
+    wait: seconds to keep trying before giving up (a background child, which starts just after its parent let go).
+    inherited: the fd of the lock a re-launch handed over (adopt_lock); the file is opened anew only without one."""
     import fcntl
     path = ROOT / "ops" / "locks" / "recover.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
+    if inherited is not None:
+        held = adopt_lock(inherited, path)
+        if held is not None:
+            return held
     fh = open(path, "a+")
     until = time.monotonic() + wait
     while True:
@@ -777,9 +1008,13 @@ def main(argv=None) -> int:
     g.add_argument("--last", action="store_true", help="print the last background run's SUMMARY and exit")
     g.add_argument("--find-python", action="store_true",
                    help="stdlib only: find an interpreter that imports pandas, save it to ops/python_path, print it")
+    g.add_argument("--relaunch-protocol", action="store_true", help=argparse.SUPPRESS)  # relaunch() asks before exec
     ap.add_argument("--by", default="hand")
     ap.add_argument("--lock-wait", type=float, default=0, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
+    if a.relaunch_protocol:
+        print(PROTOCOL)
+        return 0
     if a.last:
         print(last_run())
         return 0
@@ -794,36 +1029,54 @@ def main(argv=None) -> int:
         return 0
     mode = "check" if a.check else "refresh" if a.refresh else "background" if a.background else "all"
     interpreter, tier = ensure_interpreter()
+    carried = relaunched()  # after ensure_interpreter: its own re-launch must still carry it
+    # only a run that syncs or repairs git can move HEAD under itself before its work, so only such a run re-launches
+    carried = carried if mode in ("all", "refresh") else {}
     if interpreter:
         save_python_path(interpreter)
     if mode == "background":
         print(spawn_background(a.by))  # exactly one line: the daily job posts it, the hourly catch-up reads it
         return 0
-    print(f"recover {mode} {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} with {sys.executable}", flush=True)
+    now = f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+    moved = f"{carried.get('how') or 'merged'} {carried['range']}" if carried else ""
+    to = (carried.get("to") or carried["range"].split("..")[-1]) if carried else ""
+    # a re-launched run is the same run: its first line differs, so a log reader (box_report.RUN_WITH) counts one
+    print(f"recover {mode} relaunched {now} with {sys.executable} on {to} ({moved})" if carried
+          else f"recover {mode} {now} with {sys.executable}", flush=True)
     record("interpreter", bool(interpreter),
            f"jobs: {interpreter or 'none passes from a fresh shell or scripts/py'}"
            + (f" (tier {tier}: {TIERS[tier]})" if tier else "") + f"; this run: {sys.executable}"
            + (f", re-launched from {REEXEC_FROM}" if REEXEC_FROM else ""), jobs_python=interpreter or None, tier=tier or None)
     os.chdir(ROOT)
-    lock = take_lock(a.lock_wait) if mode != "check" else True
+    lock = take_lock(a.lock_wait, inherited=carried.get("lock_fd")) if mode != "check" else True
     if lock is None:
         print(f"SUMMARY recover {mode}: another recover is running (ops/locks/recover.lock); nothing done")
         return 3
-    if mode == "all":
-        sync("research", ROOT)
-        sync("dashboard", DASH, keep_local=("data.json",))
-        if interpreter:
-            save_python_path(interpreter)  # again: a merge that deleted a still-tracked copy leaves a verified one
-    check_disk()
-    check_env()
-    check_git(repair=mode != "check")
+    if carried:  # the steps the process before the exec recorded and printed, then what it did
+        STEPS.extend(s for s in carried.get("steps") or [] if isinstance(s, dict))
+        record("relaunch", True, f"{moved} with code changes to {carried.get('count', '?')} files; relaunched on {to}",
+               files=carried.get("files"))
+    else:
+        before = synced = head() if mode != "check" else ""  # the commit this process loaded its code from
+        if mode == "all":
+            sync("research", ROOT)
+            synced = head()
+            sync("dashboard", DASH, keep_local=("data.json",))
+            if interpreter:
+                save_python_path(interpreter)  # again: a merge that deleted a still-tracked copy leaves a verified one
+        check_disk()
+        check_env()
+        check_git(repair=mode != "check")
+        if mode != "check":
+            # after the git check too: its repair can point the branch at GitHub's, code this process never loaded
+            relaunch(before, lock, argv, synced=synced)  # returns only when it did not re-launch
     if mode == "check":
         reg = read_json(REG)
         record("registry", isinstance(reg, dict) and len(reg) > 0, f"{len(reg) if isinstance(reg, dict) else 'unreadable'} daemons registered")
         p = subprocess.run(script("procmgr.py") + ["status"], cwd=str(ROOT), capture_output=True, text=True, timeout=120)
         rows = [json.loads(ln) for ln in p.stdout.splitlines() if ln.startswith("{")]
-        dead = [r["name"] for r in rows if not r.get("alive") and not r.get("disabled")]
-        record("daemons", p.returncode == 0 and not dead, f"{len(rows) - len(dead)} alive; dead: {dead or 'none'}")
+        ok, detail, _ = daemons_step(rows)
+        record("daemons", p.returncode == 0 and ok, detail)
         record_panel_end()
         behind = {}
         for name, repo in (("research", ROOT), ("dashboard", DASH)):
@@ -836,10 +1089,12 @@ def main(argv=None) -> int:
               "empty registry from its default); run without --check to repair")
         return 0
     check_registry()
+    started_on = head()  # the code the daemons are restarted onto and the refresh runs with
     supervise()
     refresh()
     path = write_record(mode, interpreter, tier)
     commit_and_push(f"recover {mode}")
+    late = code_after_push(started_on)  # before the second write, so the pushed record carries it
     pe = panel_end()
     fresh = panel_fresh(pe)
     pushed = all(any(s["step"] == f"push:{n}" and s["ok"] for s in STEPS) for n in ("dashboard", "research")) \
@@ -852,8 +1107,9 @@ def main(argv=None) -> int:
         record_pushed = str(ok)
         print(redact(f"record push: {detail}"))
     print(f"SUMMARY recover {mode}: panel_end={pe} fresh={fresh} pushed={pushed} record_pushed={record_pushed} "
+          f"relaunched={carried.get('range') or 'no'} code_after_push={late or 'none'} "
           f"failed={[s['step'] for s in STEPS if not s['ok']] or 'none'}")
-    return 0 if fresh and pushed else 1
+    return 0 if fresh and pushed and not late else 1
 
 
 if __name__ == "__main__":

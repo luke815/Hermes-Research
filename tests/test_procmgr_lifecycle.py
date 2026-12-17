@@ -391,12 +391,17 @@ class SupervisorCycleLine(unittest.TestCase):
         import supervisor
         res = {"checked": ["live", "scheduler"], "dead": ["live", "scheduler"], "started": ["live"],
                "elsewhere": ["scheduler"], "failed": [], "disabled": [],
-               "boot": {"at": "2026-12-17T07:52:10Z", "first": False}}
+               "boot": {"at": "2026-12-17T07:52:10Z", "first": False, "cause_hint": "image_update",
+                        "why": "image 1.0.5 -> 1.0.6"}}
         with mock.patch.object(supervisor.procmgr, "supervise_pass", return_value=res) as sp:
             out = supervisor.cycle({})
         sp.assert_called_once_with(by="supervisor", skip=("supervisor",))
-        self.assertEqual(out, {"checked": 2, "box_restarted_at": "2026-12-17T07:52:10Z", "started": ["live"],
-                               "dead": ["live", "scheduler"], "started_by_another_process": ["scheduler"]})
+        self.assertEqual(out, {"checked": 2, "box_restarted_at": "2026-12-17T07:52:10Z", "cause_hint": "image_update",
+                               "started": ["live"], "dead": ["live", "scheduler"],
+                               "started_by_another_process": ["scheduler"]})
+        old = dict(res, boot={"at": "2026-12-17T07:52:10Z", "first": False})  # a record from before the cause check
+        with mock.patch.object(supervisor.procmgr, "supervise_pass", return_value=old):  # never a real pass here
+            self.assertNotIn("cause_hint", supervisor.cycle({}))
 
 
 if __name__ == "__main__":

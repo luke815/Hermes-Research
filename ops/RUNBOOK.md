@@ -22,18 +22,30 @@ launcher, from the repo root: `sh scripts/py scripts/<name>.py [args]`. Never py
     sh scripts/py scripts/recover.py --check     # read only: repos behind, disk, keys present, registry, daemons, panel
     sh scripts/py scripts/recover.py             # repair: merge GitHub, restart, refresh, rebuild, push
 Each step prints one OK or FAIL line; the last line is SUMMARY. Post those lines; do not paraphrase them.
-Exit 0 means the panel is at most two days old and both repos pushed. The record results/<date>_recover.json names
-the run's interpreter, the jobs' interpreter and its tier, and how the run reached pandas (PYTHONPATH set or not,
-PYTHONUSERBASE, HOME, user site), and is committed again with the push results once both pushes succeed.
+Exit 0 means the panel is at most two days old, both repos pushed and no code arrived at the push. The record
+results/<date>_recover.json names the run's interpreter, the jobs' interpreter and its tier, and how the run reached
+pandas (PYTHONPATH set or not, PYTHONUSERBASE, HOME, user site), and is committed again with the push results once
+both pushes succeed.
 
 ## What the steps fix, and what they cannot
 - Daemons dead: procmgr supervise restarts everything in ops/daemons.json. A daemon whose Python code changed since
   it started is restarted onto the new code; the supervisor and the scheduler are restarted whenever HEAD moved. If
   the registry is empty or unreadable it is restored from ops/daemons.default.json, which procmgr writes beside every
   good save; commit it whenever it changes. Why they died is in ops/daemons.log: a BOOT line means the whole box
-  restarted (every process killed at once), a DEAD line names each daemon a pass found not running (boot=previous:
-  it died with the box), and START/STOP lines say who started or stopped what. `python3 scripts/box_report.py --only
-  box` prints them with the box's uptime, memory and OOM counters.
+  restarted (every process killed at once; see "The box restarted" below for why), a DEAD line names each daemon a
+  pass found not running (boot=previous: it died with the box), and START/STOP lines say who started or stopped what.
+  `python3 scripts/box_report.py --only box` prints them with the box's uptime, memory and OOM counters.
+- A daemon's pidfile and lock disagree: procmgr status prints lock (own, pidfile_stale, orphan, free, held) and
+  holder_pid. pidfile_stale (the daemon runs under another pid, e.g. after two starts at once) is repaired by the next
+  supervise pass, which logs "PIDFILE <name> <old> -> <new> by=<who>". orphan shows as "blocked [<name>] (<name> lock
+  held by pid P '<command>', not its daemon; not started, not killed)": nothing restarts that daemon until the holder
+  exits, and nothing kills the holder. Post the line with `python3 scripts/box_report.py --only daemons` and
+  `ps -o pid,ppid,lstart,args -p P`; the owner decides whether P is stopped. Do not kill it by hand. "held by an
+  unknown process" means no process this user can read has the lock file open: post the line; the owner finds it.
+  A row with lock "held" (holder_note "lock held by a process procmgr cannot name") is counted as running by
+  supervise and named apart from dead by recover's daemons step: post the status row. A daemon supervise adopted
+  (PIDFILE) is stopped by its pid alone when its process group holds other processes (a copy started by hand from a
+  shell): the STOP line ends "pid_only".
 - Panel stale: the committed pullers fetch only the missing days. refresh_coinalyze.py paces itself against the
   vendor, waits for its own lock, and exits 75 with a SUMMARY line naming what is still behind; that is a FAIL line.
   A pull still stopped after its last retry is a FAIL line too, whatever its exit code; it never reads OK.
@@ -51,13 +63,80 @@ PYTHONUSERBASE, HOME, user site), and is committed again with the push results o
   that is not retried, because the same rows come back. Report that line to the owner; do not pull by hand. It never
   rewrites a saved day: a line '<stem>: kept the saved row on N overlap days the vendor now reports differently' is a
   vendor revision it did not take, and a 'restated' or 'filled' line names days it wrote that held another quantity
-  or nothing. Both are history changes: post them to the owner. results/<date>_l10_refresh.json lists every day.
+  or nothing. Both are history changes: post them to the owner. results/<date>_l10_refresh.json lists every day;
+  recover commits it with its own record, and any earlier day's still uncommitted.
 - GitHub behind or ahead: merged, never reset or forced. A conflict is aborted and reported, except on
   dashboard/data.json, where the box's freshly built copy wins.
-- Push rejected: the repo is merged with GitHub once and pushed again.
+- Code merged at the start: a running process keeps the code it started with. When the first sync (or a git
+  repair at the git step) brings Python (scripts/*.py, regime_tester/*.py, recover.py itself included), it prints
+  'relaunch: merged <old>..<new> with code changes to N files; re-launching recover.py on <new>' ('git repair
+  moved' in place of 'merged' after a repair) and starts again on that code, once, holding its lock throughout,
+  before the registry step. The new start line is 'recover all relaunched <time> with <python> on <new> (merged
+  <old>..<new>)', its steps follow 'OK   relaunch', and the SUMMARY says relaunched=<old>..<new>. A FAIL relaunch
+  line means the run went on with the old code: '... does not start' (the merged recover.py is broken: post the
+  line to the owner) or '... does not take over a re-launched run' (an older recover.py, after a revert: run
+  recover.py once more).
+- Push rejected: the repo is merged with GitHub once and pushed again. If that merge brought Python, the line is
+  'FAIL code_after_push N commits with code arrived during this run (<files>); daemons run <version>; run
+  recover.py again', the SUMMARY says code_after_push=N and the exit is 1. Nothing was restarted onto that
+  code: run `sh scripts/py scripts/recover.py` once more; it restarts the daemons onto it and rebuilds with it.
 - It cannot fix: a missing key (GITHUB_TOKEN, COINALYZE_API_KEY, LAEVITAS_API_KEY in /opt/data/.env), a full disk,
   a vendor outage, or a box with no interpreter that imports pandas. The keys, disk and interpreter lines say which;
   tell the owner and stop.
+
+## The box restarted
+A BOOT line in ops/daemons.log, and "box restarted at <time> (previous boot last seen <time>; <reason>)" on the
+regime-supervise post, mean every process on the box was killed at once (2026-12-16 19:00-19:40 UTC, 2026-12-17
+08:26:20 UTC, and earlier). The box is a Fly.io Machine: PID 1 is Fly's init and the Hermes gateway its main process,
+so the whole Machine restarts when the gateway exits or is OOM-killed, when its image or config is updated, when it
+moves host, and when it is stopped and started. A boot resets dmesg and the kernel's counters, so every supervise pass
+(each minute from the supervisor daemon, each 5 minutes from regime-supervise) keeps in ops/boot.json what the next
+boot compares against, and the BOOT line adds:
+- machine_version=<prev>-><now>: FLY_MACHINE_VERSION, which changes with every update of the Machine (image or config).
+- image=<prev>-><now>: the image's version from /etc/hermes/image-provenance.json (else FLY_IMAGE_REF's digest or tag).
+- region=<r> (<prev>-><now> if it changed) and net6pn=same|changed|unknown: net6pn is a hash of FLY_PRIVATE_IP, which
+  changes when the Machine comes up on another host. The address itself is never written.
+- pid1=<word>: the first word of PID 1's command line (/.fly/init on Fly).
+- prev_mem_avail_mb, prev_swap_free_mb, prev_oom_kill, prev_psi_full_avg60 (the share of the last minute every task
+  waited on memory), prev_top=<process>:<MB> (the largest by RSS), prev_procs, prev_last_seen: the memory snapshot
+  the last pass of the previous boot left, at prev_last_seen. prev_oom_kill is the kernel's count over that whole boot,
+  which may be days: a MEM line says when each kill happened.
+- gap_s: seconds from that last pass to this boot's up_since: how long no pass ran, not how long the box was down. A
+  few minutes is the restart itself; over 900 the line adds no_pass_for=<seconds>. Either the box was stopped
+  (autostop, or by hand) or it hung first: memory thrashing, or a stall of both the supervisor daemon and the cron
+  job, stops the passes too. The prev_ snapshot is then that old.
+- cause_hint, from those comparisons only:
+  - image_update: a new image was pushed to the Machine (the stable image was pushed 2026-12-16 13:29Z, v1.0.5, and
+    23:04Z, v1.0.6; one restart followed each). Not a fault; the owner decides whether updates may restart the box.
+  - config_update: same image, new machine version: the Machine's config was changed (fly machine update, a deploy, a
+    memory or restart-policy change).
+  - host_move: same image and version, but net6pn or the region changed: Fly moved the Machine to another host.
+  - same_config: the machine version and net6pn were both compared and are the same: nothing about the Machine
+    changed. It went down on its own or was stopped and started. Read the prev_ fields: prev_mem_avail_mb under about
+    100, a MEM line shortly before prev_last_seen, or prev_psi_full_avg60 well above 0 point at memory; otherwise the
+    gateway exited (box_report prints the last 6 of Hermes's agent.log and errors.log lines from the 10 minutes before
+    up_since; a busy log is read back from up_since, 256 KB at most, and the line then says how much before it was not
+    read) or the host failed. no_pass_for means a stop and start, or a hang before the death: with low prev_ memory or
+    high PSI at that last pass, a hang is the likelier.
+  - same_image: the image is the same, but the machine version or net6pn could not be compared (no Fly variable
+    readable in one of the two boots). A config update or a host move looks the same as a crash here: the owner's
+    event list below tells them apart. Read the prev_ fields as for same_config.
+  - unknown: nothing to compare: the first record (prev_ values "none"), or a previous record from before 2026-12-17
+    (prev_ values "unknown"), or neither the image nor the machine version readable in both boots.
+- MEM oom_kill <a>-><b> top=<process>:<MB> mem_avail_mb=<n>: within one boot the kernel killed a process for memory
+  between two passes; a DEAD line for a daemon usually follows. top is the largest process at that pass, which may not
+  be the one killed.
+- SIGNAL <name> sig=<SIG> pid=<pid>: a daemon got SIGTERM, SIGINT or SIGHUP and logged it at once. After a STOP line it
+  is procmgr's own stop. SIGNAL lines just before a BOOT, with no STOP, mean something asked the daemons to stop as the
+  box went down; none means they were killed outright, which an orderly stop that signals only the gateway does too.
+What to post: `python3 scripts/box_report.py --only box` (platform, image, memory and OOM counters, ops/boot.json with
+the last restart's cause, the lifecycle lines, Hermes's logs around up_since) and
+`grep -E 'Z (BOOT|MEM|SIGNAL) ' ops/daemons.log | tail -20`. The box cannot see the platform's side; the owner checks:
+- `fly machine status <machine id> -a <app> -d`: the event list around each BOOT's up_since: an exit event's exit_code,
+  oom_killed and requested_stop, and update or launch events.
+- `fly logs -a <app>`, or the app's logs in Grafana (fly-metrics.net), for "Out of memory" (the VM kernel's OOM killer)
+  and "Main child exited" (Fly's init: the gateway ended, with its exit code) near those times.
+- On Hermes Cloud, where Nous runs the Machine, ask Nous for the Machine's event log for those times.
 
 ## After a pull request is merged on GitHub
 Nothing by hand: the research job's step 1 sees the box is behind and runs recover.py, which merges and restarts the

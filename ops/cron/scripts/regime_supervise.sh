@@ -7,7 +7,9 @@
 # Hermes posts this script's stdout as it is and posts nothing for an empty one. So it prints procmgr's one
 # 'supervise: ...' line only when a daemon was dead or the box restarted, nothing on a routine pass, and
 # 'regime_supervise crashed: <last line>' when that line is missing (a crash, or scripts/py finding no interpreter),
-# with the exit code in place of the line when it printed nothing at all.
+# with the exit code in place of the line when it printed nothing at all. Since 2026-12-17 the restart clause carries
+# its reason, e.g. '(previous boot last seen <t>; image 1.0.5 -> 1.0.6)', never with brackets, so field() below reads
+# the line as before.
 # The same news is posted once every six hours at most: ops/supervise_last_post (box-local, gitignored) holds when
 # the last post went out and what it named (the dead list and what would not start, or the crash line). A daemon
 # that dies at every start is dead at almost every pass, and was posted 288 times a day before this. A box restart
@@ -34,14 +36,16 @@ post() {
 
 out=$(PROCMGR_BY=cron-supervise sh scripts/py scripts/procmgr.py supervise 2>&1); code=$?
 line=$(printf '%s\n' "$out" | grep '^supervise: checked ' | tail -n 1)
-# what the pass found, without who started what: the dead list, and what would not start
-key=$(printf '%s\n' "$line" | sed -n 's/^.*\(dead \[[^]]*\]\).*$/\1/p')$(printf '%s\n' "$line" \
-  | sed -n 's/^.*\(, still not running \[[^]]*\]\).*$/\1/p')
+# what the pass found, without who started what: the dead list, what would not start, a pidfile pointed at the running
+# daemon, and a daemon blocked by a process holding its lock (both clauses appear only when non-empty, since 12-17)
+field() { printf '%s\n' "$line" | sed -n "s/^.*\($1 \[[^]]*\]\).*\$/\1/p"; }
+key=$(field 'dead')$(field ', still not running')$(field ', pidfile repaired')$(field ', blocked')
 case "$line" in
   "") end=$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-300)
       crash="regime_supervise crashed: ${end:-no output, exit $code}"
       post "$crash" "$crash" ;;
   *"box restarted"*) post "$line" "$key" always ;;
+  *", pidfile repaired ["*|*", blocked ["*) post "$line" "$key" ;;
   *", dead [], "*) : ;;
   *) post "$line" "$key" ;;
 esac

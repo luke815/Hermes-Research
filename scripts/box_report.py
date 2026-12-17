@@ -26,7 +26,7 @@ Rules it keeps:
     /opt/data/.env, the secret-looking values in /opt/data/config.yaml, and key=value and URL-credential patterns;
   - one failing section prints 'section X failed: <error>' and the next one runs;
   - one fact per line, at most 300 characters a line, each section within its own line budget and the whole report
-    within 440 lines, so one long section cannot push the others out;
+    within 480 lines, so one long section cannot push the others out;
   - each section is printed as soon as it ends, and the whole run stops starting sections after --budget seconds
     (600), so a tool call that times out still has every section that finished.
 Takes about a minute. Exit 0 whenever the report printed, whatever it found.
@@ -67,7 +67,7 @@ PROC = Path("/proc")
 CGROUP = Path("/sys/fs/cgroup")  # cgroup v2: memory.max, memory.peak, memory.events (oom, oom_kill)
 
 MAX_LINE = 300
-MAX_LINES = 440  # 400 until 2026-12-17, when the box section was added
+MAX_LINES = 480  # 400 until 2026-12-17, when the box section was added; 440 until it read the boot record and Hermes logs
 BUDGET = 600  # seconds for the whole report; no section starts after it, and none runs past it
 PATH_VARS = ("HOME", "PYTHONPATH", "PYTHONUSERBASE", "VIRTUAL_ENV")  # how an interpreter finds pandas; never a key
 PARSE_LIMIT = 64 * 1024 * 1024  # JSON files larger than this (coinalyze_ohlcv_1h.json is ~190 MB) are described, not parsed
@@ -89,6 +89,12 @@ _SECRETS: list = []
 # ---------------------------------------------------------------- redaction and line shape
 SECRET_NAME = re.compile(r"key|token|secret|passw|auth|cred", re.I)
 PATTERNS = (
+    # Fly.io tokens, first: 'FlyV1 fm2_...' (macaroons, base64 with + / =, several joined by commas) and fo1_ access
+    # tokens. The scheme word and the body are split by a space, so name=value below masks only 'FlyV1', and the token
+    # sits in the gateway's environment, not this process's, so load_secrets cannot know its value.
+    (re.compile(r"(?<![A-Za-z0-9])(?:fm\d[a-z]?|fo\d)_[A-Za-z0-9+/=_-]{8,}"
+                r"(?:,(?:fm\d[a-z]?|fo\d)_[A-Za-z0-9+/=_-]+)*"), "***"),
+    (re.compile(r"(?i)\bFlyV1\s+[^\s\"';}]+"), "FlyV1 ***"),
     (re.compile(r"(?i)\b(basic|bearer)\s+[A-Za-z0-9+/=._-]{8,}"), r"\1 ***"),
     # 'Authorization: token X' and the like: the scheme word is not the secret, what follows it is
     (re.compile(r"(?i)(authorization[\"']?\s*[:=]\s*[\"']?(?:token|bearer|basic)?\s*)[^\s\"',;}]+"), r"\1***"),
@@ -1640,7 +1646,122 @@ def sec_daemons(say):
 
 
 # ---------------------------------------------------------------- the box itself: did it restart, and why might it have
-LIFECYCLE = r"^\S+ (START|STOP|DEAD|BOOT|SUPERVISE) "  # procmgr's lines in ops/daemons.log since 2026-12-17
+# procmgr's lines in ops/daemons.log since 2026-12-17, and daemon_base's SIGNAL
+LIFECYCLE = r"^\S+ (START|STOP|DEAD|BOOT|SUPERVISE|PIDFILE|MEM|SIGNAL) "
+IMAGE_PROVENANCE = Path(os.environ.get("HERMES_IMAGE_PROVENANCE") or "/etc/hermes/image-provenance.json")
+HERMES_TAILS = ("default-plugins.log", "container-boot.log")  # their last 5 lines
+HERMES_STAMPED = ("agent.log", "errors.log")  # their lines from the 10 minutes before this boot came up
+STAMP = re.compile(r"^\[?(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})")
+BEFORE_UP = 600
+_BOXFACTS: list = []
+
+
+def boxfacts():
+    """scripts/boxfacts.py from beside this file, not from ROOT: the tests run the report over a fake tree. It is
+    procmgr's reader too, so the report and ops/boot.json read the platform and the image the same way."""
+    if not _BOXFACTS:
+        spec = importlib.util.spec_from_file_location("box_report_boxfacts", Path(__file__).resolve().parent / "boxfacts.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _BOXFACTS.append(mod)
+    return _BOXFACTS[0]
+
+
+def hermes_logs() -> Path:
+    """Hermes's own logs folder: $HERMES_HOME/logs, HERMES_HOME being /opt/data on the box (the image's stage2 hook
+    defaults it there), the folder this report knows as DATA_ROOT. HERMES_LOGS_DIR overrides it."""
+    return Path(os.environ.get("HERMES_LOGS_DIR") or DATA_ROOT / "logs")
+
+
+def stamp_epoch(line: str):
+    """Epoch seconds of a line that starts with an ISO-like date and time ('2026-12-17 08:26:20,123 ...' or
+    '[2026-12-17T08:26:20Z] ...'), read as UTC; None for any other line. Hermes's log format is not documented here."""
+    m = STAMP.match(line)
+    if not m:
+        return None
+    try:
+        return datetime.strptime(f"{m.group(1)} {m.group(2)}", "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def stamped_between(path: Path, t0: float, t1: float, cap: int, window: int = 1 << 18) -> tuple:
+    """(count, the last cap lines, skipped) of a log's lines stamped from t0 to t1, with the unstamped lines that follow
+    one of them (a traceback). Logs are appended in time order, so both ends of the window are found by bisecting byte
+    offsets, and it is read back from its end: the lines just before t1 are the ones that say what happened, so a busy
+    log must not push them out. At most window bytes are read (and up to 16 KB past t1, to find the line that ends it).
+    skipped is 0 when the whole window was read, else about how many bytes of its start were not, and count covers only
+    the part read. A log of any size costs a few small reads."""
+    with open(path, "rb") as fh:
+        size = fh.seek(0, os.SEEK_END)
+
+        def first_stamp(off):
+            fh.seek(off)
+            if off:
+                fh.readline()  # a partial line
+            for _ in range(200):
+                line = fh.readline()
+                if not line:
+                    return None
+                t = stamp_epoch(line.decode("utf-8", errors="replace"))
+                if t is not None:
+                    return t
+            return None
+
+        def bisect(past, lo):
+            """(lo, hi), at most 4 KB apart, with the first line stamped past the bound after lo and by the line that
+            holds hi."""
+            hi = size
+            while hi - lo > 4096:
+                mid = (lo + hi) // 2
+                t = first_stamp(mid)
+                if t is None or past(t):
+                    hi = mid
+                else:
+                    lo = mid
+            return lo, hi
+        start, _ = bisect(lambda t: t >= t0, 0)
+        _, end = bisect(lambda t: t > t1, start)
+        begin = max(start, end - window)
+        fh.seek(begin)
+        if begin:
+            fh.readline()
+        read_from = fh.tell()
+        chunk = fh.read(max(0, min(size, end + (1 << 14)) - read_from)).decode("utf-8", errors="replace")
+        skipped = 0
+        if begin > start:  # start is up to 4 KB before the window's first line: find that line, to say what was missed
+            fh.seek(start)
+            if start:
+                fh.readline()
+            for _ in range(200):
+                off, line = fh.tell(), fh.readline()
+                t = stamp_epoch(line.decode("utf-8", errors="replace")) if line else None
+                if not line or (t is not None and t >= t0):
+                    skipped = max(0, read_from - off) if line and t <= t1 else 0
+                    break
+    count, keep, inside = 0, deque(maxlen=cap), False
+    for line in chunk.splitlines():
+        t = stamp_epoch(line)
+        if t is not None:
+            if t > t1:
+                break
+            inside = t >= t0
+        if inside and line.strip():
+            count += 1
+            keep.append(line)
+    return count, list(keep), skipped
+
+
+def wrap(line: str, width: int = 280) -> list:
+    """A line too long for one report line, in pieces cut at a space where there is one, the later ones indented: a
+    BOOT line runs to about 600 characters."""
+    out = []
+    while len(line) > width:
+        cut = line.rfind(" ", width // 2, width)
+        cut = cut if cut > 0 else width
+        out.append(line[:cut])
+        line = "    " + line[cut:].lstrip()
+    return out + [line]
 
 
 def cgroup_bytes(name: str) -> str:
@@ -1652,8 +1773,11 @@ def cgroup_bytes(name: str) -> str:
 
 def sec_box(say):
     """The daemons die together when the whole box restarts (2026-12-16 19:40: all 13, fresh low pids). This is what
-    the box says about that: uptime and boot, PID 1, memory and the cgroup's OOM counters, the largest processes, and
-    procmgr's lifecycle lines. Each source that cannot be read says 'unavailable'."""
+    the box says about that: uptime and boot, PID 1, the platform (Fly's variables, by name only, and net6pn, a hash of
+    the private address) and the image, memory and the OOM counters (the VM's /proc/vmstat as well as the cgroup's,
+    which a VM's root cgroup may lack), ops/boot.json with the cause of the last restart and the last pass's memory
+    snapshot, the lifecycle lines, Hermes's own logs around this boot's start, and the largest processes. Each source
+    that cannot be read says 'unavailable'."""
     try:
         up = float(read_text(PROC / "uptime", 4096).split()[0])
         uptime = f"{int(up)}s ({timedelta(seconds=int(up))})"
@@ -1665,6 +1789,30 @@ def sec_box(say):
     cmd, (_, start) = proc_cmd(1), proc_start(1)
     say(f"pid 1: started {iso(start) if start else 'unavailable'}; cmdline "
         f"{snip(cmd, 200, end=False) if cmd else 'unavailable'}")
+    try:
+        boot = load_json(ROOT / "ops" / "boot.json")
+        boot = boot if isinstance(boot, dict) else {}
+    except (OSError, ValueError):
+        boot = None
+    try:
+        facts = boxfacts()
+    except Exception as exc:  # noqa: BLE001
+        facts = None
+        say(f"platform and image: unavailable (scripts/boxfacts.py: {type(exc).__name__})")
+    snap = {}
+    if facts:
+        plat, net, source = facts.platform(str(PROC))
+        if not plat and boot and isinstance(boot.get("platform"), dict):  # what a supervise pass read, e.g. from the gateway
+            plat, net, source = boot["platform"], boot.get("net6pn"), "ops/boot.json"
+        names = " ".join(f"{k}={plat[k]}" for k in facts.PLATFORM_VARS if k in plat)
+        say(f"platform ({source or 'unavailable'}): {names or 'no Fly variable set'}; net6pn {net or 'unavailable'}")
+        img, keys = facts.image(str(IMAGE_PROVENANCE))
+        fields = " ".join(f"{k}={v}" for k, v in img.items())
+        say(f"image {IMAGE_PROVENANCE}: " + (fields or ("unavailable" if keys is None else "no known field")))
+        other = [k for k in keys or [] if k not in img]
+        if other:  # names only: the owner adds one to boxfacts.IMAGE_KEYS if it names the image
+            say(f"image keys not kept (not in boxfacts.IMAGE_KEYS, or not a short value): {' '.join(other)}")
+        snap = facts.memory(str(PROC))
     mem = {}
     try:
         for line in read_text(PROC / "meminfo", 1 << 16).splitlines():
@@ -1673,31 +1821,44 @@ def sec_box(say):
                 mem[key] = value.strip()
     except OSError:
         pass
-    say("meminfo: " + (" ".join(f"{k} {v}" for k, v in mem.items()) if mem else "unavailable"))
+    extra = "; ".join(f"{label} {snap[k]}" for label, k in (("psi memory full avg60", "psi_full_avg60"),
+                                                            ("loadavg", "loadavg"), ("processes", "procs"))
+                      if snap.get(k) is not None)
+    say("meminfo: " + (" ".join(f"{k} {v}" for k, v in mem.items()) if mem else "unavailable")
+        + (f"; {extra}" if extra else ""))
     try:
         events = " ".join(read_text(CGROUP / "memory.events", 4096).split()) or "empty"
     except OSError:
         events = "unavailable"
+    oom = snap.get("oom_kill")
     say(f"cgroup {cgroup_bytes('memory.max')}, {cgroup_bytes('memory.peak')}, {cgroup_bytes('memory.current')}; "
-        f"memory.events {events}")
-    for name in ("boot.json", "supervise_last.json"):
-        p = ROOT / "ops" / name
-        try:
-            d = load_json(p)
-            if name == "boot.json":
-                say(f"ops/boot.json: {compact(d)}")
-            else:
-                say(f"ops/supervise_last.json: {d.get('ts')} by {d.get('by')}: {d.get('line')}")
-        except (OSError, ValueError, AttributeError) as exc:
-            say(f"ops/{name}: unavailable ({'missing' if not p.exists() else type(exc).__name__})")
+        f"memory.events {events}; /proc/vmstat oom_kill {oom if oom is not None else 'unavailable'} (since boot)")
+    p = ROOT / "ops" / "boot.json"
+    if boot is None:
+        say(f"ops/boot.json: unavailable ({'missing' if not p.exists() else 'unreadable'})")
+    else:
+        base = {k: v for k, v in boot.items() if k not in ("platform", "image", "last", "restart")}
+        say(f"ops/boot.json: {compact(base)}")
+        for key in ("restart", "last"):
+            if isinstance(boot.get(key), dict):
+                say(f"ops/boot.json {key}: {compact(boot[key])}")
+    try:
+        d = load_json(ROOT / "ops" / "supervise_last.json")
+        say(f"ops/supervise_last.json: {d.get('ts')} by {d.get('by')}: {d.get('line')}")
+    except (OSError, ValueError, AttributeError) as exc:
+        say(f"ops/supervise_last.json: unavailable "
+            f"({'missing' if not (ROOT / 'ops' / 'supervise_last.json').exists() else type(exc).__name__})")
     dlog = ROOT / "ops" / "daemons.log"
     if dlog.exists():
-        n, last = grep_tail(dlog, LIFECYCLE, 15)
-        say(f"ops/daemons.log START/STOP/DEAD/BOOT/SUPERVISE lines: {n}" + (f", last {len(last)}:" if last else ""))
+        n, last = grep_tail(dlog, LIFECYCLE, 10)
+        say(f"ops/daemons.log lifecycle lines (START STOP DEAD BOOT SUPERVISE PIDFILE MEM SIGNAL): {n}"
+            + (f", last {len(last)}:" if last else ""))
         for line in last:
-            say(f"  {line}")
+            for part in wrap(f"  {line}"):
+                say(part)
     else:
         say("ops/daemons.log: unavailable (missing)")
+    sec_hermes_logs(say, boot)
     page, rss = os.sysconf("SC_PAGE_SIZE"), []
     for pid in pids():
         try:
@@ -1708,11 +1869,61 @@ def sec_box(say):
         say("processes by RSS: unavailable")
         return
     rss.sort(reverse=True)
-    say(f"top {min(10, len(rss))} of {len(rss)} processes by RSS:")
-    for size, pid in rss[:10]:
+    say(f"top {min(8, len(rss))} of {len(rss)} processes by RSS:")
+    for size, pid in rss[:8]:
         ppid, start = proc_start(pid)
         say(f"  pid {pid} ppid {ppid} rss {mb(size)} started {iso(start) if start else '?'} "
             f"{snip(proc_cmd(pid) or '?', 160, end=False)}")
+
+
+def sec_hermes_logs(say, boot) -> None:
+    """Hermes's logs (the gateway, its plugins and the container's boot), bounded: the folder's .log files (8 newest),
+    the last 5 lines of default-plugins.log and container-boot.log, and the lines of agent.log and errors.log stamped
+    in the 10 minutes before this boot came up, 6 each. Every line goes through the report's redaction."""
+    logs = hermes_logs()
+    try:
+        files = sorted(((f.stat().st_mtime, f) for f in logs.glob("*.log") if f.is_file()), reverse=True)
+    except OSError:
+        files = []
+    if not logs.is_dir():
+        say(f"Hermes logs {logs}: unavailable (missing)")
+        return
+    say(f"Hermes logs {logs}: {len(files)} .log files" + (", newest first:" if files else ""))
+    for _, f in files[:8]:
+        say(f"  {f.name} {describe(f)}")
+    for name in HERMES_TAILS:
+        f = logs / name
+        try:
+            last = tail_lines(f, 5)
+        except OSError:
+            say(f"{name}: unavailable ({'missing' if not f.exists() else 'unreadable'})")
+            continue
+        say(f"{name} last {len(last)}:")
+        for line in last:
+            say(f"  {snip(line, 240, end=False)}")
+    _, start = proc_start(1)
+    up = start or boot_time()
+    if up is None and boot and boot.get("up_since"):
+        try:
+            up = datetime.strptime(boot["up_since"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        except (TypeError, ValueError):
+            up = None
+    for name in HERMES_STAMPED:
+        f = logs / name
+        if up is None:
+            say(f"{name}: lines before up_since unavailable (up_since unknown)")
+            continue
+        try:
+            n, last, skipped = stamped_between(f, up - BEFORE_UP, up, 6)
+        except OSError:
+            say(f"{name}: unavailable ({'missing' if not f.exists() else 'unreadable'})")
+            continue
+        # a busy log is read back from up_since, 256 KB at most: the count then covers that part, and the line says so
+        part = f" in the last 256 KB of them (the {-(-skipped // 1024)} KB before not read)" if skipped else ""
+        say(f"{name} lines stamped {iso(up - BEFORE_UP)} to {iso(up)} (the 10 minutes before up_since, read as UTC): "
+            f"{n}{part}" + (f", last {len(last)}:" if last else ""))
+        for line in last:
+            say(f"  {snip(line, 240, end=False)}")
 
 
 # ---------------------------------------------------------------- installed Hermes jobs (N0 step 2 and the old prompts)
@@ -1920,7 +2131,7 @@ SECTIONS = [
     ("data_guard", sec_data_guard, 28, 90),
     ("health", sec_health, 28, 60),
     ("audit", sec_audit, 22, 150),
-    ("box", sec_box, 33, 60),
+    ("box", sec_box, 70, 60),
     ("daemons", sec_daemons, 35, 60),
     ("cron", sec_cron, 16, 60),
     ("git", sec_git, 18, 90),
