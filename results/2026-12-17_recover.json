@@ -339,9 +339,26 @@
    "exit": 0,
    "attempts": 1,
    "gave_up": false
+  },
+  {
+   "step": "push:dashboard",
+   "ok": true,
+   "detail": "   cb1b97c..ccbeb65  HEAD -> main"
+  },
+  {
+   "step": "sync:research",
+   "ok": true,
+   "detail": "was 4 behind and 1 ahead of origin; merged; uncommitted edits left as they were: ['data/INVENTORY.md', 'data/laevitas/family_closed.json', 'data/macro/usdc.json', 'data/macro/usdt.json', 'ops/done_checks/A1.json', 'ops/hourly.log', 'ops/manifests/changes.jsonl', 'ops/manifests/data__macro.json', 'ops/sweep_status', 'regime_tester/factors.py', 'results/2026-10-29_hourly.json', 'results/2026-11-17_a",
+   "behind": "4",
+   "ahead": "1"
+  },
+  {
+   "step": "push:research",
+   "ok": true,
+   "detail": "after merging origin:    3183ccd..ec05497  HEAD -> main"
   }
  ],
- "written_utc": "2026-12-17T12:24:36Z",
+ "written_utc": "2026-12-17T12:24:42Z",
  "provenance": {
   "script": "scripts/recover.py",
   "script_blob": "48b6b492e5f8f9c0ea7e0c6490562930b1c3013b",
@@ -352,8 +369,8 @@
    "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
    "scripts/recover.py"
   ],
-  "commit": "d46a5fbf39500160d4ec389cba4dad59d9aee384",
-  "written_at": "2026-12-17T12:24:36Z",
+  "commit": "ec05497547ec5d129b219aa4a532e50d68a19e15",
+  "written_at": "2026-12-17T12:24:42Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -372,6 +389,6 @@
     "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
    }
   ],
-  "payload_sha256": "2307235d99b5ceb72fd37b81eee7323faa0a82e53fe20e993540b2fcde0edb7f"
+  "payload_sha256": "a0b260ea502ff21eb83294d829b16c8802dfcec9352326944518380af1975a26"
  }
 }
