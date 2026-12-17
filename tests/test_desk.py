@@ -1259,6 +1259,25 @@ class Runner(unittest.TestCase):
         self.assertEqual((key["status"], key["live"]["stopped"]), ("stopped", "2026-06-04"))
         self.assertAlmostEqual(key["book"]["day_pct"], -13.0, delta=0.1)
 
+    def test_a_smaller_size_asked_for_before_the_brake_does_not_restart_the_desk(self):
+        up = {"2026-06-03": 1.5, "2026-06-04": 1.5}
+        box = Box(wiggle(flat(SIXTEEN, 220, "2025-12-01", {c: up for c in SIXTEEN[8:]}), "2026-06-02"))
+        self.addCleanup(shutil.rmtree, box.root)
+        box.list(MONDAY, LONGS, SHORTS)
+        box.list("2026-06-08", LONGS, SHORTS)
+        for day in ("2026-06-02", "2026-06-04"):
+            self.assertEqual(box.run(at(day))[0], 0)
+        box.write("ops/desk.json", json.dumps({**CONFIG, "epoch": 2, "side_pct": 5}))
+        for day in ("2026-06-05", "2026-06-09"):  # it fell below the brake on the 4th
+            self.assertEqual(box.run(at(day))[0], 0)
+            self.assertEqual((box.key()["status"], box.key()["live"]["stopped"]), ("stopped", "2026-06-04"), day)
+        self.assertEqual(os.listdir(os.path.join(box.root, "results", "desk_targets")), ["2026-06-01.json"])
+        self.assertIn("It starts again with an epoch of 3 or more in ops/desk.json.", box.key()["notes"])
+        box.write("ops/desk.json", json.dumps({**CONFIG, "epoch": 3, "side_pct": 5}))
+        for now in (at("2026-06-09", 12), at("2026-06-10")):  # the list of that Monday, now that someone has decided
+            self.assertEqual(box.run(now)[0], 0)
+        self.assertEqual((box.key()["status"], box.key()["epoch"], box.key()["week"]), ("running", 3, "2026-06-08"))
+
     def test_what_is_held_is_marked_whatever_the_class_lists_say_by_then(self):
         """A pull request on Thursday takes two held names and one of the group out of the coins."""
         self.start()
