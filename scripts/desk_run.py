@@ -239,7 +239,7 @@ def _sum(path):
 
 
 # ---------------------------------------------------------------- the run
-def freeze(root, desk, bars, clock, config, rule, verdict):
+def freeze(root, desk, bars, done, clock, config, rule, verdict):
     """Step 3. Returns what it waits for, or None: done, not the day for it, or nothing to hold."""
     now = clock()
     week = shift(f"{now:%Y-%m-%d}", -1)
@@ -251,7 +251,7 @@ def freeze(root, desk, bars, clock, config, rule, verdict):
     if desk.nav and desk.last["date"] < week:
         return "the book is not marked through Monday yet, so this week's list is not taken yet"
     bars = ls.new_list_bars(bars)
-    short = ls.list_waits_for(bars, week, now, ls.appended(root))
+    short = ls.list_waits_for(bars, week, now, done)
     if short:
         return short
     if not ls.tradeable(bars, week):
@@ -320,14 +320,15 @@ def run(root, clock):
     classes = read_json(os.path.join(root, "research", "outside", "ls2_classes.json"))
     if classes is None:
         raise Refused("research/outside/ls2_classes.json is not there, so the coins cannot be told from the rest")
+    done = ls.appended(root)
     bars = ls.load(root, classes, history=False, today=f"{now:%Y-%m-%d}", keep=desk.needs())
     replaced = desk.refund(bars, now)
-    waits = [desk.advance(bars, now, idle, ls.appended(root), epoch)]
+    waits = [desk.advance(bars, now, idle, done, epoch)]
     if desk.problems():
         raise Refused("; ".join(desk.problems()[:3]))
     if config:
         try:
-            waits.append(freeze(root, desk, bars, clock, config, rule, verdict))
+            waits.append(freeze(root, desk, bars, done, clock, config, rule, verdict))
         except Exception as exc:  # noqa: BLE001 - the open book's marks are still written, and the exit code says so
             code = FAULT
             notes.append(f"This week's list could not be sized ({type(exc).__name__}): tried again every hour until its close.")

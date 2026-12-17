@@ -293,7 +293,8 @@ def _frames(parts, unknown, left_out, no_tail, kept):
 # ---------------------------------------------------------------- whether the panel has a day yet
 def appended(root):
     """The last day scripts/append_panel_xs.py is done with, or "" when its state does not say one. Every name has been asked
-    for that day and all before it by then, and one without a bar three times."""
+    for that day and all before it by then, and one without a bar three times. To be read before the bars: done while they are
+    being read, it would speak for bars that were not there yet."""
     try:
         with open(os.path.join(root, "ops", "panel_append_state.json"), encoding="utf-8") as handle:
             state = json.load(handle)

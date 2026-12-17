@@ -1308,6 +1308,18 @@ class Runner(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.root, run.LEDGER)))
         self.assertEqual(self.go("week", now=tuesday)[0], 0)
 
+    def test_the_append_is_done_while_the_bars_are_being_read(self):
+        self.scored()
+        names = self.weeks[-1].names[:5]
+        self.loaded = edited(self.through("2026-12-07"), close=lambda f: f.loc.__setitem__((pd.Timestamp("2026-12-07"), names), np.nan))
+        real = run.load
+
+        def load(*a):
+            self.appended("2026-12-07")
+            return real(*a)
+        with mock.patch.object(run, "load", load):
+            self.assertEqual(self.go("week", now=datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc), done=False)[0], 75)
+
     def test_the_list_waits_for_a_panel_that_is_half_caught_up_after_an_outage(self):
         """Down from 3 to 8 December: half the names have all the days since and the others none. Sunday is no yardstick."""
         self.scored()

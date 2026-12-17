@@ -1174,6 +1174,24 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.box.run(at("2026-06-02", 23))[0], 0)
         self.assertEqual((len(self.box.key()["planned"]["trades"]), self.box.key()["planned"]["dropped"]), (7, []))
 
+    def test_the_append_is_done_while_the_bars_are_being_read(self):
+        """What it stored meanwhile is not in them, so its word does not count for them."""
+        self.start()
+        self.box.run(at("2026-06-08"))
+        self.box.list("2026-06-08", ["C001"], ["C002"])
+        real = ls.load
+        self.box.panel(changed(self.bars, close=lambda f: f.loc.__setitem__((pd.Timestamp("2026-06-08"), ["C005USDT", "C009USDT"]),
+                                                                            np.nan)))
+
+        def load(*a, **kw):
+            got = real(*a, **kw)
+            self.box.write(STATE, '{"day": "2026-06-08", "done": true}')
+            return got
+        with mock.patch.object(dr.ls, "load", load):
+            code, said = self.box.run(at("2026-06-09", 7), done=False)
+        self.assertEqual((code, "WAIT not on file yet for 2026-06-08: C005" in said), (75, True), said)
+        self.assertEqual(self.box.key()["as_of"], "2026-06-07")
+
     def test_no_list_is_sized_when_nothing_is_tradeable(self):
         self.box.list(MONDAY, ["C001", "C002", "C003"], ["C004", "C005", "C006"])
         self.box.panel(changed(self.bars, volume_usd=lambda f: f.loc.__setitem__((pd.Timestamp("2026-05-30"), slice(None)), 0.0)))
@@ -1363,10 +1381,13 @@ class Runner(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(os, "fork"), "needs fork")
     def test_killed_at_any_point_the_next_run_ends_with_the_same_files(self):
-        """The run of a Tuesday: it books a day, freezes a list and writes every file. It is killed before its first write to
-        the disk, then before its second, and so on. The next run leaves what one run would have left."""
+        """The run of a Tuesday: it replaces a charge of Thursday by the funding that has come, which changes every row since,
+        books a day, freezes a list and writes every file. It is killed before its first write to the disk, then before its
+        second, and so on. The next run leaves what one run would have left."""
         self.start()
+        self.box.panel(changed(self.bars, funding=lambda f: f.loc.__setitem__((pd.Timestamp("2026-06-04"), "C001USDT"), np.nan)))
         self.box.run(at("2026-06-08"))
+        self.box.panel(self.bars)
         self.box.list("2026-06-08", ["C001", "C002"], ["C004", "C005"])
         self.box.write(STATE, "{}")
         start = self.box.root + "_start"

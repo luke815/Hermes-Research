@@ -372,8 +372,8 @@ def run_week(root, now):
     if day != t + ls2.DAY:
         raise Waiting(f"the list of {week} could be written until its entry close on {t + ls2.DAY:%Y-%m-%d}; the next one "
                       f"is written on {t + 8 * ls2.DAY:%Y-%m-%d}")
-    bars = load(root, today)
-    waits, late = ls.list_waits_for(bars, t, now, ls.appended(root)), now.hour >= ls.MAKE_DO_HOUR
+    done, bars = ls.appended(root), load(root, today)
+    waits, late = ls.list_waits_for(bars, t, now, done), now.hour >= ls.MAKE_DO_HOUR
     unpaid = None if waits else unfunded(bars, t)
     if waits or (unpaid and not late):
         raise Waiting(waits or unpaid)
