@@ -5,8 +5,11 @@ Run: python3 -m unittest tests.test_n0e_refill
 
 import json
 import os
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 
 import n0e_refill_record as rec
 
