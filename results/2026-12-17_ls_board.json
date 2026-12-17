@@ -136,21 +136,21 @@
    },
    "test": {
     "weeks": 49,
-    "spread_mean": 0.014420319512718249,
-    "spread_t": 0.39461763051647797,
+    "spread_mean": 0.016827907737992507,
+    "spread_t": 0.4499161742291894,
     "spread_hit": 0.5208333333333334,
     "long_mean": -0.00039164074446724557,
     "long_hit": 0.40816326530612246,
-    "short_mean": 0.013737924864739843,
-    "short_hit": 0.7291666666666666,
-    "spread_raw_mean": 0.0011981254449798904,
-    "spread_raw_t": 0.044253784891397724,
+    "short_mean": 0.016145513090014097,
+    "short_hit": 0.75,
+    "spread_raw_mean": -0.002415603068717124,
+    "spread_raw_t": -0.10411834224033889,
     "worst_week": -0.4279569835697427,
-    "best_week": 1.4494523520105467,
-    "universe_mean": -0.0063027935356624295,
+    "best_week": 1.4235908880317958,
+    "universe_mean": -0.007202319116137838,
     "universe_hit_below_zero": 0.673469387755102,
-    "short_vs_universe": 0.012545213125320443,
-    "long_vs_universe": 0.006361668847211972
+    "short_vs_universe": 0.01403453565385939,
+    "long_vs_universe": 0.0072611944276873815
    }
   },
   "agreement": "mixed"
@@ -169,12 +169,22 @@
    "mean_rel": -0.012199999999999999,
    "hit": 0.5
   },
+  "first_week": "2026-12-07",
+  "next_fill_close": "2026-12-22",
+  "late": [
+   {
+    "week": "2026-12-14",
+    "side": "long",
+    "symbol": "RIVER",
+    "listed_at": null
+   }
+  ],
   "week": "2026-12-14"
  },
  "note": "A ranking with its measured record, not a signal. The history is the rule applied every Monday since the first week with a year of data; the ledger is the live record from the first week this script ran.",
  "provenance": {
   "script": "scripts/alt_ls_board.py",
-  "script_blob": "91f2a8658542f3c5c6d3def5e9e0fd4f7bbdc643",
+  "script_blob": "29b65c2194b818e83ce7f6ccf82d1ab49a273e94",
   "script_tracked": true,
   "script_dirty": false,
   "argv": [
@@ -187,8 +197,8 @@
    "--mode",
    "xs"
   ],
-  "commit": "4cb7e2a7560a884f1de102bf0d8fa42dece009ad",
-  "written_at": "2026-12-17T06:37:47Z",
+  "commit": "d46a5fbf39500160d4ec389cba4dad59d9aee384",
+  "written_at": "2026-12-17T12:24:31Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -196,12 +206,12 @@
     "path": "data/panel_xs",
     "kind": "dir",
     "files": 2568,
-    "bytes": 65595605,
-    "listing_sha256": "0c1ae1a2e4b83651120c76f560c72445f99c8aa8be4cd6a58418e6be39385b9e",
-    "content_sha256": "bbba17c74479cc2515f9db66fe3e9fe44f9c6836e03b604b9cb81dc78ff0c440",
+    "bytes": 65658304,
+    "listing_sha256": "002a74b49da4235c4b933b864ab8186556d181ff353df994725574836fc0bd96",
+    "content_sha256": "a6ce360f27301bb8c04f20ca96bc571aa2ec168a8e4c6e3f34bb72d591756d4c",
     "content_partial": false
    }
   ],
-  "payload_sha256": "ef087388577b6f247cc316209199da151446c4d1327a85475a688b2b2071c44f"
+  "payload_sha256": "2ff380338f13b6f9bde50d9ee0b2e34bc0bbf3d536e17d82116c2f7b60e64877"
  }
 }
