@@ -443,6 +443,8 @@ frozen before 02:10 and stays.
 - `ls2_study: store refused: Data: <reasons>` from the health check: the store is complete and check_panel_long.py
   refuses it. Post it. What is real goes into ACCEPTED in that script or into left_out in
   research/outside/ls2_classes.json, by pull request.
+- `ls2_study: score waits: <reason>`: the gates passed and the store is no longer fit, or is being written to. Every night
+  tries again. Standing for a second day, it is as `store refused`.
 - Exit 1, `ls2_study: gates failed: <gate>: <detail>`: there is no verdict. The gates run again by themselves only when
   the code or the data has changed. Post it; no rule, threshold or cost is changed for it.
 - Exit 1 with `FAIL ... does not verify`: the record just written is damaged. Post it, change nothing.

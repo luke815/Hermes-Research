@@ -188,6 +188,18 @@ class TheHealthLines(Base):
         self.assertIn("health new: ls2_study: exit 1, 1 attempt(s): Traceback (most recent call last):\nMemoryError\n (+1 standing)",
                       self.posts)
 
+    def test_a_score_that_waits_after_the_gates_passed_is_not_kept_quiet(self):
+        page = {"stage": "gates_passed", "gates": [{"name": "Data", "ok": True, "detail": "fine"}]}
+        self.night("2026-12-20", 0, "SUMMARY ls2 gates 2026-12-20: passed, 310 weeks; results/x.json\n", page)
+        self.night("2026-12-21", 75, "SUMMARY ls2 2026-12-21: another run holds ops/locks/ls2.lock\n", page)
+        self.assertEqual(self.posts, [])
+        for day in ("2026-12-22", "2026-12-23"):
+            self.night(day, 75, f"SUMMARY ls2 auto {day}: waiting: AAUSDT: refused by the puller: closes differ\n", page)
+        self.assertEqual(self.posts[0], "health new: ls2_study: score waits: AAUSDT: refused by the puller: closes differ")
+        self.assertEqual([p.split(":")[0] for p in self.posts[1:]], ["health daily"])
+        self.night("2026-12-24", 0, "SUMMARY ls2 score 2026-12-24: ...\n", {"stage": "scored", "gates": page["gates"]})
+        self.assertEqual(self.posts[-1], "health cleared: ls2_study: score waits")
+
     def test_a_refusal_is_said_by_its_reason_not_by_its_last_words(self):
         line = ("REFUSED ls2 auto 2026-12-25: neither the page nor the desk uses the score record: results/2026-12-24_ls2_score.json "
                 "does not verify: no matching line in ops/results_ledger.jsonl. All else about it holds; after a crash or a lost "
@@ -380,7 +392,7 @@ class TheRunbook(unittest.TestCase):
             with open(REPO / "scripts" / name, encoding="utf-8") as handle:
                 lines |= set(re.findall(r'f?"((?:DESK-[A-Z]+|REFUSED ls2|WAIT|FROZEN|FUNDED))\b', handle.read()))
         self.assertEqual(lines, {"DESK-CONFIG", "DESK-FREEZE", "DESK-LATE", "DESK-REFUSED", "REFUSED ls2", "WAIT", "FROZEN", "FUNDED"})
-        for word in (*lines, "gates failed", "store refused", "ls2_study", "desk_record", "--check", "epoch", "enabled",
+        for word in (*lines, "gates failed", "store refused", "score waits", "ls2_study", "desk_record", "--check", "epoch", "enabled",
                      "ops/results_ledger.jsonl", desk_run.STANDING, *ls2_run.CODE):
             self.assertIn(word, section)
         for code in ("exit 0", "exit 1", "exit 2", "exit 3", "exit 75"):

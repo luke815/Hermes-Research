@@ -72,7 +72,8 @@ STATUS = os.path.join(ROOT, "ops", "sweep_status")
 # script keeps of what a done code is about, {name: {"why", "since"}}; the health check posts each name on its own.
 # notices: such a file of names a clean run leaves for the owner to decide on, posted likewise whatever the exit was.
 # not_hours: the UTC hours an hourly job leaves out. attempts: the most tries a slot gets, when not MAX_ATTEMPTS.
-# page: the key of the LS2 study, whose failed gates and refused store the health check posts whatever the exit was.
+# page: the key of the LS2 study, whose failed gates, refused store and waiting score the health check posts whatever the
+# exit was.
 JOBS = [
     # LS2 (research/outside/LS2_PREREG.md). 02:10: panel_append is through with the day before, the desk had its 00:50 and
     # 01:50 runs to freeze a Tuesday's list before the one loop is taken for up to 40 minutes, no pull runs, and the 04:10
@@ -395,15 +396,18 @@ def owner_notices():
     return [line for job in JOBS for line in name_lines(job, "notices", "relisted")]
 
 
-def study_lines(job):
+def study_lines(job, result):
     """What stands in the way of the LS2 study, from the key it writes, in one line: gates that failed, or a long store
     that is complete and that its check refuses. The exit code alone would not say the second (75, as on every night before),
-    and would change with the first whenever the store is being rebuilt. Nothing else in the key is a problem."""
+    and would change with the first whenever the store is being rebuilt. And a score that waits although the gates passed:
+    the store was fit for them the night before, and the key does not say that it no longer is. Nothing else is a problem."""
     page = load(os.path.join(ROOT, job["page"])) if job.get("page") else None
     page = page if isinstance(page, dict) else {}
     what = {"gates_failed": "gates failed", "data": "store refused"}.get(page.get("stage"))
     bad = [f"{one.get('name')}: {one.get('detail')}" for one in page.get("gates") or []
            if isinstance(one, dict) and one.get("ok") is False]
+    if page.get("stage") == "gates_passed" and result.get("exit") == 75 and "another run holds" not in str(result.get("tail")):
+        what, bad = "score waits", [str(result["tail"]).rpartition(": waiting: ")[2].strip()]
     return [f"{job['name']}: {what}: {'; '.join(bad)[:200]}"] if what and bad else []
 
 
@@ -440,7 +444,8 @@ def failed_jobs(now):
             rec = read_record(job, now) or read_record(job, now - timedelta(days=1))
         if rec is None:
             continue
-        result, stuck = rec.get("result", {}), study_lines(job)
+        result = rec.get("result", {})
+        stuck = study_lines(job, result)
         out.extend(stuck)
         if clean(job, result) or (stuck and result.get("exit") == 1 and "SUMMARY ls2" in str(result.get("tail"))):
             continue
@@ -617,7 +622,7 @@ def problem_key(line):
             named = re.match(r"(\S+|more names) (refused|relisted)(?= since |: )", line[len(job["name"]) + 2:])
             kept = named and job.get("standing" if named[2] == "refused" else "notices")
             if job.get("page") and not kept:
-                named = kept = re.match(r"(gates failed|store refused)(?=: )", line[len(job["name"]) + 2:])
+                named = kept = re.match(r"(gates failed|store refused|score waits)(?=: )", line[len(job["name"]) + 2:])
             return f"{job['name']}: {named[0] if kept else 'failed'}"
     for pattern, repl in VOLATILE:
         line = pattern.sub(repl, line)
