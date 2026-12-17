@@ -1,0 +1,156 @@
+{
+ "job": "regime-daily-digest",
+ "written_utc": "2026-12-14T06:02:26Z",
+ "today": "2026-12-14",
+ "status": "FAIL",
+ "verify_panel": "FAIL panel_end=2026-12-09 today=2026-12-14 age=5d rows=2515 trailing_blank_cols=0 dupes=0 missing_days=0 reasons=age 5d > 2 WARN source_lag=basis_btc:2026-11-28,basis_eth:2026-11-28",
+ "heat_computed": false,
+ "stopped_before": "heat",
+ "panel_end": "2026-12-09",
+ "age_days": 5,
+ "cycle_key_present": true,
+ "cycle_has_probabilities": false,
+ "cycle_as_of": "2026-11-16",
+ "forecast_reported": false,
+ "open_setups": 0,
+ "tested_last_day": "none",
+ "cells_scored": 59391,
+ "cells_testable": 811960,
+ "cells_since": "2026-10-31",
+ "counter_file": "results/sweeps/counter.json",
+ "daemons": {
+  "alive": 13,
+  "configured": 14,
+  "alive_names": [
+   "delisted_pull",
+   "funding_sum",
+   "high_low",
+   "laevitas_pull",
+   "liq_daily_sum",
+   "liq_history",
+   "listed_pull",
+   "live",
+   "market_backfill",
+   "okx_funding_sum",
+   "panel_append",
+   "scheduler",
+   "supervisor"
+  ],
+  "dead": [
+   {
+    "name": "sweep_xs",
+    "phase": "stopped",
+    "proc_alive": false,
+    "age_s": 165540,
+    "stale": true
+   }
+  ],
+  "disabled": [
+   "confirm",
+   "sweep",
+   "sweep_xs"
+  ],
+  "counted_at": "2026-12-14T06:02:26Z"
+ },
+ "runs": {
+  "completed_24h": 28,
+  "by_job": {
+   "regime-daily-refresh": 1,
+   "regime-hourly": 24,
+   "regime-research": 2,
+   "regime-weekly-research": 1
+  },
+  "other": {},
+  "window_start": "2026-12-13T06:02:26Z",
+  "source": "/opt/data/cron/executions.db"
+ },
+ "confirmations": {
+  "file_rows": 316,
+  "file_verdicts": {
+   "void: scored on the pre-S7 scorer": 50,
+   "void": 265,
+   "rejected": 1
+  },
+  "attempted_24h": 0,
+  "passed_24h": 0,
+  "passed_ever": 0,
+  "latest_attempted_at": "2026-11-18T13:16:06Z",
+  "window_start": "2026-12-13T06:02:26Z"
+ },
+ "book_paper_return": -37.01,
+ "book_paper_since": "2026-11-05",
+ "book_as_of": "2026-11-05",
+ "book_lead": "Flat. Both legs closed by the 1.5 ATR stop on 2026-11-12.",
+ "dashboard_url": "https://luke815.github.io/Hermes-Dashboard-1/",
+ "dashboard_url_changed": false,
+ "dashboard_generated_at": "2026-12-13T23:41:21Z",
+ "dashboard_panel_end": "2026-12-09",
+ "refresh_file_missing": true,
+ "provenance": {
+  "script": "scripts/record_daily_digest.py",
+  "script_blob": "8fe420190de70a9060de4b1e4d70f66e572c46b7",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/record_daily_digest.py"
+  ],
+  "commit": "1e33de697f5908f6387836e7491e66b6fc515926",
+  "written_at": "2026-12-14T06:02:27Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "results/2026-12-14_verify_panel.txt",
+    "kind": "file",
+    "bytes": 182,
+    "mtime_ns": 1797228146731084066,
+    "sha256": "64ca56d499e230ae957c61469115d4fb3987d01fe900db28639d3d0d003dcb2c"
+   },
+   {
+    "path": "dashboard/data.json",
+    "kind": "file",
+    "bytes": 3580835,
+    "mtime_ns": 1797206223559576695,
+    "sha256": "d39b4bad447815901cb5a6682a17a7c2df5da40c1da086f0cab4ad34da3e1d00"
+   },
+   {
+    "path": "results/sweeps/counter.json",
+    "kind": "file",
+    "bytes": 523,
+    "mtime_ns": 1797062562170915441,
+    "sha256": "50d87bbcdc57e95c6c99d7443f3911788c6847370c90addcb0809515e74bf939"
+   },
+   {
+    "path": "results/sweeps/confirmations.json",
+    "kind": "file",
+    "bytes": 272499,
+    "mtime_ns": 1795007766079985201,
+    "sha256": "b3745ef72c880fb93d4ab7134ee20fbf38c86b6a54bd948cbb3cb3d4cac2c33d"
+   },
+   {
+    "path": "ops/daemons.json",
+    "kind": "file",
+    "bytes": 1145,
+    "mtime_ns": 1796665084872401770,
+    "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
+   },
+   {
+    "path": "research/log.md",
+    "kind": "file",
+    "bytes": 419339,
+    "mtime_ns": 1797148949669304655,
+    "sha256": "d643fb2307bca18586f2df600e9f724afe830756f4d80516d0c56dcef46a4589"
+   },
+   {
+    "path": "signals/ledger.csv",
+    "kind": "file",
+    "bytes": 62,
+    "mtime_ns": 1793118839628549820,
+    "sha256": "6215a78b7e902180ee6d825998759721a11d8ede412431c1f431a432020b28b0"
+   }
+  ],
+  "payload_sha256": "ff49641e010baa9b82a57738566fdb914aa3de17d6f6ea26b2e677e73b85d254"
+ }
+}

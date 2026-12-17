@@ -4,8 +4,9 @@ Why (2026-12-17 audit): the long/short board's fund_pct was the same for every n
 2026-12-14 weeks and the 2026-12-16 board, and every row had fund_bps_day and oi_chg30 null. The code says no writer
 has added funding_rate to an existing panel_xs row since the A1 swap of 2026-11-20 (panel_append, the only daily
 writer, writes kline columns; listed_pull adds funding only to a file without the column; the funding_sum daemon
-writes a name's sum once), and no writer ever wrote oi_usd for a live name. This reads the files and says how far
-each one reaches. It never writes a file and never calls a vendor.
+writes a name's sum once), and no daily writer writes oi_usd for a live name. That is a reading of the code; an
+earlier look found both columns frozen. This reads the files and says how far each one reaches. It never writes a file
+and never calls a vendor.
 
 Per live Binance name (data/universe.csv, delisted 0: the list panel_append and panel_xs_funding read), from
 data/panel_xs/binance_<SYMBOL>.csv: the last date with a close, with funding_rate and with oi_usd, how many rows carry

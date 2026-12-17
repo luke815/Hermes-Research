@@ -190,12 +190,28 @@ class Jobs(Base):
         job = {"name": "flaky", "at": "06:51", "script": "scripts/flaky.py"}
         self.only(job)
         self.fake_exits(0)
+        scheduler.record(job, at("06:51", day=7), {"exit": 0, "ok": True, "tail": ""})  # it was here before today
         self.drive(at("09:00"), at("09:05"))
         self.assertEqual(self.calls, [])
         rec = self.saved(job, at("09:00"))
         self.assertEqual(rec["attempts"], 0)
         self.assertIn("without an attempt", rec["final"])
         self.assertTrue(scheduler.failed_jobs(at("09:05"))[0].startswith("flaky: "))
+
+    def test_a_job_that_is_new_today_has_not_missed_its_window(self):
+        # merged in the afternoon: universe_refresh (04:10) was posted as a failure of a morning it was not here for
+        job = job_named("universe_refresh")
+        self.only(job)
+        self.fake_exits(0)
+        self.drive(at("19:00"), at("19:05"))
+        self.assertEqual(self.calls, [])
+        rec = self.saved(job, at("19:00"))
+        self.assertEqual((rec["attempts"], rec["result"]["skipped"]), (0, "first day"))
+        self.assertIn("without an attempt", rec["final"])
+        self.assertEqual(scheduler.failed_jobs(at("19:05")), [])
+        # the next day it has been here all along: a window it misses then is a failure
+        self.drive(at("09:00", day=11), at("09:05", day=11))
+        self.assertTrue(scheduler.failed_jobs(at("09:05", day=11))[0].startswith("universe_refresh: exit None, window "))
 
     def test_a_closing_window_leaves_a_foreign_file_alone(self):
         # laevitas_snapshot.py writes results/<day>_laevitas_snapshot.json itself. A run of it outside the
@@ -235,6 +251,34 @@ class Jobs(Base):
         lines = scheduler.failed_jobs(at("06:05"))
         self.assertEqual([scheduler.problem_key(ln) for ln in lines], ["intraday_backfill: failed"])
         self.assertFalse(scheduler.already_ran(job, at("06:15")))
+
+    def test_an_hour_without_a_slot_clears_nothing(self):
+        # a 40-minute snapshot at 06:30 takes the 06:35 slot. Read as a clean run, that hour posted a failure that went on
+        # as cleared at 07:05 and as new at 08:05, every day
+        job = job_named("panel_xs_funding")
+        self.only(job)
+        self.fake_exits(1)
+        for hour in (5, 7):
+            self.drive(at(f"{hour:02d}:35"), at(f"{hour:02d}:36"))
+        for hour in (6, 7, 8):
+            self.send_failed(at(f"{hour:02d}:05"))
+        self.assertEqual(len(self.posts), 1, self.posts)
+        self.fake_exits(0)
+        self.drive(at("08:35"), at("08:36"))
+        self.send_failed(at("10:05"))  # 09 had no slot either, and the last run was clean
+        self.assertEqual(self.posts[1:], ["health cleared: panel_xs_funding: failed"])
+        self.assertEqual(scheduler.failed_jobs(at("07:40", day=12)), [])
+
+    def test_a_failure_of_days_ago_is_not_the_last_record(self):
+        job = job_named("panel_xs_funding")
+        self.only(job)
+        self.fake_exits(1)
+        self.drive(at("05:35"), at("05:36"))
+        self.assertEqual(len(scheduler.failed_jobs(at("05:05", day=11))), 1)
+        self.assertEqual(scheduler.failed_jobs(at("06:05", day=11)), [])  # the scheduler was down for a day
+
+    def send_failed(self, now):
+        scheduler.post_on_change(scheduler.failed_jobs(now), now)
 
     def test_a_puller_skipped_for_recover_closes_the_slot(self):
         import fcntl

@@ -1,0 +1,100 @@
+{
+ "date": "2026-11-26",
+ "filled": {
+  "rr_btc": [
+   "2026-11-22",
+   "2026-11-23",
+   "2026-11-24",
+   "2026-11-25"
+  ],
+  "rr_eth": [
+   "2026-11-22",
+   "2026-11-23",
+   "2026-11-24",
+   "2026-11-25"
+  ],
+  "skew_btc": [
+   "2026-11-22",
+   "2026-11-23",
+   "2026-11-24",
+   "2026-11-25"
+  ],
+  "skew_eth": [
+   "2026-11-22",
+   "2026-11-23",
+   "2026-11-24",
+   "2026-11-25"
+  ],
+  "atm_iv_btc": [
+   "2026-11-22",
+   "2026-11-23",
+   "2026-11-24",
+   "2026-11-25"
+  ],
+  "atm_iv_eth": [
+   "2026-11-22",
+   "2026-11-23",
+   "2026-11-24",
+   "2026-11-25"
+  ],
+  "dvol_btc": [
+   "2026-11-22",
+   "2026-11-25"
+  ],
+  "dvol_eth": [
+   "2026-11-22",
+   "2026-11-25"
+  ],
+  "iv_rv_btc": [
+   "2026-11-22",
+   "2026-11-23",
+   "2026-11-24",
+   "2026-11-25"
+  ],
+  "iv_rv_eth": [
+   "2026-11-22",
+   "2026-11-23",
+   "2026-11-24",
+   "2026-11-25"
+  ]
+ },
+ "refilled": [
+  "atm_iv_btc",
+  "atm_iv_eth",
+  "dvol_btc",
+  "dvol_eth",
+  "iv_rv_btc",
+  "iv_rv_eth",
+  "rr_btc",
+  "rr_eth",
+  "skew_btc",
+  "skew_eth"
+ ],
+ "provenance": {
+  "script": "scripts/laevitas_refresh.py",
+  "script_blob": "746c1b8849aaae86e3fb4696ff1cf2c110111da2",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/.venv/bin/python3",
+   "scripts/laevitas_refresh.py"
+  ],
+  "commit": "b462c644edf7163066e304b83573cdf0fd06679a",
+  "written_at": "2026-11-26T05:36:11Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/raw",
+    "kind": "dir",
+    "files": 482,
+    "bytes": 242573278,
+    "listing_sha256": "7c09968e812a8539f37522b27b0f34f1b0577febc59b398a5070ef3772cc71aa",
+    "content_sha256": "70e646be7f8de96fd5155634ef0a2e8ba7cf0aeec9f6bce67769d1162e8f78ae",
+    "content_partial": true
+   }
+  ],
+  "payload_sha256": "7dc20169e5d05313dc0319c547f02ed9cecce9f0924cdf3680f5dcf7004245f1"
+ }
+}

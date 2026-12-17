@@ -1,0 +1,275 @@
+{
+ "job": "regime-daily-digest",
+ "written_utc": "2026-11-27T06:01:02Z",
+ "today": "2026-11-27",
+ "panel_end": "2026-11-25",
+ "panel_prev": "2026-11-24",
+ "age_days": 2,
+ "panel_rows": 2501,
+ "heat": -0.35,
+ "heat_raw": -0.34808464341074097,
+ "heat_prior": -0.35,
+ "heat_prev_bar": -0.2947,
+ "zone": "middle",
+ "zone_prior": "middle",
+ "zone_changed": false,
+ "hot_zone_start": 0.4,
+ "oos_zone": false,
+ "cycle_key_present": true,
+ "cycle_has_probabilities": false,
+ "cycle_as_of": "2026-11-16",
+ "forecast_reported": false,
+ "legs": {
+  "btc_ret_30": -0.7027,
+  "btc_vol_z90": 0.4753,
+  "btc_trend_stretch": -0.7289,
+  "eth_funding_z30": -0.4361
+ },
+ "legs_delta": {
+  "btc_ret_30": -0.0142,
+  "btc_vol_z90": 0.0083,
+  "btc_trend_stretch": -0.0242,
+  "eth_funding_z30": -0.1832
+ },
+ "top_lift": "btc_vol_z90",
+ "top_lift_value": 0.4753,
+ "top_drag": "btc_trend_stretch",
+ "top_drag_value": -0.7289,
+ "top_mover": "eth_funding_z30",
+ "top_mover_delta": -0.1832,
+ "dashboard_heat": -0.35,
+ "dashboard_zone": "middle",
+ "dashboard_panel_end": "2026-11-25",
+ "dashboard_note": "dashboard/data.json regime.score is the prior daily refresh, one bar behind the panel",
+ "open_setups": 0,
+ "setups_file": false,
+ "tested_last_day": "none",
+ "cells_scored": 59391,
+ "cells_testable": 811960,
+ "cells_since": "2026-10-31",
+ "counter_file": "results/sweeps/counter.json",
+ "daemons": {
+  "alive": 0,
+  "configured": 16,
+  "alive_names": [],
+  "dead": [
+   {
+    "name": "market_backfill",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 1581,
+    "stale": true
+   },
+   {
+    "name": "supervisor",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 1609,
+    "stale": true
+   },
+   {
+    "name": "listed_pull",
+    "phase": "working",
+    "proc_alive": false,
+    "age_s": 1581,
+    "stale": true
+   },
+   {
+    "name": "laevitas_pull",
+    "phase": "working",
+    "proc_alive": false,
+    "age_s": 1601,
+    "stale": true
+   },
+   {
+    "name": "live",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 1754,
+    "stale": true
+   },
+   {
+    "name": "sweep_xs",
+    "phase": "working",
+    "proc_alive": false,
+    "age_s": 1573,
+    "stale": true
+   },
+   {
+    "name": "funding_sum",
+    "phase": "working",
+    "proc_alive": false,
+    "age_s": 1571,
+    "stale": true
+   },
+   {
+    "name": "high_low",
+    "phase": "working",
+    "proc_alive": false,
+    "age_s": 1594,
+    "stale": true
+   },
+   {
+    "name": "sweep",
+    "phase": "stopped",
+    "proc_alive": false,
+    "age_s": 64035,
+    "stale": true
+   },
+   {
+    "name": "liq_daily_sum",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 1581,
+    "stale": true
+   },
+   {
+    "name": "scheduler",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 1584,
+    "stale": true
+   },
+   {
+    "name": "okx_funding_sum",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 1729,
+    "stale": false
+   },
+   {
+    "name": "liq_history",
+    "phase": "idle",
+    "proc_alive": false,
+    "age_s": 1593,
+    "stale": true
+   },
+   {
+    "name": "confirm",
+    "phase": "stopped",
+    "proc_alive": false,
+    "age_s": 754652,
+    "stale": true
+   },
+   {
+    "name": "delisted_pull",
+    "phase": "working",
+    "proc_alive": false,
+    "age_s": 1586,
+    "stale": true
+   }
+  ],
+  "disabled": [
+   "confirm",
+   "sweep"
+  ],
+  "counted_at": "2026-11-27T06:01:02Z"
+ },
+ "runs": {
+  "completed_24h": 22,
+  "by_job": {
+   "regime-hourly": 22
+  },
+  "other": {
+   "regime-daily-refresh:unknown": 1
+  },
+  "window_start": "2026-11-26T06:01:02Z",
+  "source": "/opt/data/cron/executions.db"
+ },
+ "confirmations": {
+  "file_rows": 316,
+  "file_verdicts": {
+   "void: scored on the pre-S7 scorer": 50,
+   "void": 265,
+   "rejected": 1
+  },
+  "attempted_24h": 0,
+  "passed_24h": 0,
+  "passed_ever": 0,
+  "latest_attempted_at": "2026-11-18T13:16:06Z",
+  "window_start": "2026-11-26T06:01:02Z",
+  "recent": []
+ },
+ "book_paper_return": -37.01,
+ "book_paper_since": "2026-11-05",
+ "book_as_of": "2026-11-05",
+ "book_lead": "Flat. Both legs closed by the 1.5 ATR stop on 2026-11-12.",
+ "dashboard_url": "https://luke815.github.io/Hermes-Dashboard-1/",
+ "dashboard_url_changed": false,
+ "generated_at": "2026-11-26T05:41:06Z",
+ "refresh_file_missing": true,
+ "provenance": {
+  "script": "scripts/write_daily_digest.py",
+  "script_blob": "a6abd0113073e7470b90c8fa1b88e2d20db1f5de",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/.venv/bin/python3",
+   "scripts/write_daily_digest.py"
+  ],
+  "commit": "b87f55cc2779ee07bd7c9fe8d4760088e0df0111",
+  "written_at": "2026-11-27T06:01:02Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel.csv",
+    "kind": "file",
+    "bytes": 414365,
+    "mtime_ns": 1795671518312217831,
+    "sha256": "7b1768199af7ae97e33d32b69a1e63a64085e369c7b3e779989d927c0a4ac6f2"
+   },
+   {
+    "path": "results/2026-11-26_regime-daily-digest.json",
+    "kind": "file",
+    "bytes": 5081,
+    "mtime_ns": 1795673070152857984,
+    "sha256": "d0b44f7cb24baf7634e868813284e1c37f24b0a5ad8d345463c45b3d2e4ce4cc"
+   },
+   {
+    "path": "dashboard/data.json",
+    "kind": "file",
+    "bytes": 3379347,
+    "mtime_ns": 1795671677676189409,
+    "sha256": "ef66a020ca2d1ea3e6772249ec693d19492d4478752c6c58eec207ca317cf94f"
+   },
+   {
+    "path": "results/sweeps/counter.json",
+    "kind": "file",
+    "bytes": 523,
+    "mtime_ns": 1795757638231784086,
+    "sha256": "50d87bbcdc57e95c6c99d7443f3911788c6847370c90addcb0809515e74bf939"
+   },
+   {
+    "path": "results/sweeps/confirmations.json",
+    "kind": "file",
+    "bytes": 272499,
+    "mtime_ns": 1795007766079985201,
+    "sha256": "b3745ef72c880fb93d4ab7134ee20fbf38c86b6a54bd948cbb3cb3d4cac2c33d"
+   },
+   {
+    "path": "ops/daemons.json",
+    "kind": "file",
+    "bytes": 1583,
+    "mtime_ns": 1795755433439255799,
+    "sha256": "522f6baf8c84a6ef04cfd09f705d436cc586a2868edbe924e704c36fc0dc3027"
+   },
+   {
+    "path": "research/log.md",
+    "kind": "file",
+    "bytes": 414076,
+    "mtime_ns": 1795671736480529267,
+    "sha256": "b01b06e2fc15cd37a2183d0be1453e6549a4dda7465a2c2fc7d809945bdf839c"
+   },
+   {
+    "path": "signals/ledger.csv",
+    "kind": "file",
+    "bytes": 62,
+    "mtime_ns": 1793118839628549820,
+    "sha256": "6215a78b7e902180ee6d825998759721a11d8ede412431c1f431a432020b28b0"
+   }
+  ],
+  "payload_sha256": "6757812cbb16884b99a91a77eac122314e5240cb4a9d98108d87a50d1d645947"
+ }
+}

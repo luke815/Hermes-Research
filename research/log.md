@@ -1377,3 +1377,4 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-16 N6: hosted ls_board mode xs as_of 2026-12-14; results/ls_ledger.csv has no filled rel_ret_7d.
 2026-12-16 N7: occupancy posted, no cell scored (results/2026-12-16_ra_regimes.json); current regime wild-down.
 2026-12-16 N9: no key. /opt/data/.env has no COINGLASS, GLASSNODE or ETF name.
+2026-12-17 N0e: the refill is done. The 19:25 slot exited 0 with no hole left (results/2026-12-17T19_refill_panel_xs.json), the data_guard check lists nothing removed or shrunk, and the recover's ls_board key has rs7 on all 12 rows with history.last_week 2026-12-07 (results/2026-12-17_n0e_refill.json).

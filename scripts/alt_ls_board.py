@@ -22,8 +22,10 @@ Rule (fixed before any number was computed, see the pre-registration):
              name plus funding carry by side
   history    every Monday with 365 days behind it: top minus bottom decile forward 7-day relative return, filtered and
              unfiltered, train <= 2024-06-30 / validation 2024-07-01..2025-12-31 / test 2026, weekly rows so the t is
-             on non-overlapping observations. Computed with the same 3-day funding cut the live lists use; the same
-             weeks read with the reading of any age (the code before 2026-12-17) are under history.old_rule
+             on non-overlapping observations. Each Monday uses the funding filter in force that week: the reading of
+             any age up to 2026-12-17, the 3-day cut after it (past weeks unchanged), and those past weeks read the
+             funding that was on file then, without the cells panel_xs_funding.py filled later (FUND_FILLED);
+             history.cut_every_week has the same weeks with the cut on every Monday
 
 Usage: python scripts/alt_ls_board.py [--mode xs|dashboard] [--asof YYYY-MM-DD]
   xs         Hermes's point-in-time panel (data/panel_xs/<venue>_<SYMBOL>USDT.csv with date, close, funding_rate, ...)
@@ -60,20 +62,27 @@ PERIODS = {"train": (None, "2024-06-30"), "validation": ("2024-07-01", "2025-12-
 COST_RT = 0.003  # 30 bps round trip per name, the alt tier
 HOLD = 7
 # Owner decision 2026-12-17: the crowding filter reads only a funding reading dated at most this many days before the
-# list's date. The 2026-12-17 audit found every funding reading in data/panel_xs ended in mid-November (no writer had
-# extended funding_rate since the A1 rewrite of 2026-11-20), so the percentile ranked the same old value on every board
-# and fund_pct was identical across weeks. A name without a fresh reading gets fund_pct NaN, which select() already
-# treats as not crowded and not washed out. Weeks already in results/ls_ledger.csv keep the lists they were written with.
+# list's date. The 2026-12-17 audit found fund_pct identical for every name on the 2026-12-07, 2026-12-14 and
+# 2026-12-16 lists and fund_bps_day null on every row: the percentile ranked the last value on file however old it was.
+# The code says why: no committed writer had extended funding_rate on data/panel_xs since the A1 rewrite of 2026-11-20
+# (scripts/probe_panel_xs_funding.py reads where each file's funding ends). A name without a fresh reading gets fund_pct
+# NaN, which select() already treats as not crowded and not washed out. Weeks already in results/ls_ledger.csv keep the
+# lists they were written with, and history keeps the old reading on Mondays up to FUND_CUT_DATE.
 FUND_MAX_AGE_DAYS = 3
+FUND_CUT_DATE = "2026-12-17"  # the decision: lists of Mondays after it use the cut; earlier weeks stay as they were
+# {panel file name: dates up to FUND_CUT_DATE that scripts/panel_xs_funding.py filled after the decision}, written by it
+# before it fills a cell; box state, gitignored, beside the panel it describes. frozen_funding empties those cells again
+# for the past weeks, or the fill would give them fresh readings and move their baskets, carry and the published record
+FUND_FILLED = os.path.join(ROOT, "ops", "panel_xs_funding_filled.json")
 FUND_RULE = f"max_age_{FUND_MAX_AGE_DAYS}d"  # the ledger's fund_rule on rows listed under the cut; empty before it
 RULE_CHANGES = [{
-    "date": "2026-12-17", "rule": FUND_RULE,
+    "date": FUND_CUT_DATE, "rule": FUND_RULE,
     "text": (f"fund_pct reads only a funding reading dated at most {FUND_MAX_AGE_DAYS} days before the list's date "
-             "(owner decision 2026-12-17). Before, it ranked the last funding value on file however old it was, and "
-             "no reading in data/panel_xs was newer than mid-November, so the filter used the same frozen values "
-             "every week. A name without a fresh reading has fund_pct null and is not excluded; its row says funding "
-             "stale since <date>. From the first week listed after the change; earlier weeks in the ledger keep their "
-             "lists (fund_rule empty in results/ls_ledger.csv)."),
+             "(owner decision 2026-12-17). Before, it ranked the last funding value on file however old it was: the "
+             "2026-12-17 audit found fund_pct the same for every name on the 2026-12-07, 2026-12-14 and 2026-12-16 "
+             "lists, because nothing had extended the funding column since 2026-11-20. A name without a fresh reading "
+             "has fund_pct null and is not excluded; its row says why (fund_note). From the next week's basket on; "
+             "earlier weeks keep their lists (fund_rule empty in results/ls_ledger.csv) and their history rows."),
 }]
 # fund_rule, appended last like listed_at, so no column moves: empty on rows listed before 2026-12-17's cut
 LEDGER_FIELDS = ["week", "side", "symbol", "rs30", "fund_pct", "rel_ret_7d", "abs_ret_7d", "filled_at", "listed_at",
@@ -164,6 +173,48 @@ def funding_per_day(fund, mode):
     return fund, f"xs daily sum of settlements as a fraction (median {med:.6f})"
 
 
+def filled_note_lost(path):
+    """Why FUND_FILLED (path) cannot just be absent, or '': a record of the funding job says it filled days up to
+    FUND_CUT_DATE, and each of them was noted there first."""
+    for rec in sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(path)), "results", "*_xs_funding.json"))):
+        try:
+            with open(rec) as fh:
+                written = json.load(fh).get("written") or {}
+            if any(str(got["first"]) <= FUND_CUT_DATE for got in written.values()):
+                return f"missing, but results/{os.path.basename(rec)} has days filled up to {FUND_CUT_DATE}"
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            continue
+    return ""
+
+
+def frozen_funding(fund, files):
+    """(funding as it was on file at the 2026-12-17 decision, how many filled cells that hides, why not or None).
+
+    files are the panel files load_xs read. Without FUND_FILLED nothing has been filled and fund is returned as it is;
+    one that cannot be read, or was lost after a fill (filled_note_lost), returns fund too, and the reason goes on the
+    board: past weeks may then have moved."""
+    try:
+        with open(FUND_FILLED) as fh:
+            filled = json.load(fh)
+        hidden = {}
+        for rel in files:
+            name = os.path.basename(rel)
+            sym = re.sub(r"(-USDT-SWAP|-USDT|USDT)$", "", name[:-4].split("_", 1)[-1])  # load_xs's name for it
+            if filled.get(name) and sym in fund.columns:
+                hidden[sym] = fund.index.isin(pd.to_datetime(filled[name]))
+    except FileNotFoundError:
+        lost = filled_note_lost(FUND_FILLED)
+        return fund, 0, f"ops/{os.path.basename(FUND_FILLED)} {lost}: past weeks may have moved" if lost else None
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        why = f"ops/{os.path.basename(FUND_FILLED)} unreadable ({type(exc).__name__}): past weeks may have moved"
+        return fund, 0, why
+    frozen, cells = fund.copy(), 0
+    for sym, rows in hidden.items():
+        cells += int(frozen.loc[rows, sym].notna().sum())
+        frozen.loc[rows, sym] = np.nan
+    return frozen, cells, None
+
+
 def pct_rank_last(s, window=365, min_periods=180):
     """Share of the previous window values at or below the last value (the panel's convention).
 
@@ -180,7 +231,8 @@ def fund_reading(s, t, max_age_days=FUND_MAX_AGE_DAYS):
 
     s is the name's funding up to t. fund_pct is the percentile of the last reading when that reading is dated at
     most max_age_days before t (exactly max_age_days still counts), else NaN; a name with no reading has every field
-    empty. The any-age percentile is what the rule read before 2026-12-17 and is kept for history.old_rule only.
+    empty. The any-age percentile is what the rule read before 2026-12-17: history uses it on the Mondays up to
+    FUND_CUT_DATE, and funding_fresh names what it would have excluded.
     """
     v = s.loc[:t].dropna()
     if not len(v):
@@ -298,58 +350,71 @@ def nw_t(x):
     return float(m / np.sqrt(var / n)) if var > 0 else None
 
 
-def history(closes, fund, oi, btc, liquid=None):
+def history(closes, fund, oi, btc, liquid=None, frozen=None):
     """Weekly top-minus-bottom decile spreads, filtered and unfiltered, net of costs and carry.
 
-    The filter reads funding at most FUND_MAX_AGE_DAYS old, as the live lists do from 2026-12-17. The same weeks with
-    the reading of any age (the code before that date) are summed under old_rule, with the weeks whose baskets differ
-    named, so the change's effect on the record is on the board and not only in a commit.
+    Each Monday uses the funding filter in force that week. Owner decision 2026-12-17: the cut applies from the next
+    week's basket on and past weeks stay as they were, so a Monday up to FUND_CUT_DATE reads the funding reading of any
+    age, as the code did then, and a later one reads a reading at most FUND_MAX_AGE_DAYS old. cut_every_week sums the
+    same weeks with the cut on every Monday and names the weeks whose baskets it changes, so what the cut would have
+    done to the record is on the board too.
+
+    frozen is fund without the cells filled after the decision (frozen_funding). A Monday up to FUND_CUT_DATE reads it
+    for both filters, and for its carry when its exit close was in by then too; the week of 2026-12-14, still open at
+    the decision, keeps its basket's reading and is charged the funding it settled.
     """
+    frozen = fund if frozen is None else frozen
+    cut_date = pd.Timestamp(FUND_CUT_DATE)
     mondays = [t for t in closes.index if t.weekday() == 0]
     rows = []
     for t in mondays:
         if (t - closes.index[0]).days < 365:
             continue
-        sig = signals_at(closes, fund, oi, btc, t, liquid)
+        past = t <= cut_date
+        sig = signals_at(closes, frozen if past else fund, oi, btc, t, liquid)
         if sig is None or len(sig) < 6:
             continue
+        paid = frozen if t + pd.Timedelta(days=1 + HOLD) <= cut_date else fund
         rel = forward_rel(closes, btc, t)
         if rel is None:
             continue
-        longs, shorts, top, bottom = select(sig)
-        old_longs, old_shorts = longs, shorts
-        if "fund_pct_any" in sig:
-            old_longs, old_shorts, _, _ = select(sig.assign(fund_pct=sig["fund_pct_any"]))
+        cut_longs, cut_shorts, top, bottom = select(sig)
+        longs, shorts = cut_longs, cut_shorts
+        if "fund_pct_any" in sig and past:  # a past week keeps the reading it had
+            longs, shorts, _, _ = select(sig.assign(fund_pct=sig["fund_pct_any"]))
         def basket(names, side):
             if not len(names):
                 return np.nan
             r = rel.reindex(names.index).dropna()
             if not len(r):
                 return np.nan
-            c = carry(fund, t, list(r.index))
+            c = carry(paid, t, list(r.index))
             gross = r.mean() * side
             return float(gross - COST_RT - (c.mean() * side))
         uni = rel.reindex(sig.index).dropna()
-        uc = float(carry(fund, t, list(uni.index)).mean()) if len(uni) else np.nan
+        uc = float(carry(paid, t, list(uni.index)).mean()) if len(uni) else np.nan
         long, short = basket(longs, 1), basket(shorts, -1)
-        changed = set(longs.index) != set(old_longs.index) or set(shorts.index) != set(old_shorts.index)
+        changed = set(longs.index) != set(cut_longs.index) or set(shorts.index) != set(cut_shorts.index)
         rows.append({"week": t.date().isoformat(), "n": len(sig), "long_raw": basket(top, 1), "short_raw": basket(bottom, -1),
                      "long": long, "short": short, "n_long": len(longs), "n_short": len(shorts),
-                     "long_old": basket(old_longs, 1) if changed else long,
-                     "short_old": basket(old_shorts, -1) if changed else short, "changed": changed,
+                     "long_cut": basket(cut_longs, 1) if changed else long,
+                     "short_cut": basket(cut_shorts, -1) if changed else short, "changed": changed,
                      "universe_mean": float(uni.mean()) if len(uni) else np.nan, "universe_carry": uc})  # the control: every name in the universe vs BTC, gross
     h = pd.DataFrame(rows)
     if not len(h):
         return {"weeks": 0}
     h["spread_raw"] = h["long_raw"] + h["short_raw"]
     h["spread"] = h["long"] + h["short"]
-    h["spread_old"] = h["long_old"] + h["short_old"]
+    h["spread_cut"] = h["long_cut"] + h["short_cut"]
     out = {"weeks": int(len(h)), "first_week": h["week"].iloc[0], "last_week": h["week"].iloc[-1], "periods": {},
-           "fund_rule": (f"the funding filter reads a reading at most {FUND_MAX_AGE_DAYS} days old on each Monday, the "
-                         "cut the live lists use from 2026-12-17; a name without one is not filtered that week")}
+           "fund_rule": (f"each Monday uses the funding filter in force that week: the reading of any age up to "
+                         f"{FUND_CUT_DATE}, a reading at most {FUND_MAX_AGE_DAYS} days old after it (owner decision "
+                         "2026-12-17: past weeks unchanged, so they read the funding on file at the decision, and a "
+                         "day that had none counts as no carry); a name without a reading the week's rule accepts is "
+                         "not filtered that week")}
     changed = h[h["changed"]]
-    old = {"text": ("the same weeks with the funding reading of any age, the rule as coded before 2026-12-17; the "
-                    "baskets differ only in the weeks named"),
+    cut = {"text": (f"the same weeks with the {FUND_MAX_AGE_DAYS}-day funding cut on every Monday; the baskets differ "
+                    "only in the weeks named"),
            "weeks_changed": int(len(changed)), "changed_weeks": list(changed["week"])[-20:], "periods": {}}
     for pname, (lo, hi) in PERIODS.items():
         m = pd.Series(True, index=h.index)
@@ -359,12 +424,12 @@ def history(closes, fund, oi, btc, liquid=None):
             m &= h["week"] <= hi
         s = h[m]
         if len(s) < 4:
-            out["periods"][pname] = old["periods"][pname] = {"weeks": int(len(s))}
+            out["periods"][pname] = cut["periods"][pname] = {"weeks": int(len(s))}
             continue
-        old["periods"][pname] = {
+        cut["periods"][pname] = {
             "weeks": int(len(s)), "weeks_changed": int(s["changed"].sum()),
-            "spread_mean": float(s["spread_old"].mean()), "spread_t": nw_t(s["spread_old"]),
-            "long_mean": float(s["long_old"].mean()), "short_mean": float(s["short_old"].mean())}
+            "spread_mean": float(s["spread_cut"].mean()), "spread_t": nw_t(s["spread_cut"]),
+            "long_mean": float(s["long_cut"].mean()), "short_mean": float(s["short_cut"].mean())}
         out["periods"][pname] = {
             "weeks": int(len(s)),
             "spread_mean": float(s["spread"].mean()), "spread_t": nw_t(s["spread"]), "spread_hit": float((s["spread"].dropna() > 0).mean()),
@@ -379,7 +444,7 @@ def history(closes, fund, oi, btc, liquid=None):
         }
     signs = [np.sign(p.get("spread_mean", 0)) for p in out["periods"].values() if p.get("weeks", 0) >= 4]
     out["agreement"] = "consistent" if len(signs) == 3 and len(set(signs)) == 1 and signs[0] != 0 else "mixed"
-    out["old_rule"] = old
+    out["cut_every_week"] = cut
     return out
 
 
@@ -561,7 +626,9 @@ def main():
     asof = pd.Timestamp(a.asof) if a.asof else closes.index[-1]
     sig = signals_at(closes, fund, oi, btc, asof, liquid)
     longs, shorts, top, bottom = select(sig)
-    hist = history(closes, fund, oi, btc, liquid)
+    frozen, hidden, frozen_error = frozen_funding(fund, inputs) if a.mode == "xs" else (fund, 0, None)
+    hist = history(closes, fund, oi, btc, liquid, frozen)
+    hist["past_funding"] = {"filled_cells_hidden": hidden, "error": frozen_error}
     last_monday = max([t for t in closes.index if t.weekday() == 0 and t <= asof])
     sig_m = signals_at(closes, fund, oi, btc, last_monday, liquid)
     lm_longs, lm_shorts, _, _ = select(sig_m)
@@ -610,18 +677,22 @@ def main():
                      "funding_unfiltered": fresh["unfiltered"]},
         "history": hist, "ledger": {**ledger, "week": last_monday.date().isoformat()},
         "note": ("A ranking with its measured record, not a signal. The history is the rule applied every Monday since "
-                 f"the first week with a year of data, with the {FUND_MAX_AGE_DAYS}-day funding cut (history.old_rule "
-                 "has the same weeks with the reading of any age); the ledger is the live record from the first week "
-                 "this script ran, split by fund_rule at the cut."),
+                 "the first week with a year of data, each week with the funding filter in force that week "
+                 f"(history.cut_every_week has every week with the {FUND_MAX_AGE_DAYS}-day cut); the ledger is the "
+                 "live record from the first week this script ran, split by fund_rule at the cut."),
     }
     path, unstamped = write_board(payload, a.mode)
     print(json.dumps({"as_of": payload["as_of"], "universe": payload["universe"], "longs": [r["symbol"] for r in payload["longs"]],
                       "shorts": [r["symbol"] for r in payload["shorts"]], "history_weeks": hist.get("weeks"),
                       "periods": {k: {kk: (round(vv, 4) if isinstance(vv, float) else vv) for kk, vv in v.items()} for k, v in hist.get("periods", {}).items()},
-                      "agreement": hist.get("agreement"), "old_rule_weeks_changed": hist.get("old_rule", {}).get("weeks_changed"),
+                      "agreement": hist.get("agreement"), "cut_weeks_changed": hist.get("cut_every_week", {}).get("weeks_changed"),
                       "funding_fresh": {k: fresh[k] for k in ("as_of", "universe", "fresh", "stale", "none", "newest_stale")},
                       "ledger": ledger, "key": os.path.relpath(KEY, ROOT), "result": os.path.relpath(path, ROOT),
                       "unstamped_reason": unstamped}, indent=1))
+    # recover keeps the last 3 lines and cuts its detail at 400 characters: UNSTAMPED goes before FUND-STALE, so a
+    # 200-character reason stays whole and only the end of the FUND-STALE line can be cut
+    if unstamped:
+        print(f"UNSTAMPED ls_board: {unstamped}")
     if fresh["stale"] + fresh["none"]:
         # one greppable line: how much of the board the crowding filter could not check today
         stale = f"{fresh['stale']} stale" + (f", newest {fresh['newest_stale']}" if fresh["newest_stale"] else "")
@@ -629,7 +700,6 @@ def main():
               f"without funding within {FUND_MAX_AGE_DAYS} days ({stale}; {fresh['none']} none on file); unfiltered "
               f"longs {' '.join(fresh['unfiltered']['longs']) or '-'}, shorts {' '.join(fresh['unfiltered']['shorts']) or '-'}")
     if unstamped:
-        print(f"UNSTAMPED ls_board: {unstamped}")  # recover keeps the last lines of the output
         sys.exit(3)
 
 

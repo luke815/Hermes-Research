@@ -49,6 +49,26 @@ class Lives(unittest.TestCase):
         self.assertEqual(pl.lives(bars("2023-01-01", [(10,), (10,)])), [])
 
 
+class Contract(unittest.TestCase):
+    def test_the_exchanges_row_describes_the_lives_that_reach_past_its_listing_day(self):
+        seen = {"onboard_date": "2021-07-30", "contract_type": "PERPETUAL"}
+        of = lambda first, last, row=seen: pl.contract_of(row, first, last)  # noqa: E731
+        self.assertEqual(of("2021-05-11", "2021-07-08"), {})  # ended before it: another contract
+        self.assertEqual(of("2021-05-11", "2021-07-30"), {})  # ended on the day the new one was listed
+        self.assertIs(of("2021-07-30", "2022-06-10"), seen)
+        self.assertIs(of("2021-07-30", "2021-07-30"), seen)
+        self.assertIs(of("2021-07-28", "2026-12-16"), seen)  # bars a little before the stated listing day
+        self.assertIs(of("2022-09-27", "2026-12-16"), seen)  # went on after a stop, no new listing
+        self.assertEqual(of("2021-05-11", "2021-07-08", {"status": "not_listed"}), {"status": "not_listed"})
+
+    def test_an_earlier_contract_the_census_saw_keeps_its_own_row(self):
+        old, older = {"onboard_date": "2023-06-01"}, {"onboard_date": "2021-01-01"}
+        seen = {"onboard_date": "2026-10-21", "earlier": [older, old]}
+        self.assertIs(pl.contract_of(seen, "2023-06-01", "2026-09-25"), old)
+        self.assertIs(pl.contract_of(seen, "2021-01-01", "2022-09-25"), older)
+        self.assertEqual(pl.contract_of(seen, "2020-01-01", "2020-09-25"), {})
+
+
 class Names(unittest.TestCase):
     def test_contract_units(self):
         self.assertEqual([pl.split_symbol(s) for s in ("1000SHIBUSDT", "1MBABYDOGEUSDT", "1000000MOGUSDT", "1INCHUSDT",

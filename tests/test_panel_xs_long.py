@@ -46,7 +46,8 @@ class Base(unittest.TestCase):
         os.makedirs(self.panel)
         for target, name, value in ((pl, "STORE", self.store), (ap, "PANEL", self.panel), (ur, "MIN_TRADING", 2),
                                     (px, "KNOWN", os.path.join(self.root, "known.txt")),
-                                    (px, "LOCK", os.path.join(self.root, "locks", "long.lock"))):
+                                    (px, "LOCK", os.path.join(self.root, "locks", "long.lock")),
+                                    (px, "REFUSED_STATE", os.path.join(self.root, "ops", "panel_xs_long_refused.json"))):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -124,6 +125,26 @@ class Build(Base):
         self.assertEqual(set(btc.loc[:"2026-10-31", "source"]), {"a"})
         self.assertFalse(btc["funding_rate"].isna().any())
 
+    def test_funding_pages_shorter_than_asked_leave_no_day_out_and_no_part_day(self):
+        # the endpoint answers 500 rows when 1,000 were asked (scripts/funding_sum.py); 46 days of hourly settlements
+        self.net.funding_page = 500
+        self.net.add("HOURUSDT", "2026-11-01", YESTERDAY, archived=False, funding=None)
+        self.net.prints["HOURUSDT"] = {ms(d) + h * 3_600_000: 1e-5 for d in days("2026-11-01", YESTERDAY) for h in range(24)}
+        self.assertEqual(self.go()[0], 0)
+        hour = self.life("HOURUSDT")
+        self.assertEqual((len(hour), set(hour["funding_count"]), set(hour["funding_interval_hours"])), (46, {24}, {1}))
+        self.assertTrue(((hour["funding_rate"] - 24e-5).abs() < 1e-12).all())
+        self.assertEqual(len([u for u in self.net.asked("fundingRate?") if "HOURUSDT" in u]), 3)
+
+    def test_a_funding_answer_that_is_not_settlements_is_asked_again(self):
+        self.net.broken = {"fundingRate?symbol=ETHUSDT": b'{"code":-1003,"msg":"Too many requests"}'}
+        code, text = self.go()
+        self.assertEqual(code, 75, text)
+        self.assertIn("a request failed for ETHUSDT", text)
+        self.net.broken = {}
+        self.assertEqual(self.go()[0], 0)
+        self.assertFalse(self.life("ETHUSDT")["funding_rate"].isna().any())
+
     def test_a_relisted_symbol_is_two_files(self):
         # the old contract's February days are missing from the monthly file and the API no longer has them
         old, new = "2026-09-01", "2026-11-12"
@@ -163,6 +184,14 @@ class Build(Base):
         self.assertEqual({k: r["crypto"] for k, r in index.items()},
                          {"1000SHIBUSDT": "1", "BTCUSDT": "1", "ETHUSDT": "1", "NFLXUSDT": "0", "DEFIUSDT": "0"})
 
+    def test_an_index_basket_the_exchange_no_longer_lists_is_no_coin(self):
+        for symbol in ("BLUEBIRDUSDT", "BTCDOMUSDT", "DEFIUSDT", "FOOTBALLUSDT", "SRMUSDT"):
+            self.net.add(symbol, "2026-09-10", "2026-10-28", listed=False)
+        self.go()
+        self.assertEqual({k: r["crypto"] for k, r in self.index().items()},
+                         {"BLUEBIRDUSDT": "0", "BTCDOMUSDT": "0", "DEFIUSDT": "0", "FOOTBALLUSDT": "0", "SRMUSDT": "1",
+                          "BTCUSDT": "1", "ETHUSDT": "1"})
+
     def test_a_listed_name_that_never_traded_is_in_the_index_not_in_the_store(self):
         self.net.add("GAIBUSDT", "2026-12-20", "2026-12-19", status="PENDING_TRADING", archived=False)
         self.go()
@@ -190,6 +219,26 @@ class Build(Base):
         self.assertIn("2026       3          2         1", text)
 
 
+    def test_the_census_keeps_the_type_of_a_contract_whose_ticker_was_given_away(self):
+        self.net.add("MDTUSDT", "2026-11-01", YESTERDAY, price=0.06)
+        self.go()
+        later = NOW + timedelta(days=7)
+        self.net.now = later
+        for symbol in ("BTCUSDT", "ETHUSDT"):
+            self.net.add(symbol, "2026-12-17", "2026-12-23", price=self.net.bars[symbol][YESTERDAY][0],
+                         onboard=min(self.net.bars[symbol]))
+        self.net.add("MDTUSDT", "2026-12-21", "2026-12-23", price=93.3, kind="TRADIFI_PERPETUAL", under="EQUITY")
+        # the list of stocks now names the ticker, as it would after the next change to it
+        with mock.patch.object(px, "is_crypto", lambda coin: coin not in ("MDT", "BTC")):
+            code, text = self.go(now=later)
+        self.assertEqual(code, 0, text)
+        index = self.index()
+        self.assertEqual([(r["kind"], r["crypto"], r["status"], r["onboard_date"], r["alive"]) for r in
+                          (index["MDTUSDT"], index["MDTUSDT__life2"])],
+                         [("PERPETUAL", "1", "not_listed", "2026-11-01", "0"),
+                          ("TRADIFI_PERPETUAL", "0", "TRADING", "2026-12-21", "1")])
+
+
 class Refuse(Base):
     def test_closes_that_differ_from_the_panel_refuse_the_name(self):
         self.in_panel("ETHUSDT", days("2026-11-01", YESTERDAY), scale=1.001)
@@ -201,8 +250,8 @@ class Refuse(Base):
         self.assertTrue(os.path.exists(os.path.join(self.store, "refused", "binance_ETHUSDT.csv")))
         self.assertEqual(self.index()["ETHUSDT"]["state"], "refused")
         self.assertEqual(self.index()["BTCUSDT"]["state"], "ok")
-        code, text = self.go()  # nothing due: the refusal is still named
-        self.assertEqual(code, 0)
+        code, text = self.go()  # nothing due: the refusal still stands
+        self.assertEqual(code, 3)
         self.assertIn("1 refused and not in the store: ETHUSDT", text)
 
     def test_one_odd_panel_day_is_counted_not_refused(self):
@@ -266,6 +315,156 @@ class Refuse(Base):
         self.assertEqual(self.index()["ETHUSDT"]["state"], "ok")
 
 
+class Standing(Base):
+    """The scheduler's view of a refusal: health at :05 reads the job's last record. A run that refused nothing new exited
+    75 or 0, so a name still refused was posted as cleared an hour later, without its symbol, and a second one refused
+    in the next hour was never posted (2026-12-17 review)."""
+
+    def setUp(self):
+        super().setUp()
+        for symbol in ("AAAUSDT", "MMMUSDT", "ZZZUSDT"):
+            self.net.add(symbol, "2026-11-01", YESTERDAY, price=2.0)
+        for symbol in ("AAAUSDT", "MMMUSDT"):
+            self.in_panel(symbol, days("2026-11-01", YESTERDAY), scale=1.3)
+        self.job, self.posts = next(j for j in scheduler.JOBS if j["name"] == "panel_xs_long"), []
+        results = os.path.join(self.root, "results")
+        os.makedirs(results)
+        for name, value in (("ROOT", self.root), ("RESULTS", results), ("UNWRITTEN", {}), ("JOBS", [self.job]),
+                            ("post", lambda text: self.posts.append(text) or {"posted": True})):
+            p = mock.patch.object(scheduler, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def slot(self, hour, *argv, day=17):
+        """The :45 run of an hour and the health check at :05 after it: the run's exit code and what was posted."""
+        now = datetime(2026, 12, day, hour, 45, tzinfo=timezone.utc)
+        code, text = self.go(*argv, now=now)
+        scheduler.record(self.job, now, {"exit": code, "ok": code in self.job["ok_codes"], "tail": text[-300:]})
+        return code, self.health(now + timedelta(minutes=20))
+
+    def health(self, now):
+        told = len(self.posts)
+        scheduler.post_on_change(scheduler.failed_jobs(now), now)
+        return self.posts[told:]
+
+    def test_each_refused_name_is_posted_once_and_cleared_when_it_passes(self):
+        code, posts = self.slot(9, "--symbols", "BTCUSDT,AAAUSDT")
+        self.assertEqual((code, len(posts)), (3, 1), posts)
+        self.assertTrue(posts[0].startswith("health new: panel_xs_long: AAAUSDT refused since 2026-12-17: 46 of 46 closes "),
+                        posts)
+        self.assertEqual(self.slot(10, "--symbols", "ETHUSDT"), (3, []))  # the round goes on past it
+        code, posts = self.slot(11, "--symbols", "MMMUSDT")  # a second one, while the first stands
+        self.assertEqual((code, len(posts)), (3, 1), posts)
+        self.assertTrue(posts[0].startswith("health new: panel_xs_long: MMMUSDT refused since 2026-12-17: "), posts)
+        self.assertEqual(self.slot(12), (3, []))  # ZZZUSDT ends the round
+        self.assertEqual(self.slot(13), (3, []))  # nothing due
+        for symbol in ("AAAUSDT", "MMMUSDT"):
+            os.remove(ap.path_for(symbol))
+        self.assertEqual(self.slot(14, "--redo", "AAAUSDT"), (3, ["health cleared: panel_xs_long: AAAUSDT refused (1 standing)"]))
+        self.assertEqual(self.slot(15, "--redo", "MMMUSDT"), (0, ["health cleared: panel_xs_long: MMMUSDT refused"]))
+
+    def test_the_run_names_what_stands_from_earlier_runs(self):
+        self.go("--symbols", "BTCUSDT,AAAUSDT")
+        code, text = self.go("--symbols", "ETHUSDT")
+        self.assertEqual(code, 3)
+        self.assertIn("REFUSED panel_xs_long: 1 still refused since 2026-12-17: AAAUSDT (ops/panel_xs_long_refused.json)", text)
+        self.assertTrue(text.strip().splitlines()[-1].startswith("SUMMARY panel_xs_long"))
+
+    def test_a_listing_that_stays_short_and_a_full_disk_stand_under_one_key(self):
+        self.net.broken = {"exchangeInfo": b'{"serverTime":1,"symbols":[]}'}
+        code, posts = self.slot(9)
+        self.assertEqual((code, len(posts)), (3, 1))
+        self.assertTrue(posts[0].startswith("health new: panel_xs_long: round refused since 2026-12-17: no new listing: "), posts)
+        self.assertEqual(self.slot(10), (3, []))
+        self.net.broken = {}
+        with mock.patch.object(px.shutil, "disk_usage", return_value=mock.Mock(free=1_000_000_000)):
+            self.assertEqual(self.slot(11), (3, []))
+        for symbol in ("AAAUSDT", "MMMUSDT"):
+            os.remove(ap.path_for(symbol))
+        self.assertEqual(self.slot(12), (0, ["health cleared: panel_xs_long: round refused"]))
+
+    def test_a_run_that_finds_the_lock_taken_clears_nothing(self):
+        import fcntl
+        self.slot(9, "--symbols", "BTCUSDT,AAAUSDT")
+        with open(px.LOCK, "a+") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(self.slot(10), (3, []))
+
+    def test_the_hours_the_job_leaves_out_clear_nothing(self):
+        self.assertEqual(len(self.slot(4, "--symbols", "BTCUSDT,AAAUSDT")[1]), 1)
+        for hour in (6, 7, 8):  # 05 to 07 have no run
+            self.assertEqual(self.health(datetime(2026, 12, 17, hour, 5, tzinfo=timezone.utc)), [])
+        self.assertEqual(self.slot(8, "--symbols", "ETHUSDT"), (3, []))
+
+
+class LastDays(Base):
+    """A contract that died this month keeps its last days (2026-12-17 review): the archive alone has them when the API
+    serves another contract under the symbol, or none."""
+    LATER = datetime(2026, 12, 18, 8, 45, tzinfo=timezone.utc)
+
+    def setUp(self):
+        super().setUp()
+        self.net.add("DEADUSDT", "2026-10-01", "2026-12-09", price=10.0)
+
+    def fall(self, symbol, first, last):
+        """The contract loses 30% a day from first to last, its final days."""
+        self.net.add(symbol, first, last, price=self.net.bars[symbol][pl.shift(first, -1)][0], drift=-0.3, onboard="2026-10-01")
+
+    def at(self, now, day_to):
+        self.net.now, self.net.day_to = now, day_to
+        for symbol in ("BTCUSDT", "ETHUSDT"):
+            self.net.add(symbol, "2026-12-17", "2026-12-17", price=self.net.bars[symbol][YESTERDAY][0],
+                         onboard=min(self.net.bars[symbol]))
+        code, text = self.go(now=now)
+        self.assertEqual(code, 0, text)
+        self.assertIn("round complete", text)
+        return self.index()
+
+    def relist(self):
+        self.fall("DEADUSDT", "2026-12-10", "2026-12-13")
+        self.net.add("DEADUSDT", "2026-12-15", "2026-12-17", price=150.0, onboard="2026-12-15")
+        self.net.api_bars["DEADUSDT"] = {d: b for d, b in self.net.bars["DEADUSDT"].items() if d >= "2026-12-15"}
+
+    def ends(self, index, symbol="DEADUSDT"):
+        return [(r["last_day"], r["alive"]) for k, r in index.items() if r["symbol"] == symbol]
+
+    def test_a_symbol_listed_again_this_month_keeps_the_old_contracts_days(self):
+        self.relist()
+        index = self.at(self.LATER, "2026-12-16")  # a first build
+        self.assertEqual(self.ends(index), [("2026-12-13", "0"), ("2026-12-17", "1")])
+        self.assertEqual(set(self.life("DEADUSDT").loc["2026-12-01":, "source"]), {"d"})
+        self.assertLess(self.life("DEADUSDT")["close"].iloc[-1], 3)
+
+    def test_a_name_built_this_month_that_is_then_listed_again(self):
+        self.at(datetime(2026, 12, 10, 8, 45, tzinfo=timezone.utc), "2026-12-08")
+        self.relist()
+        index = self.at(self.LATER, "2026-12-16")
+        self.assertEqual(self.ends(index), [("2026-12-13", "0"), ("2026-12-17", "1")])
+
+    def test_a_name_built_this_month_that_is_gone_by_the_next_round(self):
+        self.at(datetime(2026, 12, 10, 8, 45, tzinfo=timezone.utc), "2026-12-08")
+        self.fall("DEADUSDT", "2026-12-10", "2026-12-14")
+        del self.net.info["DEADUSDT"]
+        index = self.at(self.LATER, "2026-12-16")
+        self.assertEqual(self.ends(index), [("2026-12-14", "0")])
+        again = datetime(2026, 12, 25, 8, 45, tzinfo=timezone.utc)
+        self.net.now, self.net.day_to = again, "2026-12-23"
+        self.net.calls.clear()
+        self.go(now=again)  # listed once a round while a day may still come, and no file twice
+        self.assertEqual(len([u for u in self.net.asked("prefix=" + px.KLINES_D) if "DEADUSDT" in u]), 1)
+        self.assertEqual([u for u in self.net.asked(".zip") if "DEADUSDT" in u], [])
+        self.net.calls.clear()
+        self.go(now=again + timedelta(hours=1))
+        self.assertEqual([u for _, u in self.net.calls if "DEADUSDT" in u], [])
+
+    def test_a_contract_dead_for_months_is_not_listed_again_for_its_flat_bars(self):
+        self.net.add("SRMUSDT", "2026-09-10", "2026-10-28", price=1.0, listed=False, flat_to="2026-12-16")
+        self.at(datetime(2026, 12, 14, 8, 45, tzinfo=timezone.utc), "2026-12-12")
+        self.net.calls.clear()
+        self.at(datetime(2026, 12, 22, 8, 45, tzinfo=timezone.utc), "2026-12-20")
+        self.assertEqual([u for u in self.net.asked("prefix=data") if "SRMUSDT" in u], [])
+
+
 class Resume(Base):
     def setUp(self):
         super().setUp()
@@ -304,6 +503,41 @@ class Resume(Base):
         self.assertTrue(kept)
         self.assertEqual(self.go()[0], 0)
 
+    def test_a_kill_before_the_round_is_recorded_as_finished(self):
+        real, written = px.save_json, []
+
+        def dies(path, value):
+            if path.endswith("meta.json"):
+                written.append(path)
+                if len(written) == 3:  # the round's start, its last names, then complete_to
+                    raise KeyboardInterrupt
+            real(path, value)
+        with self.assertRaises(KeyboardInterrupt), mock.patch.object(px, "save_json", dies):
+            px.run(getter=self.net.get, now=NOW)
+        with open(os.path.join(self.store, "meta.json")) as handle:
+            self.assertIsNone(json.load(handle)["complete_to"])
+        self.net.calls.clear()
+        code, text = self.go(now=NOW + timedelta(hours=1))
+        self.assertEqual((code, self.net.calls), (0, []), text)
+        self.assertIn("0 symbols built, 0 of 7 left", text)
+        self.assertIn("round complete", text)
+        self.assertEqual([name for name, _ in self.written], ["long_store"])
+        with open(os.path.join(self.store, "meta.json")) as handle:
+            self.assertEqual(json.load(handle)["complete_to"], YESTERDAY)
+        self.assertIn("nothing due", self.go(now=NOW + timedelta(hours=2))[1])
+
+    def test_a_lost_census_starts_a_round_and_never_finishes_one(self):
+        self.go("--symbols", "BTCUSDT")
+        os.remove(os.path.join(self.store, "census.json"))
+        self.net.broken = {"exchangeInfo": OSError("down")}
+        code, text = self.go()
+        self.assertEqual(code, 3, text)
+        with open(os.path.join(self.store, "meta.json")) as handle:
+            self.assertIsNone(json.load(handle)["complete_to"])
+        self.net.broken = {}
+        self.assertEqual(self.go()[0], 0)
+        self.assertEqual(len(self.index()), 7)
+
     def test_the_next_round_asks_only_for_the_new_days(self):
         self.go()
         self.net.calls.clear()
@@ -338,6 +572,26 @@ class Resume(Base):
         btc = self.life("BTCUSDT")
         self.assertEqual((set(btc.loc["2026-12-01":"2026-12-31", "source"]), set(btc.loc["2027-01-01":, "source"])),
                          ({"m"}, {"a"}))
+
+    def test_a_rebuild_with_fewer_lives_than_before(self):
+        # a hole of seven days or more reads as two lives until a later file fills it. The second life's file then goes to
+        # refused/, which does not exist while no name was ever refused
+        hole = days("2026-11-10", "2026-11-18")
+        self.net.add("AHOLEUSDT", "2026-10-01", YESTERDAY, price=3.0)
+        kept = {d: self.net.bars["AHOLEUSDT"].pop(d) for d in hole}
+        self.net.month_to = "2026-10-31"
+        self.net.now = first = datetime(2026, 12, 3, 8, 45, tzinfo=timezone.utc)
+        self.assertEqual(self.go(now=first)[0], 0)
+        self.assertEqual([k for k in self.index() if k.startswith("AHOLE")], ["AHOLEUSDT", "AHOLEUSDT__life2"])
+        self.assertFalse(os.path.exists(os.path.join(self.store, "refused")))
+        self.net.bars["AHOLEUSDT"].update(kept)
+        self.net.month_to = "2026-11-30"
+        self.net.now = later = datetime(2026, 12, 11, 8, 45, tzinfo=timezone.utc)
+        code, text = self.go(now=later)
+        self.assertEqual(code, 0, text)
+        self.assertEqual([k for k in self.index() if k.startswith("AHOLE")], ["AHOLEUSDT"])
+        self.assertEqual(len(self.life("AHOLEUSDT")), len(days("2026-10-01", "2026-12-10")))
+        self.assertEqual(os.listdir(os.path.join(self.store, "refused")), ["binance_AHOLEUSDT__life2.csv"])
 
     def test_five_failures_in_a_row_end_the_run(self):
         self.go("--symbols", "BTCUSDT")

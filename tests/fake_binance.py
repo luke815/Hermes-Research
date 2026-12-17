@@ -45,6 +45,7 @@ class FakeBinance:
         self.not_in_month = {}  # symbol: days only the daily files have
         self.archived = set()
         self.calls, self.broken, self.page = [], {}, 1000
+        self.funding_page = 1000  # the most settlements one fundingRate answer has, whatever was asked for
 
     def add(self, symbol, first, last, price=10.0, status="TRADING", onboard=None, settle=None, volume=100.0, funding=1e-4,
             listed=True, archived=True, kind="PERPETUAL", under="COIN", flat_to=None, drift=0.001):
@@ -152,7 +153,7 @@ class FakeBinance:
             return json.dumps([[ms(d), str(b[0]), str(b[1]), str(b[2]), str(b[0]), str(b[3]), ms(d) + DAY_MS - 1, str(b[4])]
                                for d, b in sorted(bars.items()) if lo <= ms(d) <= hi][:limit]).encode()
         return json.dumps([{"symbol": symbol, "fundingTime": s, "fundingRate": f"{r:.8f}"}
-                           for s, r in sorted(self.prints.get(symbol, {}).items()) if lo <= s <= hi][:limit]).encode()
+                           for s, r in sorted(self.prints.get(symbol, {}).items()) if lo <= s <= hi][:min(limit, self.funding_page)]).encode()
 
     def asked(self, part):
         return [url for _, url in self.calls if part in unquote(url)]

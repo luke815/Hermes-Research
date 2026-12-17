@@ -10,18 +10,22 @@ A study calls it first and reads only what it returns:
 What fails, and why it would mislead a study:
   build        the first round is not finished, or the last finished one is more than MAX_AGE days old
   survivorship a contract the exchange or its archive lists is not in the store; a live one is missing; a known dead one
-               (SENTINELS) is missing or ends on the wrong day; live names start long after their listing day; many
-               names start on the same day (the mark data/panel_xs's one-call pull left at 2022-10-06)
+               (SENTINELS) is missing or ends on the wrong day; live names start long after their listing day, or went on
+               after months without any bar and no new listing; many names start on the same day (the mark
+               data/panel_xs's one-call pull left at 2022-10-06); a dead coin has the type of the stock that has its
+               ticker now, so a crypto study would drop it
   dates        a day twice, out of order, not a date, or not over yet; holes in a life
   jumps        a day whose whole range lies PRICE_BREAK times away from the last close, or a close near 10, 100 or 1000
-               times the last one on a day whose range spans it: what an unadjusted redenomination looks like. A real one
-               goes into ACCEPTED with the reason, in a commit
+               times the last one on a day whose range spans it: what an unadjusted redenomination looks like
   bars         a close outside its day's range, or USD volume over base volume outside it (mixed-up units or columns)
   ends         a live name that stops before the round's day or has not traded for a week; a dead one that ends in flat bars
-  funding      days without it, or a size that reads as a percent instead of a fraction
+  funding      days without it, or a size that reads as a percent instead of a fraction. Of a contract that ended this
+               month the last days have none until the archive has the month: a warning
   files        a file that is not the one the index describes (sha256)
-A name refused by the puller also fails here. `allow` takes the names a study has looked at and leaves out: their
-failures become warnings and their rows are not returned. It does not cover the failures of the store as a whole.
+A jump or a late start that is real goes into ACCEPTED with the reason, in a commit. A contract listed after the round's
+last day is not missing: the next round brings it in. A name refused by the puller also fails here. `allow` takes the
+names a study has looked at and leaves out: their failures become warnings and their rows are not returned. It does not
+cover the failures of the store as a whole.
 
 Usage: sh scripts/py scripts/check_panel_long.py [--allow A,B] [--max-age DAYS]
 Prints FAIL and WARN lines, then SUMMARY, last. Exit 0: fit to use. 1: it is not.
@@ -51,6 +55,8 @@ LATE_WARN, LATE_FAIL, LATE_SHARE = 3, 150, 0.10  # days a live name's file may s
 HOLE_DAYS, HOLE_SHARE = 3, 0.01
 STALE_DAYS = 7
 UNFUNDED_DAYS, UNFUNDED_SHARE = 3, 0.05
+MONTH_FILE_DAYS = 5  # days into a month until the archive has the settlements of the month before (panel_xs_long MONTH_READY)
+END_DAYS = 3  # a contract the exchange no longer lists may lack its last bars when it ended this close to the round's day
 PERCENT_LIKE = 0.002  # the median of the names' median |funding| a day; about 0.0003 as a fraction, 0.03 as a percent
 TENS = (10.0, 100.0, 1000.0, 10000.0)
 SHOW = 40
@@ -62,7 +68,8 @@ SENTINELS = {
     "MKRUSDT": ("2025-09-06", "2025-09-09"), "LUNAUSDT": ("2022-05-09", "2022-06-30"),
 }
 STARTS = {"BTCUSDT": "2019-09-30", "ETHUSDT": "2019-12-31"}
-# (contract id, day): why the jump is real. Empty until a full store has been looked at
+# (contract id, day): why the jump on that day is real, or why the file starts on that day, long after the listing or
+# after months without a bar. Empty until a full store has been looked at
 ACCEPTED = {}
 
 
@@ -158,6 +165,14 @@ def check_file(row, store, through, today):
 
     whole = traded[traded["partial"] == 0]
     none = whole[whole["funding_rate"].isna()]
+    if row["alive"] != "1":  # the API no longer answers for it, and the archive has a month's settlements once it is over
+        funded = traded["date"][traded["funding_rate"].notna()].max()
+        open_month = pl.shift(through, -MONTH_FILE_DAYS)[:7]
+        late = none["date"].str[:7].ge(open_month) & none["date"].gt(funded if isinstance(funded, str) else "")
+        if late.any():
+            odd.append(f"its last {int(late.sum())} days have no funding yet ({none['date'][late].iloc[0]} on): the archive "
+                       "has a month's settlements after it ends")
+            none = none[~late]
     if len(none) > max(UNFUNDED_DAYS, UNFUNDED_SHARE * len(whole)):
         bad.append(f"{len(none)} of {len(whole)} traded days without funding, first {none['date'].iloc[0]}")
     paid = traded["funding_rate"].dropna().abs()
@@ -189,20 +204,32 @@ def check(store=None, allow=(), max_age=MAX_AGE, now=None):
         by_symbol.setdefault(row["symbol"], []).append(row)
     good = [row for row in index if row["state"] == "ok"]
     for symbol, seen in census.items():
-        rows = by_symbol.get(symbol)
+        rows = by_symbol.get(symbol, [])
+        ok, empty = [r for r in rows if r["state"] == "ok"], [r for r in rows if r["state"] == "empty"]
         if not rows and (seen.get("onboard_date") or "") > through:
             continue  # listed since: the round now running brings it in
         if not rows:
             name_fails(symbol, "listed by the exchange or its archive, not in the store")
         elif rows[0]["state"] == "refused":
             name_fails(symbol, f"refused by the puller: {rows[0]['reason']}")
-        elif rows[0]["state"] == "empty":
-            if rows[0]["status"] == "TRADING":
-                name_fails(symbol, f"trading, and the store has no day of it: {rows[0]['reason']}")
-            elif seen.get("archived"):
-                odd.append(f"{symbol}: in the archive, {rows[0]['reason']}")
-        elif (rows[-1]["alive"] == "1") != (rows[-1]["status"] == "TRADING"):
-            name_fails(symbol, f"status {rows[-1]['status']}, but the index has alive {rows[-1]['alive']}")
+        elif ok and (ok[-1]["alive"] == "1") != (ok[-1]["status"] == "TRADING"):
+            name_fails(symbol, f"status {ok[-1]['status']}, but the index has alive {ok[-1]['alive']}")
+        for row in empty:
+            if row["status"] == "TRADING" and row["onboard_date"] <= through:
+                name_fails(symbol, f"trading, and the store has no day of it: {row['reason']}")
+            elif row["status"] != "TRADING" and seen.get("archived") and not ok:
+                odd.append(f"{symbol}: in the archive, {row['reason']}")
+        for row in ok:
+            own = pl.contract_of(seen, row["first_day"], row["last_day"])
+            if own is seen or pl.coin_type(seen):
+                continue
+            if row["kind"] == seen["contract_type"] != own.get("contract_type"):
+                name_fails(symbol, f"{row['id']} ended {row['last_day']} and has the type {row['kind']} of the contract "
+                                   f"listed {seen['onboard_date']}")
+            elif row["kind"] == "unknown" and row["last_day"] >= pl.TRADFI_FROM:
+                odd.append(f"{row['id']}: ended {row['last_day']} and its ticker is now a {seen['contract_type']} "
+                           f"{seen['underlying_type']} contract; its own type is not known, taken as "
+                           + ("a coin" if row["crypto"] == "1" else "no coin"))
 
     for symbol, (first, last) in SENTINELS.items():
         ends = [r["last_day"] for r in by_symbol.get(symbol, ()) if r["state"] == "ok" and r["alive"] != "1"]
@@ -217,19 +244,29 @@ def check(store=None, allow=(), max_age=MAX_AGE, now=None):
     for day, count in starts.most_common(3):
         if count > SAME_START:
             whole.append(f"survivorship: {count} contracts start on {day}: a pull that reached back only so far, not a listing day")
+    for row in good:
+        if row["alive"] != "1" and row["status"] == "not_listed" and pl.days_between(row["last_day"], through) < END_DAYS:
+            odd.append(f"{row['id']}: ended {row['last_day']}, next to the round's last day: its last bars may come with the "
+                       "next round only")
     living, late = [r for r in good if r["alive"] == "1"], []
     for row in living:
-        if not row["onboard_date"]:
+        if row["onboard_date"]:
+            behind = pl.days_between(row["onboard_date"], row["first_day"])
+            why = f"listed {row['onboard_date']}, its file starts {row['first_day']}, {behind} days later"
+        else:  # its listing day lies in an earlier life. Flat bars show that it had stopped; no bar at all may be a hole
+            behind = int(row["gap_absent"] or 0)
+            why = (f"{row['id']} starts {row['first_day']} after {row['starts_by']}, and the exchange gives it no new "
+                   "listing date")
+        if (row["id"], row["first_day"]) in ACCEPTED:
             continue
-        behind = (datetime.fromisoformat(row["first_day"]) - datetime.fromisoformat(row["onboard_date"])).days
         if behind > LATE_WARN:
             late.append(row["id"])
-            (name_fails if behind > LATE_FAIL else lambda s, why: odd.append(f"{s}: {why}"))(
-                row["symbol"], f"listed {row['onboard_date']}, its file starts {row['first_day']}, {behind} days later")
+            (name_fails if behind > LATE_FAIL else lambda s, why: odd.append(f"{s}: {why}"))(row["symbol"], why)
         elif behind < -LATE_WARN:
             odd.append(f"{row['id']}: the exchange lists it since {row['onboard_date']}, its file starts {row['first_day']}")
     if len(late) > max(3, LATE_SHARE * len(living)):
-        whole.append(f"survivorship: {len(late)} of {len(living)} live names start more than {LATE_WARN} days after their listing")
+        whole.append(f"survivorship: {len(late)} of {len(living)} live names start more than {LATE_WARN} days after their "
+                     "listing, or have as many days without a bar before they went on")
 
     sizes = []
     for symbol, rows in by_symbol.items():
