@@ -33,6 +33,8 @@ class L12Probe(unittest.TestCase):
             seen["headers"] = dict(req.header_items())
             return FakeResponse()
 
+        # put back afterwards: urllib is shared, and a fake left there answers every later test's local server
+        self.addCleanup(setattr, probe.urllib.request, "urlopen", probe.urllib.request.urlopen)
         probe.urllib.request.urlopen = fake_urlopen
         status, body = probe.probe("Mozilla/5.0", probe.url_for(*probe.window("2026-11-18")),
                                    "SECRET-KEY-VALUE")

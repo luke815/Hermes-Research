@@ -28,12 +28,15 @@ pandas (PYTHONPATH set or not, PYTHONUSERBASE, HOME, user site), and is committe
 both pushes succeed.
 
 ## What the steps fix, and what they cannot
-- Daemons dead: procmgr supervise restarts everything in ops/daemons.json. A daemon whose Python code changed since
-  it started is restarted onto the new code; the supervisor and the scheduler are restarted whenever HEAD moved. If
-  the registry is empty or unreadable it is restored from ops/daemons.default.json, which procmgr writes beside every
-  good save; commit it whenever it changes. Why they died is in ops/daemons.log: a BOOT line means the whole box
-  restarted (every process killed at once; see "The box restarted" below for why), a DEAD line names each daemon a
-  pass found not running (boot=previous: it died with the box), and START/STOP lines say who started or stopped what.
+- Daemons dead: procmgr supervise restarts everything in ops/daemons.json. A daemon, the supervisor and the scheduler
+  included, is restarted onto the new code when Python (scripts/*.py, regime_tester/*.py) changed since it started:
+  stale_code in procmgr status, STALE in box_report. The box's own commits of results move HEAD several times a day
+  and restart nothing (until 2026-12-17 they restarted those two on every run), so a version that differs from head
+  with stale_code false is the normal state. A version git cannot read counts as changed. If the registry is empty or
+  unreadable it is restored from ops/daemons.default.json, which procmgr writes beside every good save; commit it
+  whenever it changes. Why they died is in ops/daemons.log: a BOOT line means the whole box restarted (every process
+  killed at once; see "The box restarted" below for why), a DEAD line names each daemon a pass found not running
+  (boot=previous: it died with the box), and START/STOP lines say who started or stopped what.
   `python3 scripts/box_report.py --only box` prints them with the box's uptime, memory and OOM counters.
 - A daemon's pidfile and lock disagree: procmgr status prints lock (own, pidfile_stale, orphan, free, held) and
   holder_pid. pidfile_stale (the daemon runs under another pid, e.g. after two starts at once) is repaired by the next
@@ -65,6 +68,15 @@ both pushes succeed.
   vendor revision it did not take, and a 'restated' or 'filled' line names days it wrote that held another quantity
   or nothing. Both are history changes: post them to the owner. results/<date>_l10_refresh.json lists every day;
   recover commits it with its own record, and any earlier day's still uncommitted.
+- Macro (FRED and DefiLlama): the macro step's line gives every series' last print and its age in business days, 'age:
+  DGS10 2bd (12-15), WALCL 6bd (12-09, weekly), ...'. OK with exit 2 and failed=<names>: those downloads failed, their
+  last good files are recent and in use. FAIL with exit 3 and stale=<names>: no print for more than 5 business days (6
+  for the two weekly series, WALCL and DTWEXBGS), whether FRED stopped answering or stopped printing; post the line.
+  Each series is tried up to four times inside 300 s, so a rerun by hand adds little. FRED answers only an agent name
+  it knows: the one in macro_pull.py starts with Python's own, and a name of ours alone is left hanging until it times
+  out (2026-12-12 to 12-17, all seven series). 'the reply has N values, the saved file M; kept the file' (or 'the
+  reply ends <date>') is a download that held less than the file it would replace. Once is a bad reply. Every day, FRED
+  has shortened the series: ask the owner before moving data/macro/<ID>.csv aside, which makes the next run take it.
 - GitHub behind or ahead: merged, never reset or forced. A conflict is aborted and reported, except on
   dashboard/data.json, where the box's freshly built copy wins.
 - Code merged at the start: a running process keeps the code it started with. When the first sync (or a git
@@ -166,7 +178,12 @@ Two kinds, in ops/cron/:
   writes into Hermes's scripts folder, so a merged change takes effect with the next pull. They keep the box
   supervised and refreshed while the model's credit is out (2026-12-15: a day of jobs was lost that way).
 - Model jobs: regime-research (08:00 and 20:00 UTC, not paused) and regime-daily-digest. Their prompts are installed
-  verbatim. An installed prompt that still says $(cat ops/python_path) is an old one.
+  verbatim. An installed prompt that still says $(cat ops/python_path) is an old one. The digest's record,
+  results/<date>_regime-daily-digest.json, goes to GitHub with the next recover run, at the latest the next day's
+  06:35 refresh. Once that day's recover record is there and the day before's digest is not, the digest did not run
+  its script, unless the recover record has a digest_record step. 'OK   digest_record N left on the box, changed after
+  the script wrote it: <files>' means someone edited the file after the script; the digest did run. 'FAIL digest_record'
+  means the file holds a key or token: tell the owner and do not post the file. Never edit a digest record by hand.
 The hourly job posts only what hourly_health.py marks POST, so a quiet channel means nothing changed.
 
 ## Intraday alerts

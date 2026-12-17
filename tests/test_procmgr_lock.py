@@ -498,7 +498,6 @@ class RecoverAndHourly(unittest.TestCase):
         ran, recorded = [], []
         with mock.patch.object(recover, "run", side_effect=lambda name, cmd, **kw: ran.append(name)), \
                 mock.patch.object(recover.subprocess, "run", return_value=status), \
-                mock.patch.object(recover, "code_changed", return_value=True), \
                 mock.patch.object(recover, "record", side_effect=lambda *a, **kw: recorded.append((a, kw))):
             recover.supervise()
         (name, ok, detail), extra = recorded[0]
