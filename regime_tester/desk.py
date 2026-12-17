@@ -34,6 +34,7 @@ from regime_tester.panel_long import shift
 
 ALT_LS, THREE, FUNDING = "ALT_LS", "LS2_THREE", "LS2_FUNDING"
 BOOKS = {THREE: "three", FUNDING: "funding"}  # the LS2 books' ids in its score record and its ledger, in §15's order
+RANKED = {THREE: "three rankings averaged", FUNDING: "funding alone"}
 LOOKS = {26: 4.05, 52: 2.86, 78: 2.34, 104: 2.02}  # §17: counted weeks, and the t that confirms there
 STOP_FROM = 52  # the first look that stops the desk on a mean at or below 0
 SIDE_MAX, BRAKE_MAX = 10, 10  # §16 and §17; a config may ask for less, never for more
@@ -209,11 +210,15 @@ def _places(bars, t, names):
 
 
 def _reason(rule, row, place, of):
-    """Why the name is on the list, in words, from the list's own number."""
+    """Why the name is on the list, in words, from the list's own number. ls2_ledger.csv counts each side from its own end:
+    rank 1 is the highest for a long and the lowest for a short. A row without its number is traded all the same."""
+    number = row.get("rs30" if rule == ALT_LS else "rank")
+    if not number:
+        return f"On the list of {say_day(row['week'])}."
     if rule != ALT_LS:
-        by = {THREE: "three rankings averaged", FUNDING: "funding alone"}[rule]
-        return f"Ranked {row['rank']} by {by}." if row.get("rank") else f"Ranked by {by}."
-    move = float(row["rs30"])
+        at, end = int(number), "highest" if row["side"] == "long" else "lowest"
+        return f"{f'{ordinal(at)} {end}' if at > 1 else end.capitalize()} by {RANKED[rule]}."
+    move = float(number)
     text = f"{'Up' if move >= 0 else 'Down'} {abs(move) * 100:.0f}% against BTC in 30 days"
     if place is None:
         return text + "."

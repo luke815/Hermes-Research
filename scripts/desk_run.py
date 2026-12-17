@@ -267,10 +267,11 @@ def run(root, clock):
         print(f"FUNDED {line}: the real funding replaced the charge")
     for line in waits:
         print(f"WAIT {line}")
-    book = key["book"]
-    print(f"DESK {key['as_of'] or 'not started'}: {key['status']}, rule {key['rule']}, index {book['index']}, week "
-          f"{book['week_pct']}%, drawdown {book['drawdown_pct']}%, {len(key['positions'])} positions, {key['live']['weeks']} "
-          "weeks counted")
+    said = f"DESK {key['as_of'] or 'not started'}: {key['status']}, rule {key['rule']}"
+    if desk.nav:
+        said += (f", index {desk.last['index']:.2f}, {desk.last['drawdown_pct']:.2f}% below its peak, {len(key['positions'])} "
+                 f"positions, {key['live']['weeks']} weeks counted, {key['live']['missed']} missed")
+    print(said)
     return code or (WAIT if waits else DONE)
 
 
