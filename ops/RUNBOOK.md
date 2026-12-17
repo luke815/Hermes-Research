@@ -68,6 +68,13 @@ both pushes succeed.
   vendor revision it did not take, and a 'restated' or 'filled' line names days it wrote that held another quantity
   or nothing. Both are history changes: post them to the owner. results/<date>_l10_refresh.json lists every day;
   recover commits it with its own record, and any earlier day's still uncommitted.
+- Macro (FRED and DefiLlama): the macro step's line gives every series' last print and its age in business days, 'age:
+  DGS10 2bd (12-15), WALCL 6bd (12-09, weekly), ...'. OK with exit 2 and failed=<names>: those downloads failed, their
+  last good files are recent and in use. FAIL with exit 3 and stale=<names>: no print for more than 5 business days (6
+  for the two weekly series, WALCL and DTWEXBGS), whether FRED stopped answering or stopped printing; post the line.
+  Each series is tried up to four times inside 300 s, so a rerun by hand adds little. FRED answers only an agent name
+  it knows: the one in macro_pull.py starts with Python's own, and a name of ours alone is left hanging until it times
+  out (2026-12-12 to 12-17, all seven series).
 - GitHub behind or ahead: merged, never reset or forced. A conflict is aborted and reported, except on
   dashboard/data.json, where the box's freshly built copy wins.
 - Code merged at the start: a running process keeps the code it started with. When the first sync (or a git

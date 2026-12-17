@@ -565,7 +565,7 @@ class RefreshRunsContractC8(unittest.TestCase):
         self.assertEqual(by["panel"][1][1:], ["-m", "regime_tester.panel"])
         self.assertTrue(by["heat"][1][-1].endswith("rebuild_dashboard.py"))
         self.assertEqual(tuple(by["heat_stats"][2]["ok_codes"]), (0, 3))
-        self.assertEqual(tuple(by["macro"][2]["ok_codes"]), (0, 2))
+        self.assertEqual(tuple(by["macro"][2]["ok_codes"]), (0, 2))  # 3, a stale series, is a FAIL
         self.assertEqual(tuple(by["ls_board"][2].get("ok_codes", (0,))), (0,))
         self.assertEqual(by["ls_board"][1][-2:], ["--mode", "xs"])
         # breadth and the risk card are rebuilt every morning; a refusal (exit 3) is a FAIL, never an OK

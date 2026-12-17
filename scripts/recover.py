@@ -699,7 +699,9 @@ def refresh() -> None:
     run("data_json", script("build_data_json.py"), timeout=900)
     run("derivatives_key", script("build_derivatives_key.py"), timeout=600)
     run("heat_stats", script("build_heat_stats.py"), timeout=600, ok_codes=(0, 3))  # 3: panel stale, said above
-    run("macro", script("macro_pull.py"), timeout=900, ok_codes=(0, 2))  # 2: a source stale, reported in its tail
+    # 2: a source failed and its last good file is recent. 3: a series has had no print for more than 5 business days,
+    # a FAIL. Either way its SUMMARY, first in the detail, gives every series' last print and age
+    run("macro", script("macro_pull.py"), timeout=900, ok_codes=(0, 2))
     run("ls_board", script("alt_ls_board.py") + ["--mode", "xs"], timeout=1800)
     # the breadth key, rebuilt daily from data/panel_xs; exit 3 (no complete day, or THIN-BREADTH: fewer than half the
     # names have a full 50-day window, as after a panel_xs hole) writes nothing and is a FAIL, the last key stays

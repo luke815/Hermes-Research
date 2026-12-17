@@ -8,8 +8,7 @@ Writes data/macro/<ID>.csv and data/macro/usdt.json, usdc.json (raw), then merge
 file under series.macro_* aligned to the dates already in dashboard/data.json, with a units line each (UNITS below).
 A FRED value is carried forward from its last print for at most FILL_DAYS (7) days: enough for weekends, holidays
 and WALCL's weekly cadence, and a series FRED stops printing goes null a week after its last print instead of
-repeating it (the page then shows the last value with its own date; the printed 'last' is after the fill). The
-stablecoin supply is not carried forward:
+repeating it (the page then shows the last value with its own date). The stablecoin supply is not carried forward:
   macro_stable_supply   USDT + USDC circulating, USD
   macro_dxy             broad dollar index level
   macro_real10          10y real yield, percent
@@ -18,26 +17,43 @@ stablecoin supply is not carried forward:
   macro_vix             VIX close
   macro_us10y           10y nominal yield, percent
 Spot BTC ETF flows are NOT here: Farside blocks scripted reads and CoinGlass needs a key (see OBJECTIVE P1).
-Run daily after build_data_json. Exit 0 when every source was fetched, 2 when one or more failed (named in
-failed_sources; the previous file is used where there is one), anything else on failure. Raw files are written tmp,
-synced and renamed. The files in data/macro are declared to data_guard against data/macro (its manifest was taken on
-the box on 2026-12-10); a declaration that fails is reported in failed_sources (exit 2), never a dead run.
-dashboard/data.json lives in the dashboard repository and is not declared.
+
+Why every FRED series timed out from 2026-12-12 to 12-17 (each recover run ended macro with exit 2, seven series
+failed, "The read operation timed out"): the User-Agent. Tried from another machine on 2026-12-17: FRED connects and
+then never answers a request that calls itself only 'hermes-macro-pull/1.0' (or 'macro-pull/1.0'; over HTTP/2 the
+stream is reset), and answers the same request in 8 to 10 seconds when the agent starts with the HTTP library's own
+name. So the agent is now both, 'Python-urllib/3.x hermes-macro-pull/1.0': what the client is, and who is asking.
+FRED's robots.txt lets every robot read the endpoint, one request a second.
+
+The pull: every source is tried once, then the ones that failed again after BACKOFF, up to TRIES times, all inside
+DEADLINE seconds. A download replaces the saved file only when it is whole and parses as that series, so an error page
+served with status 200 or a body cut short leaves the last good file.
+
+Ages are counted from the last print in the file, never from the carried value, in business days (US federal holidays
+left out). More than STALE_BD is stale; a missing file is too. The last line is for recover's record:
+  SUMMARY macro_pull stale=<names or none> failed=<names or none> age: DGS10 2bd (12-15), WALCL 6bd (12-09, weekly), ...
+Run daily after build_data_json. Exit 0 when every source was fetched, 2 when one or more failed and the last good
+files are recent enough, 3 when a series is stale whether or not its download worked (recover records a FAIL),
+anything else on failure. Raw files are written tmp, synced and renamed. The files in data/macro are declared to
+data_guard against data/macro (its manifest was taken on the box on 2026-12-10); a declaration that fails is reported
+in failed_sources (exit 2), never a dead run. dashboard/data.json lives in the dashboard repository and is not declared.
 """
 
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import os
 import sys
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import pandas as pd
+from pandas.tseries.holiday import USFederalHolidayCalendar
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
@@ -45,99 +61,197 @@ OUT = os.path.join(ROOT, "data", "macro")
 DASH = os.path.join(ROOT, "dashboard", "data.json")
 FRED = {"DTWEXBGS": "macro_dxy", "DFII10": "macro_real10", "WALCL": "macro_fed_bs", "SP500": "macro_spx",
         "NASDAQCOM": "macro_ndx", "VIXCLS": "macro_vix", "DGS10": "macro_us10y"}
+LLAMA = {"usdt": 1, "usdc": 2}
 UNITS = {"macro_stable_supply": "USDT + USDC circulating, USD (DefiLlama)", "macro_dxy": "FRED DTWEXBGS, index level",
          "macro_real10": "FRED DFII10, percent", "macro_fed_bs": "FRED WALCL, millions USD, weekly, carried up to 7 days",
          "macro_spx": "FRED SP500 close", "macro_ndx": "FRED NASDAQCOM close", "macro_vix": "FRED VIXCLS close",
          "macro_us10y": "FRED DGS10, percent"}
 FILL_DAYS = 7  # a FRED print is carried at most this many days: a weekend, a holiday, WALCL's week, never longer
-
+STALE_BD = 5  # business days since a series' last print; more than this is stale
+# Published once a week, a business day after the last day they cover: WALCL (H.4.1) on Thursday for Wednesday, DTWEXBGS
+# (H.10) on Monday for the week to Friday. Just before the next release the last print is 6 business days old with
+# nothing wrong, so these two get one day more.
+WEEKLY = ("WALCL", "DTWEXBGS")
 
 DEADLINE = 300  # seconds for the whole pull: from 2026-12-12 FRED stopped answering the box, and 9 sources x 3 tries
 # x 120 s ran every recover macro step into its 900 s kill with nothing printed
-STARTED = None  # set by main(); a fetch outside a run has no deadline
-DOWN = {}  # host -> why, once a host failed every try over the network: its other series are not asked again
+TIMEOUT = 30  # seconds one wait on the network may last; FRED takes about 10 to build a full series
+TRIES = 4  # per source
+BACKOFF = (10, 30, 60)  # seconds before the second, third and fourth try
+PACE = 1  # seconds between two requests to one host: FRED's robots.txt asks for it (Crawl-delay: 1)
+MIN_TRY = 5  # no request is started with less than this left of DEADLINE
+AGENT = "hermes-macro-pull/1.0"
+# FRED only: DefiLlama has answered AGENT on every run, and a change there could only break it
+AGENTS = {"fred.stlouisfed.org": f"Python-urllib/{sys.version_info[0]}.{sys.version_info[1]} {AGENT}"}
+STARTED = None  # set by main(); a pull outside a run has the whole DEADLINE
+FAILED = []  # "<name>: <why>", one per source that was not fetched (and data_guard)
 
 
-def past_deadline():
-    return STARTED is not None and time.monotonic() - STARTED > DEADLINE
+def left():
+    """Seconds left of the pull's budget."""
+    return DEADLINE if STARTED is None else DEADLINE - (time.monotonic() - STARTED)
 
 
-def unreachable(exc):
-    """The request never got an answer: a timeout, a refused or reset connection, DNS, TLS, a cut-off body. An HTTP
-    status (a 404 for one series id, a 429) or a short body is an answer about that one series, not the host."""
-    if isinstance(exc, urllib.error.HTTPError):
-        return False
-    return isinstance(exc, (OSError, http.client.HTTPException))
+# ---------------------------------------------------------------- what a source's bytes must be
+def parse_fred(fid, data):
+    """The prints of a fredgraph.csv body, blanks dropped. ValueError when it is not this series: FRED's maintenance
+    page, say, which would otherwise replace the last good file."""
+    f = pd.read_csv(io.BytesIO(data))
+    if len(f.columns) != 2 or "date" not in str(f.columns[0]).lower() or f.columns[1] != fid:
+        raise ValueError(f"not a {fid} CSV, it starts {data[:40]!r}")
+    s = pd.Series(pd.to_numeric(f[fid], errors="coerce").values, index=pd.to_datetime(f[f.columns[0]])).dropna()
+    if s.empty:
+        raise ValueError(f"{fid} has no value")
+    return s
 
 
-def fetch(url, path, timeout=30, tries=2):
-    """Download to path with retries; on repeated failure keep yesterday's file and report it, so one slow source
-    (FRED timed out on the first scheduled run) does not fail the whole pull. A host that gave no answer on every try
-    is not asked again in this run, and no request (a retry included) is started after DEADLINE: the stale files are
-    used and the exit is 2. Worst case: DEADLINE plus one try of a fetch started just before it."""
-    host = urllib.parse.urlsplit(url).hostname
-    name = os.path.basename(path)
-    if host in DOWN or past_deadline():
-        why = DOWN.get(host) or f"pull deadline {DEADLINE}s reached"
-        FAILED.append(f"{name}: skipped, {why}")
-        print(f"macro_pull: {name} skipped ({why})", flush=True)
-        return os.path.exists(path)
-    last, made, no_answer = None, 0, 0
-    # tmp, synced, renamed: a write cut short (full disk, 2026-11-29) must leave yesterday's file whole, not a
-    # CSV missing its newest rows that the forward fill below would then paper over
+def parse_llama(data):
+    """Circulating USD by day from a stablecoincharts body. Raises when a row is not one."""
+    s = pd.Series({pd.Timestamp(time.strftime("%Y-%m-%d", time.gmtime(int(r["date"])))): float(r["totalCirculating"]["peggedUSD"])
+                   for r in json.loads(data)})
+    if s.empty:
+        raise ValueError("no rows")
+    return s.sort_index()
+
+
+def parse(name, data):
+    return parse_fred(name, data) if name in FRED else parse_llama(data)
+
+
+def path_of(name):
+    return os.path.join(OUT, name + (".csv" if name in FRED else ".json"))
+
+
+def url_of(name):
+    return (f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={name}" if name in FRED else
+            f"https://stablecoins.llama.fi/stablecoincharts/all?stablecoin={LLAMA[name]}")
+
+
+# ---------------------------------------------------------------- the pull
+def ask(url):
+    """One request: the whole body, or an exception. The body is read as it comes, so one that trickles cannot outlive
+    the budget, and one shorter than its Content-Length is an error (read in pieces, http.client does not say so)."""
+    agent = AGENTS.get(urllib.parse.urlsplit(url).hostname, AGENT)
+    req = urllib.request.Request(url, headers={"User-Agent": agent})
+    parts = []
+    with urllib.request.urlopen(req, timeout=min(TIMEOUT, left())) as r:
+        while chunk := r.read1(1 << 16):
+            parts.append(chunk)
+            if left() <= 0:
+                raise TimeoutError(f"the {DEADLINE} s budget ended during the download")
+        short = getattr(r, "length", None)
+    if short:
+        raise http.client.IncompleteRead(b"".join(parts), short)
+    return b"".join(parts)
+
+
+def store(path, data):
+    """tmp, synced, renamed: a write cut short (full disk, 2026-11-29) must leave yesterday's file whole, not a CSV
+    missing its newest rows that the forward fill below would then paper over."""
     tmp = f"{path}.{os.getpid()}.tmp"
-    for attempt in range(tries):
-        network = True
-        made += 1
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "hermes-macro-pull/1.0"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                data = r.read()
-            if len(data) < 200:
-                raise RuntimeError(f"{len(data)} bytes")
-            network = False  # from here a failure is the box's disk, not the host
-            with open(tmp, "wb") as fh:
-                fh.write(data)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, path)
-            print(f"macro_pull: {name} {len(data)} bytes", flush=True)
-            return True
-        except Exception as exc:  # noqa: BLE001 - any network failure is retried, then reported
-            last = exc
-            no_answer += network and unreachable(exc)
-            if os.path.exists(tmp):
-                os.remove(tmp)
-            if attempt + 1 < tries:
-                if past_deadline():
-                    break
-                time.sleep(5 * (attempt + 1))
-    FAILED.append(f"{name}: {type(last).__name__}: {str(last)[:120]}")
-    if no_answer == made:
-        DOWN[host] = f"{host} gave no answer on {made} tr{'y' if made == 1 else 'ies'} ({type(last).__name__})"
-    print(f"macro_pull: {name} failed, {type(last).__name__}: {str(last)[:120]}", flush=True)
-    return os.path.exists(path)  # stale file still usable
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
-FAILED = []
+def pull(names):
+    """Fetch every source into its file. One round asks each of them once, so a series that hangs costs the others
+    nothing but time; the next round, after BACKOFF, asks those that failed. A source not fetched by TRIES or by the
+    end of the budget goes into FAILED with its last error and keeps the file it had. A disk error is not retried: the
+    download worked and the disk is as full a minute later."""
+    todo, why, tries, last_host = list(names), {}, dict.fromkeys(names, 0), None
+    for attempt in range(TRIES):
+        if attempt:
+            wait = BACKOFF[attempt - 1]
+            if left() - wait < MIN_TRY:
+                break
+            print(f"macro_pull: {len(todo)} to ask again in {wait} s: {', '.join(todo)}", flush=True)
+            time.sleep(wait)
+        again = []
+        for i, name in enumerate(todo):
+            if left() < MIN_TRY:
+                again = todo[i:] + again
+                break
+            url = url_of(name)
+            host = urllib.parse.urlsplit(url).hostname
+            if host == last_host:
+                time.sleep(PACE)
+            last_host = host
+            tries[name] += 1
+            t0 = time.monotonic()
+            try:
+                data = ask(url)
+                newest = parse(name, data).index[-1].date()
+            except Exception as exc:  # noqa: BLE001 - whatever it is, it is tried again, then reported
+                why[name] = f"{type(exc).__name__}: {str(exc)[:120]}"
+                print(f"macro_pull: {name} try {tries[name]} failed after {time.monotonic() - t0:.0f} s, {why[name]}",
+                      flush=True)
+                again.append(name)
+                continue
+            try:
+                store(path_of(name), data)
+            except OSError as exc:
+                FAILED.append(f"{name}: not saved, {type(exc).__name__}: {str(exc)[:120]}")
+                print(f"macro_pull: {FAILED[-1]}", flush=True)
+                continue
+            print(f"macro_pull: {name} {len(data)} bytes in {time.monotonic() - t0:.0f} s, last print {newest}", flush=True)
+        todo = again
+        if not todo:
+            break
+    for name in todo:
+        FAILED.append(f"{name}: " + (f"{why[name]} ({tries[name]} {'try' if tries[name] == 1 else 'tries'})" if name in why else
+                                     f"not asked, the {DEADLINE} s budget was used up"))
 
 
-def fred_series(fid):
-    f = pd.read_csv(os.path.join(OUT, fid + ".csv"))
-    f.columns = ["date", "v"]
-    f["v"] = pd.to_numeric(f["v"], errors="coerce")
-    return pd.Series(f["v"].values, index=pd.to_datetime(f["date"])).dropna()
+# ---------------------------------------------------------------- what is on disk, and how old it is
+def saved(name):
+    """The series in its saved file, or None when there is none or it cannot be read."""
+    try:
+        with open(path_of(name), "rb") as fh:
+            return parse(name, fh.read())
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"macro_pull: no usable {os.path.basename(path_of(name))}, {type(exc).__name__}: {str(exc)[:120]}", flush=True)
+        return None
+
+
+def business_days(last, today):
+    """US business days after `last`, up to and including `today`: 0 on the day itself and over the weekend after a
+    Friday."""
+    holidays = USFederalHolidayCalendar().holidays(str(last), str(today)).values.astype("datetime64[D]")
+    return int(np.busday_count(last + timedelta(days=1), today + timedelta(days=1), holidays=holidays)) if today > last else 0
+
+
+def ages(have, today):
+    """{name: {"last_print", "value", "age_bd", "stale"}} for every source, from the file itself; a source with no
+    usable file has None and is stale."""
+    out = {}
+    for name in (*FRED, *LLAMA):
+        s = have.get(name)
+        if s is None:
+            out[name] = {"last_print": None, "value": None, "age_bd": None, "stale": True}
+            continue
+        last = s.index[-1].date()
+        bd = business_days(last, today)
+        out[name] = {"last_print": last.isoformat(), "value": float(s.iloc[-1]), "age_bd": bd,
+                     "stale": bd > STALE_BD + (name in WEEKLY)}
+    return out
+
+
+def age_text(name, row):
+    if row["age_bd"] is None:
+        return f"{name} no file"
+    return f"{name} {row['age_bd']}bd ({row['last_print'][5:]}{', weekly' if name in WEEKLY else ''})"
 
 
 def on_dates(s, dates, limit=FILL_DAYS):
     """s on the dashboard's daily dates, each print carried forward at most limit days, never past that."""
     return s.reindex(dates.union(s.index)).ffill(limit=limit).reindex(dates)
-
-
-def llama_series(name):
-    j = json.load(open(os.path.join(OUT, name + ".json")))
-    s = pd.Series({pd.Timestamp(time.strftime("%Y-%m-%d", time.gmtime(int(r["date"])))): r["totalCirculating"]["peggedUSD"] for r in j})
-    return s[~s.index.duplicated(keep="last")].sort_index()
 
 
 def declare_writes(out_dir, dash_path):
@@ -153,25 +267,19 @@ def declare_writes(out_dir, dash_path):
     record_write("data/macro", names, "macro_pull: daily macro and stablecoin pull")
 
 
-def main():
+def main(today=None):
     global STARTED
     STARTED = time.monotonic()
+    today = today or datetime.now(timezone.utc).date()
     os.makedirs(OUT, exist_ok=True)
-    have = {}
-    for fid in FRED:
-        have[fid] = fetch(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={fid}", os.path.join(OUT, fid + ".csv"))
-    for name, sid in (("usdt", 1), ("usdc", 2)):
-        have[name] = fetch(f"https://stablecoins.llama.fi/stablecoincharts/all?stablecoin={sid}", os.path.join(OUT, name + ".json"))
-    dash = json.load(open(DASH))
+    pull([*LLAMA, *FRED])  # DefiLlama first: it answers in a second, and seven FRED timeouts must not use up its time
+    have = {name: saved(name) for name in (*FRED, *LLAMA)}
+    with open(DASH) as fh:
+        dash = json.load(fh)
     dates = pd.to_datetime(dash["series"]["date"])
-    out = {}
-    for fid, key in FRED.items():
-        if not have.get(fid):
-            continue
-        s = fred_series(fid)
-        out[key] = on_dates(s, dates)
-    if have.get("usdt") and have.get("usdc"):
-        out["macro_stable_supply"] = (llama_series("usdt") + llama_series("usdc")).reindex(dates)
+    out = {key: on_dates(have[fid], dates) for fid, key in FRED.items() if have[fid] is not None}
+    if all(have[name] is not None for name in LLAMA):
+        out["macro_stable_supply"] = (have["usdt"] + have["usdc"]).reindex(dates)
     if not out:
         raise SystemExit("macro_pull: no source could be read; " + "; ".join(FAILED))
     series = {k: [None if pd.isna(x) else float(x) for x in v.values] for k, v in out.items()}
@@ -186,19 +294,25 @@ def main():
     except ImportError:  # older checkout without dashboard_io: write in place
         dash["series"].update(series)
         dash["macro_units"] = UNITS
-        json.dump(dash, open(DASH, "w"))
+        with open(DASH, "w") as fh:
+            json.dump(dash, fh)
     try:
         declare_writes(OUT, DASH)
     except (Exception, SystemExit) as exc:  # the files are written; a guard problem is reported, not a dead run
         FAILED.append(f"data_guard: {exc}")
-    last = {k: (v.dropna().index[-1].date().isoformat(), float(v.dropna().iloc[-1])) if v.notna().any() else None
-            for k, v in out.items()}
-    print(json.dumps({"written": list(series), "last": last, "failed_sources": FAILED, "stale_files_used": [f for f in FAILED]}, default=str))
-    # last, and first in recover's record: which sources failed and why, in a line the record never cuts
-    names = sorted({f.split(":", 1)[0] for f in FAILED})
-    print(f"SUMMARY macro_pull failed={','.join(names) or 'none'}" + (f" first={FAILED[0][:160]}" if FAILED else ""))
-    if FAILED:
-        sys.exit(2)  # partial: the health line shows which source failed; files on disk are the previous day's
+    report = ages(have, today)
+    stale = [name for name, row in report.items() if row["stale"]]
+    failed = [f.split(":", 1)[0] for f in FAILED]
+    # the print's own date and age: until 2026-12-17 'last' was read after the forward fill, so a file a week old
+    # showed yesterday's date
+    print(json.dumps({"written": list(series), "prints": report, "failed_sources": FAILED}))
+    # last, and first in recover's record, which cuts at 400 characters: what is stale and what failed, then every age
+    print(f"SUMMARY macro_pull stale={','.join(stale) or 'none'} failed={','.join(failed) or 'none'} age: "
+          + ", ".join(age_text(name, row) for name, row in report.items()) + (f" first={FAILED[0][:120]}" if FAILED else ""))
+    if stale:  # the scheduler keeps the end of the output, and posts the last 120 characters of it
+        print("macro_pull: stale " + ", ".join(age_text(name, report[name]) for name in stale))
+    if stale or FAILED:
+        sys.exit(3 if stale else 2)
 
 
 if __name__ == "__main__":
