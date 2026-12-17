@@ -2,7 +2,7 @@
 
 It must exit 0 and print every section; keep going past a section that fails; never print a key, not even part of
 one; change nothing in the tree it reads (no file, no bytecode cache, no git index refresh); and keep every line
-within 300 characters and the whole report within 400 lines.
+within 300 characters and the whole report within 440 lines (400 before the box section, 2026-12-17).
 """
 
 import importlib.util
@@ -136,7 +136,15 @@ def build_tree(base: Path) -> dict:
     write(root / "ops" / "health.log", "".join(  # hourly routine lines, one restart, one catch-up
         f"{iso_today}T0{h}:05:01Z ensure_supervisor supervise: checked 14, started [], skipped disabled []\n"
         for h in range(6)) + f"{iso_today}T06:05:02Z ensure_supervisor supervise: checked 14, started ['scheduler'], "
-        f"skipped disabled []\n{iso_today}T06:05:03Z catch_up (age 3d) started recover --refresh in the background\n")
+        f"skipped disabled []\n{iso_today}T06:05:03Z catch_up (age 3d) started recover --refresh in the background\n"
+        # since 2026-12-17 the line names the dead first; a routine one is still not news
+        f"{iso_today}T06:40:01Z ensure_supervisor supervise: checked 14, dead [], started [], "
+        f"skipped disabled ['sweep_xs']\n")
+    write(root / "ops" / "daemons.log", f"{iso_today}T06:00:00Z DISABLE sweep_xs: N1 retired, off for good\n"
+          f"{iso_today}T06:39:58Z BOOT boot_id=b-2 btime={iso_today}T06:39:00Z up_since={iso_today}T06:39:00Z "
+          f"uptime=58s previous=b-1 previous_last_seen={iso_today}T06:35:00Z by=cron-supervise\n"
+          f"{iso_today}T06:39:59Z START scheduler pid=612 version=abc1234 by=cron-supervise\n")
+    put_json(root / "ops" / "boot.json", {"boot_id": "b-2", "up_since": f"{iso_today}T06:39:00Z"})
     put_json(root / "results" / f"{iso_today}_daily_refresh.json", {"job": "daily_refresh", "slot": iso_today,
              "ran_at": f"{iso_today}T05:30:00Z", "result": {"exit": 0, "ok": True, "tail": (
                  f"funding-rate-history: {d2} -> {d1} (20 symbols)\nstopped: 429 with key {SECRETS['COINALYZE_API_KEY']}")}})
@@ -244,7 +252,7 @@ class ReportOnAFakeBox(unittest.TestCase):
         self.assertEqual(compiled, [])  # no module of the fake box was compiled, wherever the cache would go
 
     def test_line_and_total_caps(self):
-        self.assertLessEqual(len(self.lines), 400)
+        self.assertLessEqual(len(self.lines), 440)
         self.assertEqual([ln for ln in self.lines if len(ln) > 300], [])
 
     def test_a_failing_section_does_not_stop_the_next(self):
@@ -283,7 +291,7 @@ class ReportOnAFakeBox(unittest.TestCase):
         self.assertIn("catch_up (age 3d) started recover", rec)
         self.assertIn("ensure_supervisor lines that started a daemon or failed: 1", rec)
         self.assertIn("started ['scheduler']", rec)
-        self.assertNotIn("started [],", rec)  # the hourly routine line is not news
+        self.assertNotIn("started [],", rec)  # the hourly routine line is not news, in either shape
 
     def test_panel_trailing_blanks_and_last_dates(self):
         panel = self.section("panel")
@@ -321,6 +329,15 @@ class ReportOnAFakeBox(unittest.TestCase):
         self.assertIn("scripts/hand_pull.py", consumers)
         self.assertIn("pull_20261208.py", consumers)
         self.assertIn("besides 1 committed unchanged repo files", consumers)  # recover.log, committed in the fixture
+
+    def test_box_section_reads_procmgr_records(self):
+        box = self.section("box")
+        self.assertIn("ops/daemons.log START/STOP/DEAD/BOOT/SUPERVISE lines: 2, last 2:", box)
+        self.assertIn("BOOT boot_id=b-2", box)
+        self.assertIn("START scheduler pid=612", box)
+        self.assertNotIn("DISABLE", box)
+        self.assertIn('ops/boot.json: {"boot_id":"b-2"', box)
+        self.assertIn("ops/supervise_last.json: unavailable (missing)", box)
 
     def test_interpreter_probe_reports_pandas(self):
         interp = self.section("interpreters")
@@ -394,7 +411,7 @@ class Runner(unittest.TestCase):
         def flood(say):
             for i in range(1000):
                 say(f"{i} " + "x" * 1000)
-        lines = self.mod.render(sections=[(f"s{i}", flood, 50, 30) for i in range(20)])
+        lines = self.mod.render(sections=[(f"s{i}", flood, 50, 30) for i in range(20)], max_lines=400)
         self.assertEqual(len(lines), 400)
         self.assertTrue(all(len(ln) <= 300 for ln in lines))
         self.assertEqual(lines[51], "(951 more lines not shown; rerun with --only s0)")  # title, header, 49
@@ -714,6 +731,65 @@ class ProcReaders(unittest.TestCase):
                       "ops/locks/high_low.lock)", text)
         self.assertIn("version abc1234 STALE", text)
         self.assertRegex(text, r"scheduler: pid \d+ alive .* version 0358b96 exe ")  # same commit, shorter hash
+
+    def test_box_section(self):
+        """Uptime, boot, PID 1, memory, the cgroup's OOM counters, procmgr's lifecycle lines and the largest processes,
+        read from a fake /proc and cgroup."""
+        proc, page = self.mod.PROC, os.sysconf("SC_PAGE_SIZE")
+        write(proc / "uptime", "12345.67 40000.00\n")
+        write(proc / "sys" / "kernel" / "random" / "boot_id", "0f1e2d3c-boot\n")
+        write(proc / "meminfo", "MemTotal:        2030436 kB\nMemFree:  1 kB\nMemAvailable:     512000 kB\n")
+        (proc / "1").mkdir()
+        (proc / "1" / "cmdline").write_bytes(b"/.fly/init\0")
+        write(proc / "1" / "stat", "1 (init) " + " ".join(["S", "0"] + ["0"] * 17 + ["500"] + ["0"] * 5))
+        write(proc / str(self.me) / "statm", "9000 500 0 0 0 0 0\n")
+        write(proc / str(self.other) / "statm", "9000 2000 0 0 0 0 0\n")
+        cgroup = Path(self.tmp.name) / "cgroup"
+        write(cgroup / "memory.max", "max\n")
+        write(cgroup / "memory.peak", "1073741824\n")
+        write(cgroup / "memory.events", "low 0\nhigh 0\nmax 2\noom 1\noom_kill 1\n")
+        write(self.root / "ops" / "daemons.log", "".join(
+            f"2026-12-17T08:{m:02d}:00Z START d{m} pid={600 + m} version=abc by=cron-supervise\n" for m in range(16))
+            + "2026-12-17T08:20:00Z ENABLE sweep_xs: back on after the A2 test\n")
+        put_json(self.root / "ops" / "supervise_last.json", {"ts": "2026-12-17T08:40:00Z", "by": "hourly",
+                                                             "line": "supervise: checked 14, dead [], started []"})
+        self.mod._SECRETS = []
+        lines = []
+        with mock.patch.object(self.mod, "CGROUP", cgroup):
+            self.mod.sec_box(lines.append)
+        text = "\n".join(lines)
+        self.assertIn("uptime 12345s (3:25:45); btime 2026-11-30T00:53Z; boot_id 0f1e2d3c-boot", text)
+        self.assertIn("pid 1: started 2026-11-30T00:53Z; cmdline /.fly/init", text)
+        self.assertIn("meminfo: MemTotal 2030436 kB MemAvailable 512000 kB", text)
+        self.assertIn("cgroup memory.max max, memory.peak 1073.7MB, memory.current unavailable; "
+                      "memory.events low 0 high 0 max 2 oom 1 oom_kill 1", text)
+        self.assertIn("ops/boot.json: unavailable (missing)", text)
+        self.assertIn("ops/supervise_last.json: 2026-12-17T08:40:00Z by hourly: supervise: checked 14, dead []", text)
+        self.assertIn("ops/daemons.log START/STOP/DEAD/BOOT/SUPERVISE lines: 16, last 15:", text)
+        self.assertNotIn("START d0 ", text)  # the 16th from the end is not shown
+        self.assertIn("START d15 pid=615", text)
+        self.assertNotIn("ENABLE", text)
+        self.assertIn("top 2 of 2 processes by RSS:", text)
+        first = lines[lines.index("top 2 of 2 processes by RSS:") + 1]
+        self.assertTrue(first.startswith(f"  pid {self.other} ppid 1 rss {self.mod.mb(2000 * page)} started "), first)
+        self.assertIn("python3 /tmp/pull_20261208.py", first)
+        self.assertLessEqual(len(lines), dict((s[0], s[2]) for s in self.mod.SECTIONS)["box"])
+
+    def test_box_section_without_proc_or_cgroup(self):
+        lines = []
+        with mock.patch.object(self.mod, "PROC", Path(self.tmp.name) / "no_proc"), \
+                mock.patch.object(self.mod, "CGROUP", Path(self.tmp.name) / "no_cgroup"):
+            self.mod.sec_box(lines.append)
+        self.assertEqual(lines, [
+            "uptime unavailable; btime unavailable; boot_id unavailable",
+            "pid 1: started unavailable; cmdline unavailable",
+            "meminfo: unavailable",
+            "cgroup memory.max unavailable, memory.peak unavailable, memory.current unavailable; "
+            "memory.events unavailable",
+            "ops/boot.json: unavailable (missing)",
+            "ops/supervise_last.json: unavailable (missing)",
+            "ops/daemons.log: unavailable (missing)",
+            "processes by RSS: unavailable"])
 
     def test_scripts_lead_the_vendor_file_list(self):
         """The agent's own transcripts name api.coinalyze.net too; a script that calls it must not be pushed out."""

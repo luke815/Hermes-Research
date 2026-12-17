@@ -168,11 +168,13 @@ def ensure_supervisor() -> str:
 
     From 2026-11-29 to 2026-12-08 this job stopped on the stale panel before it reached the supervisor, so the
     scheduler that runs the 05:30 refresh stayed dead and the panel stayed stale. procmgr reads the registry from
-    its working directory, so it runs from the repo root.
+    its working directory, so it runs from the repo root. Its line names the daemons it found dead, not only the
+    ones it started (the supervisor daemon it starts starts the rest at the same time), and ends with 'box restarted
+    at <time>' when the box came up since the last pass.
     """
     try:
         p = subprocess.run([sys.executable, str(ROOT / "scripts" / "procmgr.py"), "supervise"], cwd=str(ROOT),
-                           capture_output=True, text=True, timeout=180)
+                           capture_output=True, text=True, timeout=180, env={**os.environ, "PROCMGR_BY": "hourly"})
         lines = [ln for ln in ((p.stdout or "") + (p.stderr or "")).splitlines() if ln.strip()]
         line = lines[-1] if lines else f"supervise exit {p.returncode}"
     except Exception as exc:  # noqa: BLE001
@@ -282,7 +284,8 @@ def post_line(check: dict, supervised: str, caught: str | None) -> None:
         line += f" WARN source_lag={lag_text(lag)}"
     if check.get("no_pandas"):
         line += f" no_pandas={sys.executable} ops/python_path={check.get('interpreter_repair')}"
-    started = "started [" in supervised and "started []" not in supervised
+    started = any(f"{w} [" in supervised and f"{w} []" not in supervised for w in ("dead", "started")) \
+        or "box restarted" in supervised  # a daemon was dead or restarted, or the whole box came up again
     key = (f"{st} {check.get('panel_end')}" + (f" source_lag={lag_text(lag)}" if lag else "")
            + (" no_pandas" if check.get("no_pandas") else ""))
     path = ROOT / "ops" / "hourly_last_post"

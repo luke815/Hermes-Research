@@ -26,7 +26,7 @@ Rules it keeps:
     /opt/data/.env, the secret-looking values in /opt/data/config.yaml, and key=value and URL-credential patterns;
   - one failing section prints 'section X failed: <error>' and the next one runs;
   - one fact per line, at most 300 characters a line, each section within its own line budget and the whole report
-    within 400 lines, so one long section cannot push the others out;
+    within 440 lines, so one long section cannot push the others out;
   - each section is printed as soon as it ends, and the whole run stops starting sections after --budget seconds
     (600), so a tool call that times out still has every section that finished.
 Takes about a minute. Exit 0 whenever the report printed, whatever it found.
@@ -64,9 +64,10 @@ DATA_ROOT = Path(os.environ.get("HERMES_DATA_ROOT") or "/opt/data")
 SCAN_TMP = Path(os.environ.get("HERMES_SCAN_TMP") or "/tmp")
 VENV = Path(os.environ.get("HERMES_VENV") or "/opt/hermes/.venv")
 PROC = Path("/proc")
+CGROUP = Path("/sys/fs/cgroup")  # cgroup v2: memory.max, memory.peak, memory.events (oom, oom_kill)
 
 MAX_LINE = 300
-MAX_LINES = 400
+MAX_LINES = 440  # 400 until 2026-12-17, when the box section was added
 BUDGET = 600  # seconds for the whole report; no section starts after it, and none runs past it
 PATH_VARS = ("HOME", "PYTHONPATH", "PYTHONUSERBASE", "VIRTUAL_ENV")  # how an interpreter finds pandas; never a key
 PARSE_LIMIT = 64 * 1024 * 1024  # JSON files larger than this (coinalyze_ohlcv_1h.json is ~190 MB) are described, not parsed
@@ -1277,8 +1278,10 @@ def sec_recover(say):
         say(f"ops/health.log catch_up lines (one per attempt): {n}")
         for line in last:
             say(f"  {line}")
-        # ensure_supervisor writes a line every hour; only one that started a daemon or failed is news
-        n, last = grep_tail(hlog, r"Z ensure_supervisor (?!supervise: checked \d+, started \[\],)", 3)
+        # ensure_supervisor writes a line every hour; only one that found a daemon dead, started one, saw the box
+        # restart or failed is news (since 2026-12-17 the line names the dead first: 'checked 14, dead [], started [],')
+        n, last = grep_tail(hlog, r"Z ensure_supervisor (?!supervise: checked \d+, (dead \[\], )?started \[\], "
+                                  r"skipped disabled \[[^\]]*\]\s*$)", 3)
         say(f"ops/health.log ensure_supervisor lines that started a daemon or failed: {n}")
         for line in last:
             say(f"  {line}")
@@ -1636,6 +1639,82 @@ def sec_daemons(say):
         say("ops/logs/panel_append.log: missing")
 
 
+# ---------------------------------------------------------------- the box itself: did it restart, and why might it have
+LIFECYCLE = r"^\S+ (START|STOP|DEAD|BOOT|SUPERVISE) "  # procmgr's lines in ops/daemons.log since 2026-12-17
+
+
+def cgroup_bytes(name: str) -> str:
+    value = first_line(CGROUP / name)
+    if not value:
+        return f"{name} unavailable"
+    return f"{name} {mb(int(value)) if value.isdigit() else value}"
+
+
+def sec_box(say):
+    """The daemons die together when the whole box restarts (2026-12-16 19:40: all 13, fresh low pids). This is what
+    the box says about that: uptime and boot, PID 1, memory and the cgroup's OOM counters, the largest processes, and
+    procmgr's lifecycle lines. Each source that cannot be read says 'unavailable'."""
+    try:
+        up = float(read_text(PROC / "uptime", 4096).split()[0])
+        uptime = f"{int(up)}s ({timedelta(seconds=int(up))})"
+    except (OSError, ValueError, IndexError):
+        uptime = "unavailable"
+    btime = boot_time()
+    boot_id = first_line(PROC / "sys" / "kernel" / "random" / "boot_id") or "unavailable"
+    say(f"uptime {uptime}; btime {iso(btime) if btime is not None else 'unavailable'}; boot_id {boot_id}")
+    cmd, (_, start) = proc_cmd(1), proc_start(1)
+    say(f"pid 1: started {iso(start) if start else 'unavailable'}; cmdline "
+        f"{snip(cmd, 200, end=False) if cmd else 'unavailable'}")
+    mem = {}
+    try:
+        for line in read_text(PROC / "meminfo", 1 << 16).splitlines():
+            key, _, value = line.partition(":")
+            if key in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
+                mem[key] = value.strip()
+    except OSError:
+        pass
+    say("meminfo: " + (" ".join(f"{k} {v}" for k, v in mem.items()) if mem else "unavailable"))
+    try:
+        events = " ".join(read_text(CGROUP / "memory.events", 4096).split()) or "empty"
+    except OSError:
+        events = "unavailable"
+    say(f"cgroup {cgroup_bytes('memory.max')}, {cgroup_bytes('memory.peak')}, {cgroup_bytes('memory.current')}; "
+        f"memory.events {events}")
+    for name in ("boot.json", "supervise_last.json"):
+        p = ROOT / "ops" / name
+        try:
+            d = load_json(p)
+            if name == "boot.json":
+                say(f"ops/boot.json: {compact(d)}")
+            else:
+                say(f"ops/supervise_last.json: {d.get('ts')} by {d.get('by')}: {d.get('line')}")
+        except (OSError, ValueError, AttributeError) as exc:
+            say(f"ops/{name}: unavailable ({'missing' if not p.exists() else type(exc).__name__})")
+    dlog = ROOT / "ops" / "daemons.log"
+    if dlog.exists():
+        n, last = grep_tail(dlog, LIFECYCLE, 15)
+        say(f"ops/daemons.log START/STOP/DEAD/BOOT/SUPERVISE lines: {n}" + (f", last {len(last)}:" if last else ""))
+        for line in last:
+            say(f"  {line}")
+    else:
+        say("ops/daemons.log: unavailable (missing)")
+    page, rss = os.sysconf("SC_PAGE_SIZE"), []
+    for pid in pids():
+        try:
+            rss.append((int(read_text(PROC / str(pid) / "statm", 4096).split()[1]) * page, pid))
+        except (OSError, ValueError, IndexError):
+            continue
+    if not rss:
+        say("processes by RSS: unavailable")
+        return
+    rss.sort(reverse=True)
+    say(f"top {min(10, len(rss))} of {len(rss)} processes by RSS:")
+    for size, pid in rss[:10]:
+        ppid, start = proc_start(pid)
+        say(f"  pid {pid} ppid {ppid} rss {mb(size)} started {iso(start) if start else '?'} "
+            f"{snip(proc_cmd(pid) or '?', 160, end=False)}")
+
+
 # ---------------------------------------------------------------- installed Hermes jobs (N0 step 2 and the old prompts)
 def jobs_in(text: str) -> list:
     try:
@@ -1841,6 +1920,7 @@ SECTIONS = [
     ("data_guard", sec_data_guard, 28, 90),
     ("health", sec_health, 28, 60),
     ("audit", sec_audit, 22, 150),
+    ("box", sec_box, 33, 60),
     ("daemons", sec_daemons, 35, 60),
     ("cron", sec_cron, 16, 60),
     ("git", sec_git, 18, 90),

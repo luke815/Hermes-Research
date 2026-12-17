@@ -13,3 +13,5 @@ ops/catchup_last
 ops/hourly_last_post
 ops/git_quarantine/
 ops/refill_panel_xs_nobar.json
+ops/boot.json
+ops/supervise_last.json
