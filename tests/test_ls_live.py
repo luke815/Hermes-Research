@@ -1,0 +1,807 @@
+"""scripts/ls_live.py (2026-12-17): the long/short book at live prices for the page, and its hourly push.
+
+Every input is a file in a temporary folder and every repository a temporary one: a bare origin that stands for GitHub,
+a clone of it that stands for the box's dashboard checkout, and one where GitHub's other commits are made. No network,
+no daemon, no vendor, no Telegram. The ledger week 2026-12-14 is entered at the close of the 2026-12-15 row
+(2026-12-16 00:00 UTC) and exits at the close of 2026-12-22 (2026-12-23 00:00 UTC).
+
+    python tests/test_ls_live.py --fixtures     writes tests/fixtures/ls_live.json again from the cases below
+"""
+
+import base64
+import contextlib
+import csv
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import ls_live  # noqa: E402
+import recover  # noqa: E402
+import scheduler  # noqa: E402
+
+FIXTURE = ROOT / "tests" / "fixtures" / "ls_live.json"
+FAKE_TOKEN = "ghp_" + "T3stT0kenNotARealOne0123456789abcd"
+BUILT = "2026-12-17T19:08:20Z"  # the board key's file time in the cases: the hosted board of 2026-12-17
+FIELDS = ["week", "side", "symbol", "rs30", "fund_pct", "rel_ret_7d", "abs_ret_7d", "filled_at", "listed_at", "fund_rule"]
+HISTORY = {"train": {"weeks": 38, "spread_mean": -0.0025, "spread_t": -0.217},
+           "validation": {"weeks": 79, "spread_mean": 0.0019, "spread_t": 0.1771},
+           "test": {"weeks": 49, "spread_mean": 0.0168, "spread_t": 0.4499}}
+
+
+def at(stamp):
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+
+
+OPEN = at("2026-12-17T23:10:00Z")
+
+
+def git(repo, *args, check=True):
+    p = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=str(repo), capture_output=True,
+                       text=True, check=check)
+    return p.stdout.strip()
+
+
+class Layout:
+    """The repository's files ls_live reads, under a temporary root."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.paths = {k: str(self.root / os.path.relpath(v, ls_live.ROOT)) for k, v in ls_live.PATHS.items()}
+        for key in ("ledger", "marks", "board", "config", "last"):
+            os.makedirs(os.path.dirname(self.paths[key]), exist_ok=True)
+        os.makedirs(self.paths["panel_xs"], exist_ok=True)
+
+    def panel(self, sym, entry, fund_to="2026-12-16", end="2026-12-16", days=400, entry_date="2026-12-15",
+              funding=True, venue="binance"):
+        """A data/panel_xs file: the entry close on entry_date, 10% under it on the other days, funding to fund_to."""
+        day = datetime.fromisoformat(end).date()
+        rows = [(day - timedelta(days=i)).isoformat() for i in range(days)][::-1]
+        with open(os.path.join(self.paths["panel_xs"], f"{venue}_{sym}USDT.csv"), "w") as fh:
+            fh.write("date,open,close,volume_usd" + (",funding_rate,funding_count" if funding else "") + "\n")
+            for d in rows:
+                close = entry if d == entry_date else entry * 0.9
+                fund = (",0.0001,3" if d <= fund_to else ",,") if funding else ""
+                fh.write(f"{d},{close},{close},20000000{fund}\n")
+
+    def ledger(self, rows):
+        with open(self.paths["ledger"], "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=FIELDS)
+            w.writeheader()
+            for week, side, sym, *listed in rows:
+                w.writerow({"week": week, "side": side, "symbol": sym, "rs30": "0.5", "fund_pct": "",
+                            "listed_at": listed[0] if listed else ""})
+
+    def marks(self, prices, fetched_at):
+        Path(self.paths["marks"]).write_text(json.dumps({"fetched_at": fetched_at, "marks": prices}))
+
+    def board(self, **over):
+        key = {"as_of": "2026-12-16", "universe": 62, "mode": "xs",
+               "longs": [{"symbol": "PIEVERSE"}, {"symbol": "ICNT"}], "shorts": [{"symbol": "ZRO"}, {"symbol": "AKE"}],
+               "excluded": {"longs_crowded": [], "shorts_washed": []},
+               "funding_fresh": {"as_of": "2026-12-16", "universe": 62, "fresh": 0, "stale": 62, "none": 0,
+                                 "newest_stale": "2026-11-17", "unfiltered": {"longs": [], "shorts": []}},
+               "history": {"periods": HISTORY}}
+        key.update(over)
+        Path(self.paths["board"]).write_text(json.dumps(key))
+        stamp = at(BUILT)
+        os.utime(self.paths["board"], (stamp, stamp))
+
+    def build(self, now=OPEN):
+        return ls_live.build(now, self.paths)
+
+
+# ---------------------------------------------------------------- the cases, also the page's fixture
+WEEK = [("2026-12-14", "long", s) for s in ("PIEVERSE", "INIT", "SKYAI", "STRK", "RIVER")] + \
+       [("2026-12-14", "short", s) for s in ("ZRO", "JCT", "EVAA", "WLFI")]
+ENTRIES = {"PIEVERSE": 2.0, "INIT": 0.5, "STRK": 0.12, "ZRO": 3.0, "JCT": 0.004, "EVAA": 1.0, "WLFI": 0.15,
+           "BTC": 90000.0, "RIVER": 9.0, "ICNT": 0.3, "IDOL": 0.05, "VVV": 2.5, "BULLA": 0.07, "AKE": 0.002}
+UNIVERSE = ["AKE", "BULLA", "EVAA", "ICNT", "IDOL", "INIT", "JCT", "PIEVERSE", "RIVER", "STRK", "VVV", "WLFI", "ZRO"]
+
+
+def case_open(lay):
+    """Wednesday night: the week of 2026-12-14 is open. SKYAI has no live mark, ICNT and AKE funding stops in November,
+    VVV has no funding column."""
+    for sym, entry in ENTRIES.items():
+        lay.panel(sym, entry, fund_to="2026-11-17" if sym in ("ICNT", "AKE") else "2026-12-16", funding=sym != "VVV")
+    lay.ledger(WEEK)
+    lay.marks({"PIEVERSE": 2.3, "INIT": 0.47, "STRK": 0.126, "ZRO": 2.85, "JCT": 0.0042, "EVAA": 1.12, "WLFI": 0.141,
+               "BTC": 91800.0, "RIVER": 10.0}, fetched_at=OPEN - 290)
+    lay.board(universe=len(UNIVERSE), universe_names=UNIVERSE)
+
+
+def case_pending(lay):
+    """Tuesday 2026-12-22, after the daily refresh wrote the list of 2026-12-21 and before its entry close; the live
+    daemon stopped two hours ago, so the marks are stale."""
+    for sym, entry in ENTRIES.items():
+        lay.panel(sym, entry, end="2026-12-21", fund_to="2026-12-21")
+    lay.ledger(WEEK + [("2026-12-21", "long", "ICNT", "2026-12-22"), ("2026-12-21", "long", "PIEVERSE", "2026-12-22"),
+                       ("2026-12-21", "short", "AKE", "2026-12-22"), ("2026-12-21", "short", "ZRO", "2026-12-22")])
+    lay.marks({"PIEVERSE": 2.1, "INIT": 0.52, "STRK": 0.11, "ZRO": 3.3, "JCT": 0.0039, "EVAA": 0.95, "WLFI": 0.16,
+               "BTC": 88200.0, "SKYAI": 0.9}, fetched_at=at("2026-12-22T07:00:00Z"))
+    lay.board(as_of="2026-12-21", universe=len(UNIVERSE), universe_names=UNIVERSE,
+              funding_fresh={"as_of": "2026-12-21", "universe": 13, "fresh": 13, "stale": 0, "none": 0,
+                             "newest_stale": None})
+
+
+PENDING_NOW = at("2026-12-22T09:10:00Z")
+
+
+def case_empty(lay):
+    """No week in the ledger and no board key: what the page shows before the first list."""
+    lay.ledger([])
+    lay.marks({"BTC": 91000.0}, fetched_at=OPEN - 60)
+
+
+CASES = {"open": (case_open, OPEN), "pending_and_stale": (case_pending, PENDING_NOW), "empty": (case_empty, OPEN)}
+
+
+def fixtures():
+    out = {}
+    for name, (make, now) in CASES.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            lay = Layout(tmp)
+            make(lay)
+            out[name] = lay.build(now)
+    return {"about": ("Test data for the page: each entry of cases is one whole dashboard/keys/ls_live.json, which the "
+                      "box also pushes as ls_live.json at the dashboard's root. The coins are the ledger's week of "
+                      "2026-12-14 and the history numbers the board's of 2026-12-17; every price, move and funding "
+                      "date is invented. Written by tests/test_ls_live.py --fixtures."),
+            "cases": out}
+
+
+def keys_of(value, prefix=""):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield f"{prefix}{k}"
+            yield from keys_of(v, f"{prefix}{k}.")
+    elif isinstance(value, list):
+        for v in value:
+            yield from keys_of(v, prefix)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.lay = Layout(self.tmp.name)
+
+
+# ---------------------------------------------------------------- the key
+class OpenWeek(Base):
+    def setUp(self):
+        super().setUp()
+        case_open(self.lay)
+        self.key = self.lay.build()
+
+    def row(self, side, sym):
+        return next(r for r in self.key[side] if r["symbol"] == sym)
+
+    def test_the_week_is_the_ledgers_open_week_entered_at_the_tuesday_close(self):
+        week = self.key["week"]
+        self.assertEqual((week["week"], week["status"], week["entry_date"], week["entry_at"], week["exit_date"],
+                          week["exit_at"]), ("2026-12-14", "open", "2026-12-15", "2026-12-16T00:00:00Z", "2026-12-22",
+                                             "2026-12-23T00:00:00Z"))
+        self.assertEqual([r["symbol"] for r in self.key["longs"]], ["PIEVERSE", "INIT", "SKYAI", "STRK"])
+        self.assertEqual([r["symbol"] for r in self.key["shorts"]], ["ZRO", "JCT", "EVAA", "WLFI"])
+        # RIVER was written after the entry close (alt_ls_board.LATE): a record, never a position
+        self.assertEqual([(r["side"], r["symbol"]) for r in week["not_positions"]], [("long", "RIVER")])
+
+    def test_a_longs_result_is_its_move_and_a_shorts_is_the_move_turned(self):
+        pie, zro, evaa = self.row("longs", "PIEVERSE"), self.row("shorts", "ZRO"), self.row("shorts", "EVAA")
+        self.assertEqual((pie["entry"], pie["price"], pie["price_move_pct"], pie["result_pct"]), (2.0, 2.3, 15.0, 15.0))
+        self.assertEqual((zro["price_move_pct"], zro["result_pct"]), (-5.0, 5.0))  # the price fell: the short gained
+        self.assertEqual((evaa["price_move_pct"], evaa["result_pct"]), (12.0, -12.0))
+        self.assertEqual(pie["vs_btc_pct"], 13.0)  # BTC +2.0% over the same time
+        self.assertEqual(self.key["btc"], {"entry": 90000.0, "price": 91800.0, "move_pct": 2.0, "why_unpriced": None})
+
+    def test_sides_are_equal_weight_over_the_priced_names_and_the_spread_adds_up(self):
+        longs, shorts = self.key["sides"]["long"], self.key["sides"]["short"]
+        moves_l = [15.0, -6.0, 5.0]  # PIEVERSE, INIT, STRK; SKYAI has no price
+        moves_s = [-5.0, 5.0, 12.0, -6.0]
+        self.assertEqual((longs["names"], longs["priced"]), (4, 3))
+        self.assertAlmostEqual(longs["avg_price_move_pct"], round(sum(moves_l) / 3, 2))
+        self.assertEqual(longs["avg_result_pct"], longs["avg_price_move_pct"])
+        self.assertAlmostEqual(shorts["avg_price_move_pct"], round(sum(moves_s) / 4, 2))
+        self.assertEqual(shorts["avg_result_pct"], -shorts["avg_price_move_pct"])
+        spread = sum(moves_l) / 3 - sum(moves_s) / 4
+        self.assertAlmostEqual(self.key["spread_pct"], round(spread, 2))
+        # the sum of the two results as shown, so the three figures on the page add up to the cent
+        self.assertEqual(self.key["spread_pct"], round(longs["avg_result_pct"] + shorts["avg_result_pct"], 2))
+        self.assertAlmostEqual(longs["avg_vs_btc_pct"], round(sum(moves_l) / 3 - 2.0, 2))
+
+    def test_a_name_without_a_price_says_why(self):
+        sky = self.row("longs", "SKYAI")
+        self.assertIsNone(sky["price_move_pct"])
+        self.assertIn("no 2026-12-15 close on data/panel_xs", sky["why_unpriced"])  # SKYAI has no panel file here
+        self.assertEqual(self.key["unpriced"], [{"side": "long", "symbol": "SKYAI", "why": sky["why_unpriced"]}])
+
+    def test_the_prices_carry_their_time_and_source(self):
+        self.assertEqual(self.key["prices"], {"as_of": "2026-12-17T23:05:10Z", "source": "data/intraday/marks.json",
+                                              "kind": "Binance mark price", "max_age_min": 20.0, "stale": False,
+                                              "why": None})
+
+    def test_funding_freshness_of_the_boards_universe(self):
+        f = self.key["funding"]
+        self.assertEqual((f["names_from"], f["names"], f["ref_day"]), ("board_universe", 13, "2026-12-16"))
+        self.assertEqual((f["fresh"], f["stale"], f["none"]), (10, 2, 1))
+        self.assertEqual((f["newest"], f["oldest"], f["stale_names"], f["none_names"]),
+                         ("2026-12-16", "2026-11-17", ["AKE", "ICNT"], ["VVV"]))
+        self.assertEqual(f["at_build"], {"as_of": "2026-12-16", "universe": 62, "fresh": 0, "stale": 62, "none": 0,
+                                         "newest_stale": "2026-11-17"})
+        self.assertEqual(self.row("longs", "PIEVERSE")["fund_date"], "2026-12-16")
+
+    def test_the_board_and_when_it_is_rebuilt(self):
+        self.assertEqual(self.key["board"], {"as_of": "2026-12-16", "built_at": BUILT, "universe": 13, "mode": "xs",
+                                             "rebuilt_by": "the daily refresh at 06:35 UTC",
+                                             "next_build_at": "2026-12-18T06:35:00Z"})
+
+    def test_the_next_list_is_mondays_written_on_tuesday_and_entered_at_its_close(self):
+        self.assertEqual(self.key["next_list"], {
+            "week": "2026-12-21", "listed": False, "listed_at": None, "list_day": "2026-12-22",
+            "listed_by": "the daily refresh at 06:35 UTC on 2026-12-22", "late": False,
+            "write_at": "2026-12-22T06:35:00Z", "entry_date": "2026-12-22", "entry_at": "2026-12-23T00:00:00Z",
+            "longs": [], "shorts": []})
+
+    def test_the_rule_failed_its_history_test_and_says_so(self):
+        h = self.key["history_test"]
+        self.assertEqual(h["verdict"], "failed")
+        self.assertEqual([(p["name"], p["spread_pct_week"], p["t"]) for p in h["periods"]],
+                         [("train", -0.25, -0.22), ("validation", 0.19, 0.18), ("test", 1.68, 0.45)])
+        self.assertTrue(h["text"].startswith("This rule failed its history test"))
+        self.assertIn("none is distinguishable from luck", h["text"])
+
+    def test_percent_only_and_no_nan(self):
+        text = ls_live.encode(self.key).decode()
+        self.assertNotIn("NaN", text)
+        self.assertNotIn("Infinity", text)
+        banned = ("size", "usd", "notional", "weight", "nav", "book_value", "dollar")
+        self.assertEqual([k for k in keys_of(self.key) if any(b in k.lower() for b in banned)], [])
+
+
+class Moves(Base):
+    def setUp(self):
+        super().setUp()
+        self.lay.ledger([("2026-12-14", "long", "AAA"), ("2026-12-14", "short", "BBB")])
+        self.lay.panel("AAA", 1.0)
+        self.lay.panel("BBB", 1.0)
+        self.lay.panel("BTC", 100.0)
+        self.lay.board()
+
+    def test_marks_too_old_are_still_shown_with_their_time_and_marked_stale(self):
+        self.lay.marks({"AAA": 1.1, "BBB": 0.9, "BTC": 100.0}, fetched_at=OPEN - 3600)
+        key = self.lay.build()
+        self.assertTrue(key["prices"]["stale"])
+        self.assertEqual(key["prices"]["as_of"], "2026-12-17T22:10:00Z")
+        self.assertEqual(key["spread_pct"], 20.0)
+
+    def test_a_mark_five_times_off_the_entry_is_not_a_move(self):
+        self.lay.marks({"AAA": 1000.0, "BBB": 0.9, "BTC": 100.0}, fetched_at=OPEN - 60)
+        key = self.lay.build()
+        self.assertIn("another contract or a real jump", key["longs"][0]["why_unpriced"])
+        self.assertIsNone(key["spread_pct"])  # no priced long: no spread
+
+    def alerts(self, now, marks):
+        """One run of the Telegram alerts on the same files, its state saved: (lines, state)."""
+        self.lay.marks(marks, fetched_at=now - 60)
+        paths = {**self.lay.paths, "state": self.lay.paths["alerts_state"],
+                 "panel": str(self.lay.root / "data" / "panel.csv"), "risk": str(self.lay.root / "no_risk.json")}
+        lines, state, saved = ls_live.ia.run(now, paths)
+        self.assertIs(saved, True)
+        return lines, state
+
+    def test_a_squeeze_the_alerts_followed_is_in_the_averages_as_in_telegram(self):
+        # the short squeezed over the week: 4.5x on one alerts run, 5.5x on the next. intraday_alerts.book takes a mark
+        # near the last one it took, so Telegram posts it and counts it in the spread; the page must say the same
+        self.alerts(OPEN - 3000, {"AAA": 1.1, "BBB": 4.5, "BTC": 100.0})
+        lines, state = self.alerts(OPEN - 60, {"AAA": 1.1, "BBB": 5.5, "BTC": 100.0})
+        key = self.lay.build()
+        bbb = key["shorts"][0]
+        self.assertIsNone(bbb["why_unpriced"])
+        self.assertEqual((bbb["price_move_pct"], bbb["result_pct"]), (450.0, -450.0))
+        self.assertIn(f"ALERT short BBB {bbb['result_pct']:+.1f}% since entry 2026-12-15", "\n".join(lines))
+        self.assertEqual((key["sides"]["short"]["priced"], key["spread_pct"]), (1, -440.0))
+        self.assertEqual(key["spread_pct"], state["week"]["basket_last"]["spread_pct"])
+        self.assertIn("ALERT basket spread -440.0%", "\n".join(lines))
+
+    def test_without_the_alerts_last_mark_a_five_times_jump_is_still_not_a_move(self):
+        self.alerts(OPEN - 3000, {"AAA": 1.1, "BBB": 4.5, "BTC": 100.0})
+        self.lay.marks({"AAA": 1.1, "BBB": 30.0, "BTC": 100.0}, fetched_at=OPEN - 60)  # far from both: another contract
+        self.assertEqual(self.lay.build()["shorts"][0]["why_unpriced"], "the live mark is more than 5 times off the "
+                         "entry and off the last mark the alerts took: another contract or a real jump")
+        state = json.loads(Path(self.lay.paths["alerts_state"]).read_text())
+        state["week"]["week"] = "2026-12-07"  # the alerts' record of another week says nothing of this one
+        Path(self.lay.paths["alerts_state"]).write_text(json.dumps(state))
+        self.lay.marks({"AAA": 1.1, "BBB": 5.5, "BTC": 100.0}, fetched_at=OPEN - 60)
+        self.assertEqual(self.lay.build()["shorts"][0]["why_unpriced"],
+                         "the live mark is more than 5 times off the entry: another contract or a real jump")
+        Path(self.lay.paths["alerts_state"]).write_text("{not json")
+        self.assertIsNotNone(self.lay.build()["shorts"][0]["why_unpriced"])
+
+    def test_a_names_figures_are_the_ones_telegram_posts_for_the_same_mark(self):
+        # rounded once, to 0.1, as intraday_alerts.pct: a 2-decimal 21.45 printed to 0.1 by the page read 21.4 where
+        # Telegram said +21.5
+        for mark in (1.2145000001, 1.1004999, 0.899499, 1.0, 0.95):
+            self.lay.marks({"AAA": mark, "BBB": mark, "BTC": 100.0}, fetched_at=OPEN - 60)
+            key = self.lay.build()
+            move = (mark / 1.0 - 1) * 100
+            long, short = key["longs"][0], key["shorts"][0]
+            self.assertEqual((f"{long['result_pct']:+.1f}%", f"{short['result_pct']:+.1f}%",
+                              f"{short['price_move_pct']:+.1f}%"),
+                             (ls_live.ia.pct(move), ls_live.ia.pct(0.0 - move), ls_live.ia.pct(move)), mark)
+            self.assertEqual(long["price_move_pct"], round(long["price_move_pct"], 1))
+
+    def test_the_spread_is_the_two_side_results_as_shown(self):
+        # raw: long +18.394, short +4.324, spread 22.718 -> 22.72; the page shows +18.39 and +4.32 beside it
+        self.lay.marks({"AAA": 1.18394, "BBB": 0.95676, "BTC": 100.0}, fetched_at=OPEN - 60)
+        key = self.lay.build()
+        self.assertEqual((key["sides"]["long"]["avg_result_pct"], key["sides"]["short"]["avg_result_pct"],
+                          key["spread_pct"]), (18.39, 4.32, 22.71))
+
+    def test_a_name_missing_from_the_marks(self):
+        self.lay.marks({"BBB": 0.9, "BTC": 100.0}, fetched_at=OPEN - 60)
+        self.assertIn("not a Binance USDT perpetual", self.lay.build()["longs"][0]["why_unpriced"])
+
+    def test_without_marks_json_the_top_100_store_stands_in(self):
+        store = Path(self.lay.paths["store"])
+        store.mkdir(parents=True)
+        (store / "BBBUSDT_PERP.A.csv").write_text(f"t,o,h,l,c,v\n{int(OPEN - 300)},1,1,1,0.8,0\n")
+        (store / "BTCUSDT_PERP.A.csv").write_text(f"t,o,h,l,c,v\n{int(OPEN - 300)},1,1,1,110,0\n")
+        key = self.lay.build()
+        self.assertEqual(key["prices"]["source"], "data/intraday/5m")
+        self.assertIn("not in the top-100 5-minute store", key["longs"][0]["why_unpriced"])
+        self.assertEqual(key["shorts"][0]["result_pct"], 20.0)
+        self.assertEqual(key["btc"]["move_pct"], 10.0)
+
+    def test_no_prices_at_all(self):
+        key = self.lay.build()
+        self.assertEqual(key["prices"]["why"], "no data/intraday/marks.json and no 5-minute store rows")
+        self.assertTrue(all(r["why_unpriced"].startswith("no prices") for r in key["longs"] + key["shorts"]))
+        self.assertEqual(key["btc"]["why_unpriced"], "no live BTC mark")
+
+    def test_a_list_written_after_its_entry_close_says_so(self):
+        self.lay.ledger([("2026-12-14", "long", "AAA", "2026-12-17"), ("2026-12-14", "short", "BBB", "2026-12-15")])
+        self.lay.marks({"AAA": 1.1, "BBB": 0.9, "BTC": 100.0}, fetched_at=OPEN - 60)
+        key = self.lay.build()
+        self.assertEqual((key["longs"][0]["listed_late"], key["shorts"][0]["listed_late"]), ("2026-12-17", None))
+        self.assertEqual(key["week"]["listed_at"], "2026-12-15")
+
+    def test_a_bad_number_never_reaches_the_file(self):
+        self.lay.marks({"AAA": "NaN", "BBB": float("inf"), "BTC": 100.0}, fetched_at=OPEN - 60)
+        key = self.lay.build()
+        self.assertNotIn("NaN", ls_live.encode(key).decode())
+        self.assertTrue(all(r["why_unpriced"].startswith("no live mark") for r in key["longs"] + key["shorts"]))
+        with self.assertRaises(ValueError):
+            ls_live.encode({"x": float("nan")})
+
+
+class Weeks(Base):
+    def test_pending_list_and_stale_marks(self):
+        case_pending(self.lay)
+        key = self.lay.build(PENDING_NOW)
+        self.assertEqual(key["week"]["week"], "2026-12-14")  # still open until 2026-12-23 00:00
+        self.assertTrue(key["prices"]["stale"])
+        nl = key["next_list"]
+        self.assertEqual((nl["week"], nl["listed"], nl["listed_at"], nl["entry_at"], nl["longs"], nl["shorts"]),
+                         ("2026-12-21", True, "2026-12-22", "2026-12-23T00:00:00Z", ["ICNT", "PIEVERSE"],
+                          ["AKE", "ZRO"]))
+
+    def test_after_the_entry_close_the_new_week_is_open_and_the_next_is_a_week_on(self):
+        case_pending(self.lay)
+        key = self.lay.build(at("2026-12-23T01:00:00Z"))
+        self.assertEqual((key["week"]["week"], key["week"]["entry_date"]), ("2026-12-21", "2026-12-22"))
+        self.assertEqual((key["next_list"]["week"], key["next_list"]["list_day"]), ("2026-12-28", "2026-12-29"))
+
+    def test_a_missed_list_is_named_as_none_open_and_as_late(self):
+        # 12-14's entry close has passed with no list: alt_ls_board writes the panel's last Monday whenever the ledger
+        # lacks it, so the next refresh writes 12-14's, a position from its entry close, listed late
+        self.lay.ledger([("2026-12-07", "long", "AAA"), ("2026-12-07", "short", "BBB")])
+        key = self.lay.build(at("2026-12-17T10:00:00Z"))
+        self.assertEqual(key["week"]["status"], "none")
+        nl = key["next_list"]
+        self.assertEqual((nl["week"], nl["listed"], nl["late"], nl["write_at"], nl["entry_date"]),
+                         ("2026-12-14", False, True, "2026-12-18T06:35:00Z", "2026-12-15"))
+        self.assertIn("LATE", "\n".join(ls_live.lines(key)))
+
+    def test_a_tuesday_refresh_that_did_not_write_the_list(self):
+        self.lay.ledger([("2026-12-14", "long", "AAA"), ("2026-12-14", "short", "BBB")])
+
+        def nl(stamp):
+            n = self.lay.build(at(stamp))["next_list"]
+            return n["week"], n["late"], n["write_at"]
+        self.assertEqual(nl("2026-12-22T06:10:00Z"), ("2026-12-21", False, "2026-12-22T06:35:00Z"))  # not due yet
+        self.assertEqual(nl("2026-12-22T09:10:00Z"), ("2026-12-21", True, "2026-12-23T06:35:00Z"))  # due, not written
+        self.assertEqual(nl("2026-12-23T03:10:00Z"), ("2026-12-21", True, "2026-12-23T06:35:00Z"))  # entry close passed
+        key = self.lay.build(at("2026-12-22T09:10:00Z"))
+        self.assertIn("the 2026-12-22 refresh did not write it", key["next_list"]["listed_by"])
+        # the refresh of 12-23 writes it: the week is open from the 12-22 close, each name listed late
+        self.lay.ledger([("2026-12-14", "long", "AAA"), ("2026-12-14", "short", "BBB"),
+                         ("2026-12-21", "long", "AAA", "2026-12-23"), ("2026-12-21", "short", "BBB", "2026-12-23")])
+        key = self.lay.build(at("2026-12-23T08:10:00Z"))
+        self.assertEqual((key["week"]["week"], key["longs"][0]["listed_late"]), ("2026-12-21", "2026-12-23"))
+        self.assertEqual((key["next_list"]["week"], key["next_list"]["late"]), ("2026-12-28", False))
+
+    def test_the_first_hours_of_a_week_before_its_entry_row_is_on_the_panel(self):
+        # Wednesday 00:10: the week of 12-21 is open, and panel_append writes the 12-22 row at about 00:45
+        for sym in ("AAA", "BBB", "BTC"):
+            self.lay.panel(sym, 1.0, end="2026-12-21")
+        self.lay.ledger([("2026-12-21", "long", "AAA"), ("2026-12-21", "short", "BBB")])
+        self.lay.marks({"AAA": 1.0, "BBB": 1.0, "BTC": 1.0}, fetched_at=at("2026-12-23T00:09:00Z"))
+        key = self.lay.build(at("2026-12-23T00:10:00Z"))
+        self.assertEqual(key["week"]["week"], "2026-12-21")
+        self.assertEqual([u["why"] for u in key["unpriced"]], ["the 2026-12-22 close is not on data/panel_xs yet: "
+                                                              "panel_append adds it after 00:00 UTC"] * 2)
+        self.assertEqual(key["btc"]["why_unpriced"], "the 2026-12-22 close for BTC is not on data/panel_xs yet: "
+                                                     "panel_append adds it after 00:00 UTC")
+        key = self.lay.build(at("2026-12-23T08:10:00Z"))  # entry_grace_hours later, as the alerts wait: a fault
+        self.assertEqual([u["why"] for u in key["unpriced"]], ["no 2026-12-22 close on data/panel_xs"] * 2)
+        self.assertEqual(key["btc"]["why_unpriced"], "no 2026-12-22 close for BTC on data/panel_xs")
+
+    def test_on_a_monday_the_next_list_is_that_mondays(self):
+        self.lay.ledger([("2026-12-14", "long", "AAA")])
+        key = self.lay.build(at("2026-12-21T12:00:00Z"))
+        self.assertEqual((key["next_list"]["week"], key["next_list"]["listed"]), ("2026-12-21", False))
+
+    def test_empty_ledger_and_no_board(self):
+        case_empty(self.lay)
+        key = self.lay.build()
+        self.assertEqual(key["week"]["status"], "none")
+        self.assertIsNone(key["board"])
+        self.assertEqual(key["history_test"]["verdict"], "unknown")
+        self.assertEqual(key["funding"]["names_from"], "none")
+        self.assertIn("dashboard/keys/ls_board.json missing or unreadable", key["problems"])
+
+    def test_no_ledger_is_a_problem_not_a_crash(self):
+        key = self.lay.build()
+        self.assertTrue(any("results/ls_ledger.csv unreadable" in p for p in key["problems"]))
+
+
+class Funding(Base):
+    def test_a_board_key_without_the_universe_falls_back_to_its_lists(self):
+        for sym in ("PIEVERSE", "ICNT", "ZRO", "AKE"):
+            self.lay.panel(sym, 1.0, fund_to="2026-11-17" if sym == "AKE" else "2026-12-16")
+        self.lay.board()  # no universe_names: a key from before 2026-12-17's change
+        f, _ = ls_live.funding(json.loads(Path(self.lay.paths["board"]).read_text()),
+                               ls_live.ia.panel_files(self.lay.paths["panel_xs"]))
+        self.assertEqual((f["names_from"], f["names"], f["fresh"], f["stale_names"]),
+                         ("board_lists", 4, 3, ["AKE"]))
+
+    def test_the_last_reading_far_from_the_end_of_the_file_is_found(self):
+        self.lay.panel("OLD", 1.0, fund_to="2025-06-01", days=900)  # 18 months of rows after the last reading
+        self.assertEqual(ls_live.last_dates(os.path.join(self.lay.paths["panel_xs"], "binance_OLDUSDT.csv")),
+                         ("2026-12-16", "2025-06-01"))
+
+    def test_files_without_funding_or_rows(self):
+        self.lay.panel("NOF", 1.0, funding=False)
+        folder = self.lay.paths["panel_xs"]
+        self.assertEqual(ls_live.last_dates(os.path.join(folder, "binance_NOFUSDT.csv")), ("2026-12-16", None))
+        Path(folder, "binance_EMPTYUSDT.csv").write_text("date,close,funding_rate\n")
+        self.assertEqual(ls_live.last_dates(os.path.join(folder, "binance_EMPTYUSDT.csv")), (None, None))
+        self.assertEqual(ls_live.last_dates(os.path.join(folder, "missing.csv")), (None, None))
+
+    def test_the_file_is_the_one_the_board_reads(self):
+        # alt_ls_board.load_xs skips a file with under 365 closes and the next one wins: NEWX's okx file here, whose
+        # funding the hourly job (Binance files only) never fills. One file is taken as it is, without a count
+        self.lay.panel("NEWX", 1.0, days=200, fund_to="2026-12-16", venue="binance")
+        self.lay.panel("NEWX", 1.0, days=420, fund_to="2026-11-17", venue="okx")
+        self.lay.panel("OLDY", 1.0, days=420, fund_to="2026-12-16", venue="binance")
+        self.lay.panel("OLDY", 1.0, days=420, fund_to="2026-11-17", venue="okx")
+        self.lay.panel("ONE", 1.0, days=420, fund_to="2026-12-16")
+        files = ls_live.ia.panel_files(self.lay.paths["panel_xs"])
+        with mock.patch.object(ls_live, "closes", wraps=ls_live.closes) as counted:
+            f, days = ls_live.funding({"universe_names": ["NEWX", "OLDY", "ONE"]}, files)
+        self.assertEqual(days, {"NEWX": "2026-11-17", "OLDY": "2026-12-16", "ONE": "2026-12-16"})
+        self.assertEqual((f["fresh"], f["stale_names"]), (2, ["NEWX"]))
+        self.assertNotIn(files["ONE"][0], [c.args[0] for c in counted.call_args_list])
+        self.assertEqual(ls_live.funding_day(files, "NEWX"), "2026-11-17")
+
+    def test_fresh_is_counted_from_the_panels_newest_close(self):
+        # the board's own rule: at most 3 days before the list's date, which the next build takes from the panel
+        self.lay.panel("A", 1.0, fund_to="2026-12-13")  # 3 days: fresh
+        self.lay.panel("B", 1.0, fund_to="2026-12-12")  # 4 days: stale
+        f, _ = ls_live.funding({"universe_names": ["A", "B"]}, ls_live.ia.panel_files(self.lay.paths["panel_xs"]))
+        self.assertEqual((f["ref_day"], f["fresh"], f["stale"]), ("2026-12-16", 1, 1))
+
+
+class HistoryTest(unittest.TestCase):
+    def test_passed_only_by_the_preregistered_rule(self):
+        good = {"history": {"periods": {"train": {"weeks": 38, "spread_mean": 0.01, "spread_t": 1.0},
+                                        "validation": {"weeks": 79, "spread_mean": 0.02, "spread_t": 2.6},
+                                        "test": {"weeks": 49, "spread_mean": 0.01, "spread_t": 1.1}}}}
+        self.assertEqual(ls_live.history_test(good)["verdict"], "history_passed")  # the 20 live weeks: not judged here
+        self.assertIn("20 live weeks", ls_live.history_test(good)["text"])
+        weak = json.loads(json.dumps(good))
+        weak["history"]["periods"]["validation"]["spread_t"] = 2.4
+        self.assertEqual(ls_live.history_test(weak)["verdict"], "failed")
+        mixed = json.loads(json.dumps(good))
+        mixed["history"]["periods"]["train"]["spread_mean"] = -0.01
+        self.assertEqual(ls_live.history_test(mixed)["verdict"], "failed")
+        self.assertNotIn("luck", ls_live.history_test(good)["text"])  # a t of 2.6 is not 'luck'
+
+
+class Fixture(unittest.TestCase):
+    def test_the_fixture_is_what_the_code_writes(self):
+        self.assertEqual(json.loads(FIXTURE.read_text()), fixtures(),
+                         "tests/fixtures/ls_live.json is out of date: python tests/test_ls_live.py --fixtures")
+
+
+# ---------------------------------------------------------------- writing and pushing
+class Push(unittest.TestCase):
+    """origin.git stands for GitHub's Hermes-Dashboard-1, dash for the box's checkout of it (ROOT/dashboard), hub for
+    where GitHub's other commits come from (a merged pull request, recover's push)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name).resolve()
+        self.base, self.origin, self.hub = base, base / "origin.git", base / "hub"
+        self.box = base / "box"
+        self.dash = self.box / "dashboard"
+        (base / "home").mkdir()
+        env = {"HOME": str(base / "home"), "GIT_CONFIG_NOSYSTEM": "1", "XDG_CONFIG_HOME": str(base / "home"),
+               "HERMES_ROOT": str(self.box), "HERMES_ENV": str(base / ".env")}
+        for p in (mock.patch.dict(os.environ, env), mock.patch.object(recover, "ROOT", self.box),
+                  mock.patch.object(recover, "DASH", self.dash), mock.patch.object(recover, "ENV", base / ".env"),
+                  mock.patch.object(ls_live, "LOCK_WAIT", 1)):
+            p.start()
+            self.addCleanup(p.stop)
+        os.environ.pop("GITHUB_TOKEN", None)  # the test's .env holds the only token (patch.dict restores the rest)
+        (base / ".env").write_text(f"GITHUB_TOKEN={FAKE_TOKEN}\n")
+        git(base, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        git(base, "init", "-q", "-b", "main", str(self.hub))
+        git(self.hub, "remote", "add", "origin", str(self.origin))
+        self.hub_commit({"data.json": '{"generated_at": "x"}\n', "index.html": "<html></html>\n"}, "start")
+        self.box.mkdir()
+        git(base, "clone", "-q", str(self.origin), str(self.dash))
+        self.lay = Layout(self.box)
+        case_open(self.lay)
+
+    def hub_commit(self, files, message="hub"):
+        git(self.hub, "pull", "-q", "--ff-only", "origin", "main", check=False)
+        for name, text in files.items():
+            (self.hub / name).write_text(text)
+        git(self.hub, "add", "-A")
+        git(self.hub, "commit", "-q", "-m", message)
+        git(self.hub, "push", "-q", "origin", "main")
+        return git(self.hub, "rev-parse", "HEAD")
+
+    def tip(self):
+        return git(self.origin, "rev-parse", "main")
+
+    def run_main(self, now=OPEN, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ls_live.main(["--push", *argv], now=now, paths=self.lay.paths)
+        return code, out.getvalue()
+
+    def last(self):
+        return json.loads(Path(self.lay.paths["last"]).read_text())
+
+    def test_the_key_goes_to_github_alone_and_the_checkout_follows(self):
+        before = self.tip()
+        code, out = self.run_main()
+        self.assertEqual(code, 0, out)
+        tip = self.tip()
+        self.assertEqual(git(self.origin, "rev-parse", "main^"), before)
+        self.assertEqual(git(self.origin, "diff-tree", "--no-commit-id", "--name-only", "-r", "main"), "ls_live.json")
+        pushed = git(self.origin, "show", "main:ls_live.json").encode() + b"\n"
+        self.assertEqual(pushed, Path(self.lay.paths["key"]).read_bytes())  # the key's bytes, whole
+        self.assertEqual(json.loads(pushed)["week"]["week"], "2026-12-14")
+        self.assertEqual(git(self.dash, "rev-parse", "HEAD"), tip)  # followed: the box is not 'behind' for it
+        self.assertEqual((self.dash / "ls_live.json").read_bytes(), pushed)
+        self.assertEqual(git(self.dash, "status", "--porcelain", "--untracked-files=no"), "")
+        self.assertIn("push pushed", out.splitlines()[-1])
+        self.assertTrue(out.splitlines()[-1].startswith("SUMMARY ls_live 2026-12-17T23:10:00Z"))
+        self.assertEqual(self.last()["push"]["result"], "pushed")
+
+    def test_nothing_changed_is_no_commit(self):
+        self.assertEqual(self.run_main()[0], 0)
+        tip = self.tip()
+        code, out = self.run_main(OPEN + 120)  # the same marks two minutes later: only generated_at differs
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.tip(), tip)
+        self.assertIn("push unchanged", out)
+        self.lay.marks({"PIEVERSE": 2.4, "BTC": 91800.0}, fetched_at=OPEN + 100)
+        self.assertEqual(self.run_main(OPEN + 180)[0], 0)
+        self.assertNotEqual(self.tip(), tip)  # new prices: a new commit
+
+    def test_main_moved_between_fetch_and_push_is_built_again_on_the_new_tip(self):
+        real, moved = recover.git, []
+
+        def git_(repo, *args, **kw):
+            if args and args[0] == "push" and not moved:
+                moved.append(self.hub_commit({"index.html": "<html>v2</html>\n"}, "a merged pull request"))
+            return real(repo, *args, **kw)
+        with mock.patch.object(recover, "git", side_effect=git_):
+            code, out = self.run_main()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(git(self.origin, "rev-parse", "main^"), moved[0])
+        self.assertEqual(git(self.origin, "diff-tree", "--no-commit-id", "--name-only", "-r", "main"), "ls_live.json")
+        self.assertEqual(git(self.origin, "show", "main:index.html"), "<html>v2</html>")  # GitHub's change kept
+        self.assertIn("GitHub has other changes the checkout lacks: left to recover", out)
+        self.assertNotEqual(git(self.dash, "rev-parse", "HEAD"), self.tip())
+
+    def test_a_refusal_that_is_not_a_moved_main_is_a_failure(self):
+        hook = self.origin / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho 'protected branch: refused' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        before = self.tip()
+        code, out = self.run_main()
+        self.assertEqual(code, 2, out)
+        self.assertEqual(self.tip(), before)
+        self.assertIn("push failed: push refused", out)
+        self.assertIn("protected branch: refused", out)
+        self.assertTrue(Path(self.lay.paths["key"]).exists())  # the key is written whatever the push did
+        self.assertEqual(self.last()["push"]["result"], "failed")
+
+    def test_github_unreachable_is_a_failure_with_the_key_written(self):
+        git(self.dash, "remote", "set-url", "origin", str(self.base / "nowhere.git"))
+        code, out = self.run_main()
+        self.assertEqual(code, 2, out)
+        self.assertIn("push failed: fetch:", out)
+        self.assertEqual(json.loads(Path(self.lay.paths["key"]).read_text())["week"]["week"], "2026-12-14")
+
+    def test_a_recover_at_work_makes_the_slot_skip(self):
+        held = recover.take_lock()  # what a recover holds for its whole run
+        self.assertIsNotNone(held)
+        try:
+            before = self.tip()
+            code, out = self.run_main()
+        finally:
+            held.close()
+        self.assertEqual(code, 75, out)
+        self.assertEqual(self.tip(), before)
+        self.assertIn("push skipped: a recover holds ops/locks/recover.lock", out)
+        self.assertTrue(Path(self.lay.paths["key"]).exists())
+
+    def test_the_hold_is_the_one_recover_and_the_scheduler_wait_out(self):
+        real, seen = recover.git, []
+
+        def git_(repo, *args, **kw):
+            if args and args[0] == "fetch" and not seen:
+                probe = open(self.box / "ops" / "locks" / "recover.lock", "a+")
+                try:
+                    import fcntl
+                    try:
+                        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        free = True
+                    except OSError:
+                        free = False
+                finally:
+                    probe.close()
+                seen.append((free, recover.inbox_holds_lock()))
+            return real(repo, *args, **kw)
+        with mock.patch.object(recover, "git", side_effect=git_):
+            self.assertEqual(self.run_main()[0], 0)
+        # recover.lock taken, and the inbox's marker beside it: recover.take_lock and scheduler.recover_running wait a
+        # minute for that hold instead of giving up a daily refresh
+        self.assertEqual(seen, [(False, True)])
+        after = recover.take_lock()  # and both let go after
+        self.assertIsNotNone(after)
+        after.close()
+
+    def test_the_token_goes_through_the_environment_and_is_never_printed(self):
+        real, calls = subprocess.run, []
+
+        def run(argv, *a, **kw):
+            calls.append((list(argv), kw.get("env") or {}))
+            return real(argv, *a, **kw)
+        with mock.patch.object(subprocess, "run", side_effect=run):
+            code, out = self.run_main()
+        self.assertEqual(code, 0, out)
+        basic = base64.b64encode(f"x-access-token:{FAKE_TOKEN}".encode()).decode()
+        for argv, env in calls:
+            self.assertFalse(any(FAKE_TOKEN in str(a) or basic in str(a) for a in argv), argv)
+        pushes = [env for argv, env in calls if "push" in argv]
+        self.assertTrue(pushes and all(basic in env.get("GIT_CONFIG_VALUE_0", "") for env in pushes))
+        self.assertNotIn(FAKE_TOKEN, out)
+        self.assertNotIn(FAKE_TOKEN, Path(self.lay.paths["last"]).read_text())
+
+    def test_a_box_with_its_own_commits_pushes_only_the_key(self):
+        (self.dash / "data.json").write_text('{"generated_at": "box"}\n')
+        git(self.dash, "commit", "-q", "-am", "recover: data not pushed yet")
+        own = git(self.dash, "rev-parse", "HEAD")
+        code, out = self.run_main()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(git(self.origin, "show", "main:data.json"), '{"generated_at": "x"}')
+        self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", own], cwd=self.origin,
+                                           capture_output=True).returncode, 0)  # the box's commit stayed on the box
+        self.assertIn("the checkout has commits GitHub lacks: left to recover", out)
+        self.assertEqual(git(self.dash, "rev-parse", "HEAD"), own)
+
+    def test_a_key_that_cannot_be_built_writes_and_pushes_nothing(self):
+        before = self.tip()
+        with mock.patch.object(ls_live, "build", return_value={"generated_at": "x", "bad": float("nan")}):
+            code, out = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("the key was not built: ValueError", out)
+        self.assertFalse(Path(self.lay.paths["key"]).exists())
+        self.assertEqual(self.tip(), before)
+
+    def test_a_write_cut_short_leaves_the_old_key(self):
+        path = self.lay.paths["key"]
+        ls_live.write_bytes(path, b'{"old": 1}\n')
+        with mock.patch.object(os, "fsync", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                ls_live.write_bytes(path, b'{"new": 1}\n')
+        self.assertEqual(Path(path).read_bytes(), b'{"old": 1}\n')
+        self.assertEqual([p.name for p in Path(path).parent.iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_dry_run_writes_and_pushes_nothing(self):
+        before = self.tip()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ls_live.main(["--dry-run"], now=OPEN, paths=self.lay.paths)
+        self.assertEqual(code, 0)
+        self.assertFalse(Path(self.lay.paths["key"]).exists())
+        self.assertEqual(self.tip(), before)
+        self.assertEqual(json.loads(out.getvalue().rsplit("SUMMARY", 1)[0])["schema"], 1)
+
+    def test_without_push_only_the_key_is_written(self):
+        before = self.tip()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ls_live.main([], now=OPEN, paths=self.lay.paths)
+        self.assertEqual(code, 0)
+        self.assertTrue(Path(self.lay.paths["key"]).exists())
+        self.assertEqual(self.tip(), before)
+        self.assertIn("push not asked", out.getvalue())
+
+
+# ---------------------------------------------------------------- wiring
+class Wiring(unittest.TestCase):
+    def test_the_scheduler_runs_it_hourly_with_push_and_a_skip_counts_as_ran(self):
+        job = next(j for j in scheduler.JOBS if j["name"] == "ls_live")
+        self.assertEqual((job["at"], job["script"], job["args"]), (":10", "scripts/ls_live.py", ["--push"]))
+        self.assertTrue(scheduler.clean(job, {"ok": True, "exit": 75}))
+        self.assertTrue(scheduler.clean(job, {"ok": True, "exit": 0}))
+        self.assertFalse(scheduler.clean(job, {"ok": False, "exit": 2}))
+        # room for the lock wait, the network of one hold and the reads
+        self.assertGreaterEqual(job["timeout"], ls_live.LOCK_WAIT + 40 + 60)
+        self.assertNotIn("done_codes", job)  # a failed push is tried again in the hour
+
+    def test_a_failed_push_reaches_the_health_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = next(j for j in scheduler.JOBS if j["name"] == "ls_live")
+            with mock.patch.object(scheduler, "RESULTS", tmp), mock.patch.object(scheduler, "UNWRITTEN", {}):
+                now = datetime(2026, 12, 17, 22, 10, tzinfo=timezone.utc)
+                scheduler.record(job, now, {"exit": 2, "ok": False,
+                                            "tail": "SUMMARY ls_live ...: push failed: fetch: could not resolve host"})
+                lines = scheduler.failed_jobs(now + timedelta(hours=1))
+        self.assertEqual([scheduler.problem_key(ln) for ln in lines if ln.startswith("ls_live")], ["ls_live: failed"])
+
+    def test_recover_writes_the_key_after_the_board_and_before_the_assembler(self):
+        calls = []
+        with mock.patch.object(recover, "run", side_effect=lambda name, cmd, **kw: calls.append((name, cmd, kw))), \
+                mock.patch.object(recover, "record_panel_end"), \
+                mock.patch.object(recover, "panel_end", return_value="2026-12-16"):
+            recover.refresh()
+        names = [c[0] for c in calls]
+        self.assertEqual(names.index("ls_live"), names.index("ls_board") + 1)
+        self.assertLess(names.index("ls_live"), names.index("assemble"))
+        name, cmd, kw = calls[names.index("ls_live")]
+        self.assertTrue(cmd[-1].endswith("ls_live.py"))  # no --push: the recover holds the lock that one takes
+        self.assertLessEqual(kw["timeout"], 300)
+        self.assertEqual(tuple(kw.get("ok_codes", (0,))), (0,))
+
+    def test_the_box_state_is_ignored_by_git(self):
+        self.assertIn("ops/ls_live_last.json", (ROOT / ".gitignore").read_text().splitlines())
+
+
+if __name__ == "__main__":
+    if "--fixtures" in sys.argv[1:]:
+        FIXTURE.parent.mkdir(parents=True, exist_ok=True)
+        FIXTURE.write_text(json.dumps(fixtures(), indent=1) + "\n")
+        print(f"wrote {FIXTURE.relative_to(ROOT)}")
+    else:
+        unittest.main()

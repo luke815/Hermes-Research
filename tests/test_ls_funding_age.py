@@ -292,6 +292,16 @@ class BoardKey(unittest.TestCase):
         with open(board.KEY) as fh:
             self.assertEqual(json.load(fh)["rule_changes"][0]["first_week"], "2026-12-14")
 
+    def test_the_key_names_its_universe_for_the_page(self):
+        payload, _ = self.run_board()
+        names = payload["universe_names"]
+        self.assertEqual((names, len(names)), (sorted(names), payload["universe"]))
+        # scripts/ls_live.py reads the same funding from the ends of the files, hourly: its count is the board's
+        import ls_live
+        got, _ = ls_live.funding(payload, ls_live.ia.panel_files(self.panel))
+        self.assertEqual((got["names_from"], got["fresh"], got["stale"], got["none"], got["oldest"]),
+                         ("board_universe", 10, 2, 0, "2026-11-18"))
+
     def test_past_weeks_keep_the_old_reading_and_the_cut_is_shown_beside_them(self):
         # owner decision 2026-12-17: from the next week's basket on, past weeks unchanged
         payload, _ = self.run_board()

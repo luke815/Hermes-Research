@@ -552,7 +552,7 @@ class RefreshRunsContractC8(unittest.TestCase):
                 mock.patch.object(recover, "record_panel_end"), \
                 mock.patch.object(recover, "panel_end", return_value="2026-12-09"):
             recover.refresh()
-        self.assertEqual([c[0] for c in calls], ["coinalyze", "laevitas", "panel", "heat", "ledger", "data_json",
+        self.assertEqual([c[0] for c in calls if c[0] != "ls_live"], ["coinalyze", "laevitas", "panel", "heat", "ledger", "data_json",
                                                  "derivatives_key", "heat_stats", "macro", "ls_board", "internals",
                                                  "risk", "desk", "assemble"])
         by = {c[0]: c for c in calls}
