@@ -858,7 +858,7 @@ def refresh() -> None:
     # names have a full 50-day window, as after a panel_xs hole) writes nothing and is a FAIL, the last key stays
     run("internals", script("internals.py"), timeout=300)
     # the whole risk card from one walk of today's panel, so the push below carries it for panel_end; exit 3 is a
-    # card whose parts disagree (RISK-CARD-REFUSED), nothing written. score_r2.py at 06:50 runs the same build again
+    # card whose parts disagree (RISK-CARD-REFUSED), nothing written. score_r2.py at 06:48 runs the same build again
     run("risk", script("build_risk.py"), timeout=600)
     # the paper desk, after the board whose list and history test it shows and before its key goes on the page. 75: it
     # waits for something, or the scheduler's :50 run is at work. 2 and 3 are FAILs: ops/RUNBOOK.md, "The paper desk"
@@ -954,7 +954,7 @@ def research_files(today: str) -> list:
     git repair refuses to reset over a recovery commit GitHub lacks (a test checks this)."""
     # reports/heat_data.json is tracked and only the box can build it (the heat step): committed here, so the box
     # copy never sits dirty and a later merge cannot be refused over it
-    # results/<date>_l10_refresh.json is the record of laevitas_refresh.py (recover's laevitas step and the 05:35
+    # results/<date>_l10_refresh.json is the record of laevitas_refresh.py (recover's laevitas step and the 05:37
     # slot, merged across the day's runs); the N10 notice cites it, so it goes to GitHub with the run's record.
     # commit_research adds an earlier day's left behind (l10_records)
     # results/<date>_regime-daily-digest.json is the 07:30 digest's record: on GitHub it shows an outside check that the
@@ -1030,7 +1030,7 @@ DESK_RECORDS = ("*_ls2_gates.json", "*_ls2_score.json", "desk_targets/*.json")  
 
 def desk_records() -> list:
     """Every day's LS2 gates and score record and every frozen week of the paper desk on the box, as they were written. The
-    study runs at 02:10 and the desk every hour, so a run may well find one of an earlier day, or one written while it
+    study runs at 02:12 and the desk every hour, so a run may well find one of an earlier day, or one written while it
     worked past midnight.
 
     One that was changed since it was written stays on the box and is a FAIL: GitHub's copy is what the runbook puts back,

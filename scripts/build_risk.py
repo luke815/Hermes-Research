@@ -13,7 +13,7 @@ the key is written, and results/<date>_risk_daily.json carries the same card, wr
 write_result.
 
 scripts/recover.py runs it in the daily refresh after ls_board and before assemble, so the morning push carries the
-card for the panel's last day. The scheduler's 06:50 risk_state slot (scripts/score_r2.py) runs the same refresh()
+card for the panel's last day. The scheduler's 06:48 risk_state slot (scripts/score_r2.py) runs the same refresh()
 again as a retry.
 
 Usage: python3 scripts/build_risk.py

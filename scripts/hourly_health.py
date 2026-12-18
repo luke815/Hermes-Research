@@ -211,7 +211,7 @@ def coinalyze_behind(now: datetime) -> str | None:
 def catch_up_reason(check: dict, now: datetime) -> str | None:
     """Why scripts/recover.py --refresh should run now, or None: the panel is older than MAX_AGE or unreadable, a
     REQUIRED column is blank on the last row, or Coinalyze is behind (coinalyze_behind). A source lag is not a
-    reason: laevitas_refresh.py (the 05:35 slot and recover's laevitas step) already extends basis every day, and
+    reason: laevitas_refresh.py (the 05:37 slot and recover's laevitas step) already extends basis every day, and
     when its guard refuses the vendor's rows a catch-up would get the same rows back and only spend the shared
     vendor budget."""
     reasons = []

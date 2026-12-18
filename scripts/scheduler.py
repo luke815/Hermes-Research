@@ -5,20 +5,20 @@ copy exits on the lock. The health check reads heartbeats and the hosted files
 and posts to Telegram when the set of problems changes, plus one daily list.
 
 Jobs, UTC:
-  02:10  the next step of the LS2 study (ls2_run.py --stage auto; exit 75, the long history is not complete, counts as
+  02:12  the next step of the LS2 study (ls2_run.py --stage auto; exit 75, the long history is not complete, counts as
          ran: that is a few seconds a night, and nothing is posted). One attempt a night, of up to 40 minutes: the gates on
          one night, the score on the next, then nothing. The hour's jobs run late on those two nights, the desk included
-  04:10  Binance universe refresh: settled perps retired, new coin perps added (exit 3, a listing that failed or a
+  04:12  Binance universe refresh: settled perps retired, new coin perps added (exit 3, a listing that failed or a
          guard that refused, writes nothing and is tried again like any failure)
   05:30  Coinalyze refresh (refresh_coinalyze.py --deadline 780); exit 75, work
          left, closes the slot: recover's catch-up retries it, not this loop
-  05:35  laevitas refresh; exit 3, a guard refusing the vendor's daily rows, closes
+  05:37  laevitas refresh; exit 3, a guard refusing the vendor's daily rows, closes
          the slot as a failure: the same rows would come back
   05:45  universe re-rank (scripts/universe_rank.py)
   06:30  laevitas realtime snapshot
   06:40  derivatives key from the raw store
   06:45  heat_stats key from the panel (exit 3, panel stale, counts as ran)
-  06:50  risk state and dial (scripts/score_r2.py)
+  06:48  risk state and dial (scripts/score_r2.py)
   06:51  macro pull (exit 2, a source failed but its last file is recent, counts as ran; exit 3, a series is stale, is
          reported and not run again: the pull retries each series itself)
   every hour at :10  the long/short book at live prices on the page (ls_live.py --push: dashboard/keys/ls_live.json,
@@ -36,6 +36,9 @@ Jobs, UTC:
                      not on file yet, counts as ran; exits 2 and 3 close the slot as a failure, and the health check names
                      what stands)
   every hour at :05  health check
+No two jobs share a minute: a daily job is not at an hourly job's minute in an hour it runs, so the loop runs each at
+its own time and none waits for another that was due with it (the daily ones moved for that on 2026-12-18 by two minutes:
+02:10, 04:10, 05:35 and 06:50 were the minutes of ls_live, panel_xs_funding and the desk).
 
 A daily job may start from its minute until 120 minutes later, the same UTC
 day, so one long job ahead of it does not cost it the day. A slot gets at most
@@ -78,25 +81,25 @@ STATUS = os.path.join(ROOT, "ops", "sweep_status")
 # page: the key of the LS2 study, whose failed gates, refused store and waiting score the health check posts whatever the
 # exit was.
 JOBS = [
-    # LS2 (research/outside/LS2_PREREG.md). 02:10: panel_append is through with the day before, the desk had its 00:50 and
-    # 01:50 runs to freeze a Tuesday's list before the one loop is taken for up to 40 minutes, no pull runs, and the 04:10
-    # window and the 05:30 pulls come after it. One attempt: a run that timed out three times would hold the loop for two
-    # hours, and the next night does as well
-    {"name": "ls2_study", "at": "02:10", "script": "scripts/ls2_run.py", "args": ["--stage", "auto"], "timeout": 2400,
+    # LS2 (research/outside/LS2_PREREG.md). 02:12, after ls_live's :10: panel_append is through with the day before, the
+    # desk had its 00:50 and 01:50 runs to freeze a Tuesday's list before the one loop is taken for up to 40 minutes, no
+    # pull runs, and the 04:12 window and the 05:30 pulls come after it. One attempt: a run that timed out three times
+    # would hold the loop for two hours, and the next night does as well
+    {"name": "ls2_study", "at": "02:12", "script": "scripts/ls2_run.py", "args": ["--stage", "auto"], "timeout": 2400,
      "ok_codes": [0, 75], "attempts": 1, "page": "dashboard/keys/ls2.json"},
     # after panel_append's day (done about 00:45), so yesterday's zero-volume bars are there to confirm a settled name
-    {"name": "universe_refresh", "at": "04:10", "script": "scripts/universe_refresh.py",
+    {"name": "universe_refresh", "at": "04:12", "script": "scripts/universe_refresh.py",
      "notices": "ops/universe_relisted.json"},
     {"name": "daily_refresh", "at": "05:30", "script": "scripts/refresh_coinalyze.py",
      "args": ["--deadline", "780"], "timeout": 900, "done_codes": [75]},
     # exit 3: a guard refused the vendor's daily basis, funding or vol rows (backlog N10); the same rows come back, so
     # the slot closes on it, still reported as a failure, as recover records it without a retry
-    {"name": "laevitas_refresh", "at": "05:35", "script": "scripts/laevitas_refresh.py", "done_codes": [3]},
+    {"name": "laevitas_refresh", "at": "05:37", "script": "scripts/laevitas_refresh.py", "done_codes": [3]},
     {"name": "rerank", "at": "05:45", "script": "scripts/universe_rank.py"},
     {"name": "laevitas_snapshot", "at": "06:30", "script": "scripts/laevitas_snapshot.py", "timeout": 2400},
     {"name": "derivatives_key", "at": "06:40", "script": "scripts/build_derivatives_key.py"},
     {"name": "heat_stats", "at": "06:45", "script": "scripts/build_heat_stats.py", "ok_codes": [0, 3]},
-    {"name": "risk_state", "at": "06:50", "script": "scripts/score_r2.py"},
+    {"name": "risk_state", "at": "06:48", "script": "scripts/score_r2.py"},
     {"name": "macro_pull", "at": "06:51", "script": "scripts/macro_pull.py", "timeout": 600, "ok_codes": [0, 2],
      "done_codes": [3]},
     # the open week's baskets at live prices, on the page within the hour (2026-12-17). Hourly: one GitHub Pages build
@@ -161,7 +164,7 @@ def due(job, now):
     """Due at its minute, and still due later if that minute was missed.
 
     An hourly job stays due to the end of its hour. A daily job stays due for
-    its window, so a scheduler that was down at 05:35, or a 40-minute snapshot
+    its window, so a scheduler that was down at 05:37, or a 40-minute snapshot
     ahead of it in the same cycle, pushes the job later instead of to tomorrow.
     The old same-hour rule left 06:45-06:51 jobs one attempt and dropped them
     without a record once an earlier job ran past 07:00. already_ran stops a

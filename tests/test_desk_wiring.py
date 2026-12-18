@@ -37,8 +37,10 @@ import scheduler  # noqa: E402
 from regime_tester import results_io  # noqa: E402
 from test_scheduler_policy import Base, job_named  # noqa: E402
 
+# every job of main and of the live baskets' branch (ls_live, 2026-12-17), in their order
 BEFORE = ["universe_refresh", "daily_refresh", "laevitas_refresh", "rerank", "laevitas_snapshot", "derivatives_key", "heat_stats",
-          "risk_state", "macro_pull", "intraday_backfill", "refill_panel_xs", "panel_xs_funding", "panel_xs_long", "health"]
+          "risk_state", "macro_pull", "ls_live", "intraday_backfill", "refill_panel_xs", "panel_xs_funding", "panel_xs_long",
+          "health"]
 
 
 def git(repo, *args, check=True):
@@ -58,7 +60,7 @@ class TheJobs(unittest.TestCase):
         self.assertEqual([name for name in names if name not in ("ls2_study", "desk")], BEFORE)
         study, desk = job_named("ls2_study"), job_named("desk")
         self.assertEqual([study[k] for k in ("at", "script", "args", "timeout", "ok_codes", "attempts")],
-                         ["02:10", "scripts/ls2_run.py", ["--stage", "auto"], 2400, [0, 75], 1])
+                         ["02:12", "scripts/ls2_run.py", ["--stage", "auto"], 2400, [0, 75], 1])
         self.assertEqual([desk[k] for k in ("at", "script", "timeout", "ok_codes", "done_codes", "standing")],
                          [":50", "scripts/desk_run.py", 900, [0, 75], [2, 3], desk_run.STANDING])
         self.assertEqual(study["page"], ls2_run.KEY)
@@ -66,6 +68,24 @@ class TheJobs(unittest.TestCase):
         for job in (study, desk):
             self.assertTrue((REPO / job["script"]).is_file())
             self.assertIn(f"{job['at']}", scheduler.__doc__)
+
+    def test_no_two_jobs_start_in_the_same_minute(self):
+        # the merge of 2026-12-18 put ls_live at :10, where ls2_study (02:10) and universe_refresh (04:10) started, beside
+        # the desk's :50 (risk_state, 06:50) and panel_xs_funding's :35 (laevitas_refresh, 05:35): each daily job moved two
+        # minutes, so each job runs at its own time and none queues behind another due with it
+        starts = {}
+        for job in scheduler.JOBS:
+            hours = [h for h in range(24) if h not in job.get("not_hours", ())] if scheduler.hourly(job) else \
+                [int(job["at"][:2])]
+            for hour in hours:
+                starts.setdefault(f"{hour:02d}:{job['at'][-2:]}", []).append(job["name"])
+        self.assertEqual({minute: names for minute, names in starts.items() if len(names) > 1}, {})
+        self.assertEqual([job_named(n)["at"] for n in ("ls2_study", "universe_refresh", "laevitas_refresh", "risk_state",
+                                                       "ls_live", "desk")],
+                         ["02:12", "04:12", "05:37", "06:48", ":10", ":50"])
+        slot = '"name": "risk_state", "at": "06:48", "script": "scripts/score_r2.py"'
+        self.assertIn(slot, (REPO / "scripts" / "scheduler.py").read_text())  # what score_r2.py records as its slot
+        self.assertIn(slot, (REPO / "scripts" / "score_r2.py").read_text())
 
     def test_the_long_history_job_is_the_third(self):
         long = job_named("panel_xs_long")
@@ -106,7 +126,7 @@ class TheOneLoop(Base):
             shutil.rmtree(os.path.join(self.root, "results"))
             os.makedirs(os.path.join(self.root, "results"))
             ran = self.week_day("2026-12-22", {"ls2_study": seconds})
-            self.assertEqual(self.starts(ran, "ls2_study"), ["02:10"], name)  # once a night, also when it is killed
+            self.assertEqual(self.starts(ran, "ls2_study"), ["02:12"], name)  # once a night, also when it is killed
             desk = self.starts(ran, "desk")
             self.assertGreaterEqual(len(desk), 22, (name, desk))
             self.assertEqual(desk[:2], ["00:54", "01:54"], name)  # both before the study starts: the board's list is frozen by then
@@ -120,11 +140,16 @@ class TheOneLoop(Base):
 
     def test_the_longest_night_of_all(self):
         """Every hourly job at its own limit as well, so that one round takes more than an hour and most hours have no desk run:
-        the list can still be taken before the study, and hours before its close from 16:00 on."""
+        the list can still be taken before the 06:35 refresh, and hours before its close from 16:00 on.
+
+        Before ls_live's :10 slot came in (2026-12-18) this night also had a desk run before the study (02:20). With its 300
+        seconds in every round no order or minute of the jobs keeps one, for any ls_live timeout from 60 to 300 s (simulated
+        on 2026-12-18): which hours the desk's ten minutes are reached in is the phase of an overloaded loop. What stands
+        behind it is the 06:35 refresh, which runs the board and the desk itself, and the make-do from 16:00."""
         limits = {job["name"]: job.get("timeout", 600) for job in scheduler.JOBS if scheduler.hourly(job)}
         ran = self.week_day("2026-12-22", {**limits, "ls2_study": 2400})
         desk = self.starts(ran, "desk")
-        self.assertTrue([s for s in desk if s < "03:00"] and [s for s in desk if "16:00" <= s <= "20:00"], desk)
+        self.assertTrue([s for s in desk if s < "06:35"] and [s for s in desk if "16:00" <= s < "24:00"], desk)
 
     def test_a_first_day_that_begins_in_the_afternoon(self):
         self.only(job_named("ls2_study"))
@@ -142,7 +167,7 @@ class TheHealthLines(Base):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as handle:
                 json.dump({"schema": 1, **page}, handle)
-        self.now = at(day, "02:10")
+        self.now = at(day, "02:12")
 
         def run(argv, **kwargs):
             return types.SimpleNamespace(returncode=code, stdout=said, stderr="")

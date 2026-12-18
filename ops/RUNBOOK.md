@@ -61,7 +61,7 @@ both pushes succeed.
 - WARN source_lag=col:date on the hourly line: that column is blank on the panel's last day and the date is its last
   value. It is a source that did not reach the panel's last day, not a failure: nothing is filled and heat does not
   use it. It is posted once when it changes. basis_btc and basis_eth come from laevitas_refresh.py (recover's
-  laevitas step and the 05:35 slot), which extends them into data/raw/basis_<asset>_v.json. When its guard refuses
+  laevitas step and the 05:37 slot), which extends them into data/raw/basis_<asset>_v.json. When its guard refuses
   the vendor's rows it writes nothing, prints a line naming the series and the reason, and exits 3: a laevitas FAIL
   that is not retried, because the same rows come back. Report that line to the owner; do not pull by hand. It never
   rewrites a saved day: a line '<stem>: kept the saved row on N overlap days the vendor now reports differently' is a
@@ -312,7 +312,7 @@ stop until the credit returns or the owner pins those jobs to another provider (
 <name> --model <model>`); that is the owner's decision.
 
 ## The Binance universe
-The scheduler runs scripts/universe_refresh.py daily at 04:10 UTC (since 2026-12-17; before, data/universe.csv was
+The scheduler runs scripts/universe_refresh.py daily at 04:12 UTC (since 2026-12-17; before, data/universe.csv was
 frozen at about 2026-11-02). One exchangeInfo call says which USDT perps trade and which settled. A settled name is
 marked delisted with the last day it traded, once data/panel_xs (or Binance's klines) shows no volume after its
 settlement day; a new coin perp is added 7 days after its listing. It never removes a name, and the panel files stay.
@@ -333,7 +333,7 @@ Lines to read:
 - The health check posts `universe_refresh: <SYMBOL> relisted since <date>: <what>` once for each of these that needs the
   owner (ops/universe_relisted.json): a coin that is not live until the owner decides, or any symbol with days of the new
   contract in its old file. Post it unedited and change nothing by hand. The decision goes into DECIDED in
-  scripts/universe_refresh.py through a pull request; the line is cleared after the next 04:10 run.
+  scripts/universe_refresh.py through a pull request; the line is cleared after the next 04:12 run.
 - `ENDS-SOON`: a live name with a settlement date set by the exchange.
 Perps on stocks, indices, FX and commodities are not added; data/binance_listings.csv has every USDT perp with its type,
 listing date and status. The files before a change are in data/universe_history/. Do not run build_universe_csv.py to
@@ -499,11 +499,11 @@ ops/desk.json, through a pull request only:
   not.
 - An epoch never goes back: a lower one than was used is a DESK-CONFIG.
 
-The LS2 study, ls2_study, daily at 02:10 UTC, scripts/ls2_run.py --stage auto, one step a night and one attempt. A step
+The LS2 study, ls2_study, daily at 02:12 UTC, scripts/ls2_run.py --stage auto, one step a night and one attempt. A step
 may take up to 40 minutes; the hour's other jobs then run late and nothing else happens. The gates run the first night
 on which the long history store is complete and passes its check, the score on a later night, once. From then on the
 desk's next list is the verdict's; the book that is open runs to its exit. On a Tuesday the list of the old rule is
-frozen before 02:10 and stays.
+frozen before 02:12 and stays.
 - Exit 75, `SUMMARY ls2 auto <day>: waiting: ...`: the store is not complete. Every night until then, a few seconds, no
   post.
 - `ls2_study: store refused: Data: <reasons>` from the health check: the store is complete and check_panel_long.py

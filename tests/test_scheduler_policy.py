@@ -199,7 +199,7 @@ class Jobs(Base):
         self.assertTrue(scheduler.failed_jobs(at("09:05"))[0].startswith("flaky: "))
 
     def test_a_job_that_is_new_today_has_not_missed_its_window(self):
-        # merged in the afternoon: universe_refresh (04:10) was posted as a failure of a morning it was not here for
+        # merged in the afternoon: universe_refresh (04:12) was posted as a failure of a morning it was not here for
         job = job_named("universe_refresh")
         self.only(job)
         self.fake_exits(0)
