@@ -434,6 +434,38 @@ class BoardKey(unittest.TestCase):
         self.assertFalse(printed.strip().splitlines()[-1].startswith("LEDGER-WAIT"))
         self.assertTrue(week())
 
+    def test_the_page_counts_what_the_board_waits_for(self):
+        # scripts/ls_live.py says on the page what the week's first write waits for (next_list.waits), from the files the
+        # board reads: the same names and counts as its LEDGER-WAIT line, and ready when the board writes the week
+        import ls_live
+        for name in os.listdir(self.panel):  # early on Tuesday 2026-12-15: Monday is the panel's last day
+            frame = pd.read_csv(os.path.join(self.panel, name))
+            frame[frame["date"] <= "2026-12-14"].to_csv(os.path.join(self.panel, name), index=False)
+        funded = [f"N{i:02d}" for i in range(1, 11)]  # N00 and N11 have had none since 2026-11-18
+        kept = {s: self.funding(s, "2026-12-14", np.nan) for s in funded}
+        state = os.path.join(self.tmp.name, "ops", "panel_append_state.json")
+        os.makedirs(os.path.dirname(state))
+        with open(state, "w") as fh:
+            json.dump({"day": "2026-12-14", "done": True}, fh)
+        when = datetime.fromisoformat("2026-12-15T01:50:00+00:00")
+        for filled in (0, 5, 9, 10):
+            for s in funded[:filled]:
+                self.funding(s, "2026-12-14", kept[s])
+            with mock.patch.object(board, "datetime", type("At", (datetime,), {"now": staticmethod(lambda tz=None: when)})):
+                payload, printed = self.run_board()
+            last = printed.strip().splitlines()[-1]
+            waits = ls_live.board_waits(payload["universe_names"],
+                                        ls_live.funding(payload, ls_live.ia.panel_files(self.panel))[1], "2026-12-14",
+                                        ls_live.appended(state), when.timestamp())
+            self.assertEqual((waits["funded"], waits["of"], waits["ready"]),
+                             (filled, 10, not last.startswith("LEDGER-WAIT")), (filled, last))
+            if not waits["ready"]:
+                self.assertIn(f"only {waits['funded']} of {waits['of']} names have their funding of 2026-12-14", last)
+                self.assertEqual(waits["until"], "2026-12-15T16:00:00Z")
+                self.assertIn("from 16:00 UTC on Tue 15 Dec", last)
+        with open(self.ledger) as fh:
+            self.assertTrue([r for r in csv.DictReader(fh) if r["week"] == "2026-12-14"])
+
     def funding(self, symbol, day, value):
         """Set one day's funding_rate in the panel file of symbol; returns what was there."""
         path = os.path.join(self.panel, f"binance_{symbol}USDT.csv")

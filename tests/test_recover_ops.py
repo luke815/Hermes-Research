@@ -609,7 +609,8 @@ class RefreshRunsContractC8(unittest.TestCase):
         self.assertFalse(by["risk"]["ok"])
         self.assertIn("RISK-CARD-REFUSED", by["risk"]["detail"])
         self.assertTrue(by["assemble"]["ok"])
-        self.assertEqual(ran[-4:], ["internals.py", "build_risk.py", "desk_run.py", "--no-push"])
+        # the live baskets after the desk (a list it froze in this refresh is said to be frozen), then the assembler
+        self.assertEqual(ran[-5:], ["internals.py", "build_risk.py", "desk_run.py", "ls_live.py", "--no-push"])
 
     def test_every_daemon_on_changed_code_is_restarted(self):
         # stale_code is procmgr's and means the code changed (tests/test_code_since.py): the supervisor and the

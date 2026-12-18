@@ -199,8 +199,8 @@ change applies from the next run after recover merges it. A key left out takes t
   -10%) is 10 points or more from the P&L last posted for it this week (0 at entry), either way: a new high, a fall
   from a posted high and a round trip all post, and the line gives the P&L last posted. Shorts also give the price
   move. Before the entry close the list is pending and nothing is alerted. LATE rows are not positions. A list written
-  after its entry close (listed_at after the entry row's day: the Tuesday refresh ran late) is alerted, and each line
-  says "listed <day>, after the entry close": its P&L is the model's, from a close the owner could not trade. A new
+  after its entry close (listed_at after the entry row's day: no run wrote it before the Tuesday close) is alerted, and
+  each line says "listed <day>, after the entry close": its P&L is the model's, from a close the owner could not trade. A new
   week starts from zero. While the paper desk holds the same week, each line ends with what the name is there: "1.25% of
   the paper book, costs 0.16%" (the weight at entry, and what the price move alone makes of the book), or "not in the paper
   book". A name only the desk holds is watched too. A coin the two hold on opposite sides posts as the desk has it.
@@ -393,7 +393,8 @@ test the rule failed. Percent only, never a size. It reads files on the box and 
 - The scheduler runs `ls_live.py --push` every hour at :10. It writes dashboard/keys/ls_live.json and pushes the same
   bytes as `ls_live.json` at the dashboard repository's root, alone in its commit, built on GitHub's main (the box's
   dashboard branch and files are not used). The page reads that file. No commit when only the time stamp changed. The
-  daily refresh (06:35) writes the key too, after the board, so the morning's data.json carries it as `ls_live`.
+  daily refresh (06:35) writes the key too, after the board and the paper desk, so the morning's data.json carries it
+  as `ls_live` and says whether the desk froze the list in that refresh.
 - Its push takes the same lock as recover's (recover.lock, with the inbox's marker): a recover at work makes it skip
   the slot (exit 75, `push skipped`); a recover waits up to a minute for it. A push refused because main moved is
   built again on the new tip. The token goes to git through the environment, as for every push here.
@@ -403,17 +404,36 @@ test the rule failed. Percent only, never a size. It reads files on the box and 
   ops/ls_live_last.json (box-local) keeps the last run's outcome.
 - `ls_live: funding of the board's N names ...: F within 3 days of <day>, S older, X none`: S above 0 hours after a
   :35 funding run that wrote, or the same counts day after day, is a funding problem: read the `## data/panel_xs
-  funding` lines above. The board itself changes only at the next daily refresh (`board.next_build_at` in the key), and
-  the open week's list never changes: fresh funding reaches the next list.
+  funding` lines above. The board itself changes only at the next daily refresh, or on the Tuesday of a list not written
+  yet at the paper desk's :50 run (`board.next_build_at` in the key), and the open week's list never changes: fresh
+  funding reaches the next list.
 - `no price: <side> <SYMBOL> (<why>)`: no data/panel_xs close on the entry day, no live mark (not a Binance USDT
   perpetual), or a mark more than 5 times off both the entry and the last mark the Telegram alerts took for the name
   (the alerts' own test, so the page and Telegram count the same names). In the first hours of a week every name and
   BTC say `the <day> close is not on data/panel_xs yet`: normal until panel_append writes that row (about 00:45 UTC);
   only after 8 hours does it read `no <day> close`, a fault. A STALE price time means the live daemon's marks are old:
   `sh scripts/py scripts/recover.py --check`.
-- `ls_live: next list <week> LATE`: the Tuesday refresh did not write the list. The next daily refresh writes it after
-  its entry close and the week is held from that close, each name marked listed late. On the Tuesday itself,
-  `sh scripts/py scripts/recover.py --refresh` before 24:00 UTC writes it in time.
+- `ls_live: next list <week> not written yet, waits for ...`: the board writes Monday's list once panel_append is done
+  with that Monday and 98% of its names have that Monday's funding (its `LEDGER-WAIT` line; `next_list.waits` in the
+  key gives the count), and from 16:00 UTC on the Tuesday with what is on file. While the paper desk takes the board's
+  list, the desk runs the board at :50 each hour of the Tuesday (`WAIT ... LEDGER-WAIT` in "The paper desk"): the list
+  is written at about 02:50, at the 06:35 refresh, or by the 16:50 run at the latest, and the desk freezes it in the
+  same run. Pending, not late, until the Tuesday close (24:00 UTC): nothing to do. With the desk off, stopped or on
+  LS2's list, only the 06:35 refresh runs the board: a list that waits then is written the next morning, after its
+  entry close (the line says so); on the Tuesday, `sh scripts/py scripts/recover.py --refresh` after 16:00 UTC writes
+  it in time.
+- `ls_live: next list <week> LATE`: the Tuesday close passed without the list, as the desk's DESK-LATE and missed week
+  have it. The next daily refresh writes it, the week is held from that close on the page and in Telegram, each name
+  marked listed late, and the paper desk holds nothing that week. Act on the DESK-LATE line before it, as in "The
+  paper desk".
+- `ls_live: paper desk, week <week>: ...` and the next list's line: what the desk holds of the list. Where the two
+  could differ, the ledger (results/ls_ledger.csv) is what this page, the basket and the position alerts count, and the
+  frozen file (results/desk_targets/<week>.json) is the paper book; the desk takes the board's list name for name
+  (`same_list` in the key), leaving out coins it cannot trade, each with its reason. Both enter at the same Tuesday
+  close. A name's entry is its data/panel_xs close, here and in Telegram (or the entry Telegram took first this week,
+  where the panel's changed since); the price the desk booked is shown beside it (`paper.entry`), and is used only when
+  the panel has no close. `PROBLEM the paper desk froze other names ...`, or an entry more than 0.5% off the desk's
+  booked one, should never happen: post the line.
 Never add a dollar amount, a position size or a balance to this key: the dashboard repository is public.
 
 ## The long history store
@@ -454,7 +474,8 @@ entered on paper at Tuesday's close and never changed. Lines and exits:
   `WAIT another desk_run.py is at work`: two runs met, the other one does it. On a Tuesday from about 00:50 until
   Monday's funding is in (panel_xs_funding, about 02:35), `WAIT there is no list for <week>; alt_ls_board.py exit 0:
   LEDGER-WAIT ...` is the board waiting for Monday's bars and funding before it writes its week: from 16:00 UTC it writes
-  it with what is on file.
+  it with what is on file. The page's next list says the same (`ls_live: next list <week> not written yet, waits for
+  ...`): pending until the Tuesday close, late only after it.
 - `FROZEN results/desk_targets/<week>.json: <rule>, N long, N short, N left out`: the list is taken. If it goes on with
   `missing daily bars alone kept N coins off the list`, the panel has holes: the same names are on the page and in the
   file. Until 16:00 UTC a list waits while more than 2% of the coins it could have are lost that way, after it while
@@ -502,8 +523,9 @@ ops/desk.json, through a pull request only:
 The LS2 study, ls2_study, daily at 02:12 UTC, scripts/ls2_run.py --stage auto, one step a night and one attempt. A step
 may take up to 40 minutes; the hour's other jobs then run late and nothing else happens. The gates run the first night
 on which the long history store is complete and passes its check, the score on a later night, once. From then on the
-desk's next list is the verdict's; the book that is open runs to its exit. On a Tuesday the list of the old rule is
-frozen before 02:12 and stays.
+desk's next list is the verdict's; the book that is open runs to its exit. On a Tuesday a list frozen before the score
+is written stays; one not frozen by then is the verdict's (the board's list waits for Monday's funding, often until
+about 02:50, so on a Tuesday night of the score the week is usually the verdict's).
 - Exit 75, `SUMMARY ls2 auto <day>: waiting: ...`: the store is not complete. Every night until then, a few seconds, no
   post.
 - `ls2_study: store refused: Data: <reasons>` from the health check: the store is complete and check_panel_long.py

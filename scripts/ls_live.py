@@ -11,7 +11,20 @@ Inputs, all files already on the box (no vendor call):
            the close of the data/panel_xs row dated W+1 (that bar closes at W+2 00:00 UTC) and held to the close of row
            W+8. Rows in alt_ls_board.LATE are shown as not positions. A row listed after its entry close is a position
            and says so (listed_late).
-  entry    each name's close on row W+1 in data/panel_xs (intraday_alerts.entry_close), and BTC's the same way.
+  entry    each name's close on row W+1 in data/panel_xs (intraday_alerts.entry_close), and BTC's the same way. A name
+           the paper desk holds that has no such close takes the price the desk booked its entry at, as the Telegram
+           alerts take it (intraday_alerts.book), so the two count the same names; and where the alerts took another
+           entry for the name this week (they take it once a week: a close that came or changed later), theirs, from
+           ops/alerts_state.json, so the two count the same moves.
+  desk     the paper desk (scripts/desk_run.py) and the same list: results/desk_targets/<W>.json, the list it froze, and
+           dashboard/keys/desk.json's alerts block, read as intraday_alerts reads it (read_desk, paper_book: not at all
+           when over desk_max_age_days old or with desk_lines off), for the price it booked each coin's entry at.
+           ops/desk.json and dashboard/keys/ls2.json say whether the desk takes the board's list (rule ALT_LS), and so
+           runs the board for it each hour at :50 on a Tuesday until it is written.
+  list     what the board's first write of a Monday's list waits for (alt_ls_board.not_listed_yet, LEDGER-WAIT):
+           ops/panel_append_state.json done with that Monday, and ls_core.READY_SHARE of the names that had funding in
+           the six days before having that Monday's, counted from the funding dates below; from ls_core.MAKE_DO_HOUR UTC
+           on the Tuesday nothing is waited for.
   prices   data/intraday/marks.json, every USDT perpetual's Binance mark, written by the live daemon every 5 minutes;
            without it the top-100 5-minute store (intraday_alerts.read_marks). Marks older than marks_max_age_min
            (ops/alerts.json, 20) are still shown, with their time, and the key says stale. A mark more than
@@ -34,9 +47,23 @@ What it says (percent only, never a size: the dashboard repository is public):
   - the funding behind the board: how many of its names have a reading at most FUND_MAX_AGE_DAYS before the panel's
     newest close (the as_of the next board build will use), the newest and oldest reading, and what the board itself
     saw at its build
-  - when the next list is written and entered (late, when the Tuesday refresh did not write it: the next one does,
-    after its entry close), and the history test: this rule failed it (alt_ls_board's history, judged by
-    research/outside/ALT_LS_PREREG.md's pass rule)
+  - when the next list is written and entered: before its entry close a list not written yet waits (what for, and by
+    which run it is written at the latest); late only once that close has passed without it, as the desk's DESK-LATE
+    and missed week have it: the next daily refresh writes it then, a position from that close, listed late
+  - what the paper desk holds of the list (paper): the list it froze, the names it left out and why, and the price it
+    booked each entry at. Which wins where they could differ:
+      names   the board's ledger, for the baskets here and in Telegram; the desk's frozen file for the paper book. The
+              desk freezes the ledger's rows as first written and neither is rewritten, so the two are one list less
+              the names the desk cannot trade (each named with its reason). A frozen file whose names differ from the
+              ledger's (a ledger put back and written again after the freeze) is a problem here; the ledger's stand.
+      entry   the same close, the Tuesday's (row W+1). Its price: data/panel_xs's close for the figures here and in
+              Telegram (the entry Telegram took, where that differs), as the board fills its week from it; the desk's
+              booked price for the paper book (paper.entry), which stands when the panel changes later. A panel close
+              more than regime_tester.desk.PRICE_GAP off the booked one is a problem here.
+      a list written after its entry close is a position from that close here and in Telegram (listed late); the paper
+              desk holds nothing that week (missed).
+  - the history test: this rule failed it (alt_ls_board's history, judged by research/outside/ALT_LS_PREREG.md's pass
+    rule)
   A name's figures are rounded to 0.1 as intraday_alerts.pct rounds them, so the page and Telegram give the same
   number for the same mark; the side averages and the spread to 0.01, the spread as the sum of the two side results.
 
@@ -51,7 +78,7 @@ is redacted. Afterwards the box's checkout is moved forward to the pushed commit
 research job does not read the box as behind; anything else is left to recover.py.
 
 Usage: sh scripts/py scripts/ls_live.py [--push] [--dry-run]
-  (none)     write dashboard/keys/ls_live.json (recover.py's daily refresh, before the assembler)
+  (none)     write dashboard/keys/ls_live.json (recover.py's daily refresh, after the desk and before the assembler)
   --push     write it and put it on GitHub as ls_live.json
   --dry-run  print the key; write and push nothing
 Last line: SUMMARY ls_live ... Exit 0: written (and pushed or unchanged on GitHub). 75: written; the push was skipped
@@ -78,9 +105,17 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 import intraday_alerts as ia  # noqa: E402  read_ledger, pick_weeks, week_times, entry_close, read_marks: one reading
 from alt_ls_board import FUND_MAX_AGE_DAYS, LATE  # noqa: E402
+from regime_tester.desk import ALT_LS, PRICE_GAP  # noqa: E402
+from regime_tester.ls_core import MAKE_DO_HOUR, READY_SHARE  # noqa: E402  the board's LEDGER-WAIT bounds
+from regime_tester.results_io import payload_sha256  # noqa: E402
 
 PATHS = {
     "ledger": os.path.join(ROOT, "results", "ls_ledger.csv"),
+    "targets": os.path.join(ROOT, "results", "desk_targets"),  # the paper desk's frozen weeks
+    "desk": os.path.join(ROOT, "dashboard", "keys", "desk.json"),
+    "desk_config": os.path.join(ROOT, "ops", "desk.json"),
+    "ls2": os.path.join(ROOT, "dashboard", "keys", "ls2.json"),
+    "append_state": os.path.join(ROOT, "ops", "panel_append_state.json"),
     "panel_xs": os.path.join(ROOT, "data", "panel_xs"),
     "marks": os.path.join(ROOT, "data", "intraday", "marks.json"),
     "store": os.path.join(ROOT, "data", "intraday", "5m"),
@@ -97,6 +132,7 @@ TRACKING = "refs/remotes/origin/main"
 LOCK_WAIT = 60  # seconds to wait for recover.lock: the inbox holds it 40 s at most; a recover holds it for many minutes
 TRIES = 3  # pushes in one hold; each refused one is built again on the tip GitHub moved to
 DAILY_REFRESH = "06:35"  # UTC, ops/cron/regime-daily-refresh.md: recover --refresh, which rebuilds the board
+DESK_MINUTE = 50  # scripts/scheduler.py's desk slot: on a Tuesday the desk runs the board for a list it lacks
 SHOW_STALE = 20  # stale funding names listed by name; the rest are counted
 PERIODS = (("train", "to 2024-06-30"), ("validation", "2024-07-01 to 2025-12-31"), ("test", "2026"))
 LABELS = {
@@ -290,12 +326,78 @@ def monday_of(day):
     return day - timedelta(days=day.weekday())
 
 
-def next_list(weeks, listed, pending, open_w, now):
+def appended(path):
+    """The last day panel_append is done with, as regime_tester.ls_core.appended reads ops/panel_append_state.json, or
+    "" when the state does not say one."""
+    state = read_json(path) or {}
+    day = state.get("day") if state.get("done") is True else ""
+    return day if isinstance(day, str) else ""
+
+
+def board_waits(names, fund_day, week, done, now):
+    """What the board's first write of the list of Monday `week` waits for, as alt_ls_board.not_listed_yet has it (its
+    LEDGER-WAIT line): panel_append done with that Monday (done: appended()), and READY_SHARE of the names that had
+    funding in the six days before having that Monday's; from MAKE_DO_HOUR UTC on the Tuesday nothing is waited for.
+
+    Counted from the files the board reads: names is its universe (its key's universe_names), fund_day each name's last
+    funding date (funding()). A name whose last reading is on that Monday or later has it; one whose last reading is in
+    the six days before lacks it; one with an older reading or none is not counted, as the board leaves out a name
+    without funding in those six days. text is None when nothing is waited for: the next board run writes it."""
+    until = ia.midnight(ia.add_days(week, 1)) + MAKE_DO_HOUR * 3600
+    since = ia.add_days(week, -6)
+    had = [sym for sym in names if (fund_day.get(sym) or "") >= since]
+    got = sum(1 for sym in had if fund_day[sym] >= week)
+    need = next(n for n in range(len(had) + 1) if n / len(had) >= READY_SHARE) if had else 0
+    append_done = bool(done) and done >= week
+    what = []
+    if now < until:
+        if not append_done:
+            what.append(f"panel_append to be done with {week} (ops/panel_append_state.json: {done or 'no day done'})")
+        if got < need:
+            what.append(f"{week}'s funding: {got} of the {len(had)} names have it, {need} needed")
+    return {"day": week, "append_done": append_done, "funded": got, "of": len(had), "needed": need,
+            "until": iso(until), "ready": not what, "text": "waits for " + " and ".join(what) if what else None}
+
+
+def desk_takes(paths, now, cfg):
+    """Whether the paper desk takes the board's list, and so runs the board for a Monday's list it lacks at :50 each
+    hour of the Tuesday (desk_run.freeze, make_list) and freezes it as soon as it is written: ops/desk.json switched on
+    with first_rule ALT_LS and LS2 not scored yet (a verdict gives the desk an LS2 book, never this list; the rule is
+    read as intraday_alerts.list_due reads it), and the desk's key in use (intraday_alerts.read_desk) and not stopped.
+    Otherwise only the daily refresh runs the board."""
+    config, study = read_json(paths["desk_config"]) or {}, read_json(paths["ls2"]) or {}
+    rule = study.get("held_by_desk") if study.get("stage") == "scored" else config.get("first_rule")
+    if config.get("enabled") is not True or rule != ALT_LS:
+        return False
+    try:
+        key, _ = ia.read_desk(paths["desk"], now, cfg)
+    except (AttributeError, TypeError, ValueError):  # a key without its dates is no key in use
+        return False
+    return key is not None and not (key.get("live") or {}).get("stopped")
+
+
+def desk_run_at(after):
+    """Epoch seconds of the desk's first run at or after `after` (its :50 slot)."""
+    at = after - after % 3600 + DESK_MINUTE * 60
+    return at if at >= after else at + 3600
+
+
+def next_list(weeks, listed, pending, open_w, now, waits=None, desk=False):
     """The next list: the pending one (written, not entered yet), else the first Monday whose list is not written and
-    whose week has not ended. A Monday's list is written by the first board build that has its row, the daily refresh
-    of the Tuesday, and entered at that Tuesday's close. A list that refresh did not write is written by a later one
-    (alt_ls_board writes the list of the panel's last Monday whenever the ledger lacks it), after its entry close, and is
-    then a position from that close, listed late: late is true and write_at is the refresh that will write it."""
+    whose week has not ended. It is entered at the close of the Tuesday after that Monday (24:00 UTC).
+
+    Who writes it: the board, at its first run once nothing it waits for is missing (waits, board_waits), and from
+    MAKE_DO_HOUR UTC on the Tuesday with what is on file. With the paper desk taking the list (desk, desk_takes) that is
+    the desk's run at :50 each hour of the Tuesday, or the 06:35 daily refresh if it comes first: about 02:50, at 06:35,
+    or at the 16:50 run at the latest. Without it only the daily refresh runs the board: 06:35 on the Tuesday, and a list
+    that waits then is written by the next one, after its entry close. write_at is the run that writes it at the latest
+    (the next run when nothing is waited for), unless the desk itself waits first (its own WAIT line: the book not
+    marked through Monday, or Monday's bars), which its DESK-LATE line names from 17:00.
+
+    Late only once the Tuesday close has passed without the list, as the desk's DESK-LATE and missed week have it. The
+    next daily refresh writes it then (alt_ls_board writes the panel's last Monday whenever the ledger lacks it, and after
+    MAKE_DO_HOUR waits for nothing), and it is a position from that close, each name listed late; the paper desk freezes
+    nothing after an entry close, so it holds nothing that week."""
     if pending:
         week, done = pending, True
     else:
@@ -308,17 +410,123 @@ def next_list(weeks, listed, pending, open_w, now):
     t = ia.week_times(week)
     names = weeks.get(week, [])
     days = sorted({d for (w, _), d in listed.items() if w == week and ia.DAY.match(d or "")})
-    due = refresh_on(t["entry_date"])
-    write_at = None if done else due if now < due else refresh_after(now)
-    late = write_at is not None and write_at >= t["entry_at"]
-    by = (f"the daily refresh at {DAILY_REFRESH} UTC on {t['entry_date']}" if not late else
-          f"the next daily refresh, at {DAILY_REFRESH} UTC on {iso(write_at)[:10]}, after the entry close: the "
-          f"{t['entry_date']} refresh did not write it")
+    late = not done and now >= t["entry_at"]
+    wait = None if done or late or waits is None else waits(week)
+    tuesday = ia.midnight(t["entry_date"])
+    until = tuesday + MAKE_DO_HOUR * 3600
+    refresh = max(refresh_on(t["entry_date"]), refresh_after(now))  # the first refresh with Monday's row
+    upto = f"from {MAKE_DO_HOUR:02d}:00 UTC on {t['entry_date']} with what is on file"
+    if done:
+        write_at, by = None, f"the board, on {days[0]}" if days else "the board"
+    elif late:
+        write_at = refresh_after(now)
+        by = (f"the next daily refresh, at {DAILY_REFRESH} UTC on {iso(write_at)[:10]}, after the entry close of "
+              f"{t['entry_date']}: no run wrote it before that close")
+    elif desk:
+        ready = wait is None or wait["ready"]
+        write_at = min(desk_run_at(max(now, tuesday)), refresh) if ready else desk_run_at(max(now, until))
+        if write_at < t["entry_at"]:
+            by = (f"the board, at the paper desk's run at :{DESK_MINUTE} each hour on {t['entry_date']} or the daily "
+                  f"refresh at {DAILY_REFRESH} UTC, whichever comes first once nothing is missing, and {upto}: by the "
+                  f"{iso(desk_run_at(max(now, until)))[11:16]} UTC run at the latest")
+        else:  # the desk's last run of the Tuesday (23:50) has passed: the close comes first
+            write_at = refresh_after(now)
+            by = (f"the next daily refresh, at {DAILY_REFRESH} UTC on {iso(write_at)[:10]}, after the entry close of "
+                  f"{t['entry_date']}: the paper desk's last run before it has passed")
+    else:
+        write_at = refresh
+        by = (f"the board, at the daily refresh at {DAILY_REFRESH} UTC on {iso(write_at)[:10]}"
+              + (f", after the entry close of {t['entry_date']}: the paper desk does not take this list, so no run "
+                 "writes it before" if write_at >= t["entry_at"] else
+                 f", if nothing it waits for is missing then (else the next refresh, after the entry close: the paper "
+                 "desk does not take this list, so no run writes it between)"))
     return {"week": week, "listed": done, "listed_at": days[0] if days else None,
-            "list_day": t["entry_date"], "listed_by": by, "late": late,
+            "list_day": t["entry_date"], "writer": "paper_desk" if desk else "daily_refresh",
+            "listed_by": by, "waits": wait, "late": late,
             "write_at": iso(write_at) if write_at is not None else None,
             "entry_date": t["entry_date"], "entry_at": iso(t["entry_at"]),
-            "longs": [s for side, s in names if side == "long"], "shorts": [s for side, s in names if side == "short"]}
+            "longs": [s for side, s in names if side == "long"], "shorts": [s for side, s in names if side == "short"],
+            "paper": None}
+
+
+# ---------------------------------------------------------------- the paper desk and the same list
+def frozen(paths, week):
+    """(the paper desk's frozen targets of Monday `week`, a problem) from results/desk_targets/<week>.json, taken as
+    desk_run.read_targets takes them: a file changed since it was frozen, or frozen from its entry close on, is not
+    used, by the desk either. (None, None) without a file."""
+    path = os.path.join(paths["targets"], f"{week}.json")
+    if not os.path.exists(path):
+        return None, None
+    got = read_json(path)
+    name = f"results/desk_targets/{week}.json"
+    if got is None:
+        return None, f"{name} unreadable"
+    stamp = got.pop("provenance", None) or {}
+    if got.get("week") != week or stamp.get("payload_sha256") != payload_sha256(got):
+        return None, f"{name} was changed after it was frozen: not used, and the paper desk refuses it too"
+    if str(got.get("frozen_at")) >= iso(ia.week_times(week)["entry_at"]):
+        return None, f"{name} was written after its entry close: the paper desk does not use it either"
+    return got, None
+
+
+def paper_list(paths, week, names, entered, desk):
+    """What the paper desk holds of the board's list of Monday `week` (names, [(side, symbol)] as the ledger has them),
+    and the problems found: (block, {'side SYM': (held, why)}, problems). entered: whether its entry close has passed.
+
+    status  frozen      the desk froze a list of that week: the board's (rule ALT_LS: held and left out name by name,
+                        same_list says whether its names are the ledger's) or another rule's (LS2: same_list null)
+            not_frozen  none yet, the entry close to come, and the desk takes the board's list: it freezes it at its
+                        first run after the board writes it
+            missed      none, the entry close passed, and the desk takes the board's list: it holds nothing that week
+            none        none, and the desk does not take the board's list (off, stopped, or holding LS2's)
+            refused     a file the desk does not use either (changed, or frozen from its entry close on)
+            no_file     (the open week, set by build) none, but the desk's key holds names that week: a problem, and each
+                        name says whether the paper book holds it"""
+    got, problem = frozen(paths, week)
+    block = {"week": week, "status": None, "rule": None, "frozen_at": None, "held": None, "left_out": [],
+             "same_list": None, "text": None}
+    if got is None:
+        status = "refused" if problem else "missed" if desk and entered else "not_frozen" if desk else "none"
+        text = {"refused": problem,
+                "missed": "The paper desk froze no list for this week, so it holds nothing this week.",
+                "not_frozen": "Not frozen by the paper desk yet: it freezes the list at its first run after the board "
+                              "writes it.",
+                "none": "The paper desk does not take the board's list (ops/desk.json off or on another rule, its book "
+                        "stopped, or its key not in use), so it freezes none of it."}[status]
+        return {**block, "status": status, "text": text}, {}, [problem] if problem else []
+    rule, problems = got.get("rule"), []
+    held = {f"{p['side']} {p['symbol']}" for p in got.get("positions") or []}
+    left = {f"{d['side']} {d['symbol']}": str(d.get("reason")) for d in got.get("dropped") or []}
+    ours = {f"{side} {sym}" for side, sym in names}
+    per = {}
+    for key in ours:
+        side, sym = key.split(" ", 1)
+        other = f"{'short' if side == 'long' else 'long'} {sym}"
+        why = None if key in held else left.get(key) or (
+            f"the paper book holds it {other.split(' ')[0]}" if other in held else "not in the paper book")
+        per[key] = (key in held, why)
+    same = None
+    if rule == ALT_LS:
+        theirs = held | {key for key in left if (week, *key.split(" ", 1)) not in LATE}
+        same = theirs == ours
+        if not same:
+            problems.append(f"the paper desk froze other names for {week} than results/ls_ledger.csv has: only in the "
+                            f"ledger {sorted(ours - theirs) or 'none'}, only in the frozen list "
+                            f"{sorted(theirs - ours) or 'none'}; the ledger's are shown and counted here and in Telegram, "
+                            "the frozen list is the paper book")
+    longs = sum(1 for key in held if key.startswith("long "))
+    count = {"long": longs, "short": len(held) - longs}
+    if rule == ALT_LS:
+        out = sorted((key for key in ours if not per[key][0]), key=lambda k: (k.split(" ")[0] != "long", k))
+        text = (f"Frozen by the paper desk at {got.get('frozen_at')}: it holds {longs} long and {count['short']} short of "
+                f"this list" + (f", and leaves out {len(out)}, each with its reason." if out else ", all of it."))
+    else:
+        out = []
+        text = (f"The paper desk holds another list this week, frozen at {got.get('frozen_at')} by {rule}: "
+                f"{longs} long and {count['short']} short, on the Desk tab.")
+    return {**block, "status": "frozen", "rule": rule, "frozen_at": got.get("frozen_at"), "held": count,
+            "left_out": [{"side": key.split(" ")[0], "symbol": key.split(" ", 1)[1], "why": per[key][1]} for key in out],
+            "same_list": same, "text": text}, per, problems
 
 
 def late_rows(week):
@@ -357,7 +565,17 @@ def build(now, paths=None):
         out["problems"].append(f"results/ls_ledger.csv unreadable: {type(exc).__name__}")
         return out
     open_w, pending = ia.pick_weeks(weeks, now)
-    out["next_list"] = next_list(weeks, listed, pending, open_w, now)
+    desk, done, universe = desk_takes(paths, now, cfg), appended(paths["append_state"]), board_names(board)[0]
+    nl = out["next_list"] = next_list(weeks, listed, pending, open_w, now,
+                                      lambda week: board_waits(universe, fund_day, week, done, now), desk)
+    nl["paper"], _, said = paper_list(paths, nl["week"], weeks.get(nl["week"], []), nl["late"], desk)
+    out["problems"] += said
+    if out["board"] and nl["writer"] == "paper_desk" and not nl["listed"] and not nl["late"] and \
+            now >= ia.midnight(nl["entry_date"]):
+        # the Tuesday of a list the board has not written: the desk runs it at :50 each hour until it has
+        out["board"].update(rebuilt_by=f"the daily refresh at {DAILY_REFRESH} UTC, and on the Tuesday of a list not "
+                                       f"written yet the paper desk's run at :{DESK_MINUTE} each hour",
+                            next_build_at=iso(min(desk_run_at(now), refresh_after(now))))
     if open_w is None:
         out["week"] = {"week": None, "status": "none", "why": "results/ls_ledger.csv has no week open at this time"}
         return out
@@ -366,7 +584,25 @@ def build(now, paths=None):
     days = sorted({d for (w, _), d in listed.items() if w == open_w and ia.DAY.match(d or "")})
     out["week"] = {"week": open_w, "status": "open", "entry_date": t["entry_date"], "entry_at": iso(t["entry_at"]),
                    "exit_date": t["exit_date"], "exit_at": iso(t["exit_at"]), "listed_at": days[0] if days else None,
-                   "not_positions": late_rows(open_w)}
+                   "not_positions": late_rows(open_w), "paper": None}
+    out["week"]["paper"], per, said = paper_list(paths, open_w, held, True, desk)
+    out["problems"] += said
+    # the paper book as the Telegram alerts read it (intraday_alerts.run: read_desk, paper_book), for the price the desk
+    # booked each coin's entry at: not at all when its key is old or the alerts' desk_lines are off
+    legs = None
+    if cfg["desk_lines"]:
+        try:
+            book = ia.paper_book(ia.read_desk(paths["desk"], now, cfg)[0])
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:  # the alerts guard it the same way
+            book = None
+            out["problems"].append(f"dashboard/keys/desk.json not read: {type(exc).__name__}")
+        legs = book["legs"] if book and book["week"] == open_w else None
+    if legs and out["week"]["paper"]["status"] in ("missed", "none"):
+        out["week"]["paper"].update(
+            status="no_file", text=f"The paper desk's key holds names this week, but its frozen list (results/desk_targets/"
+                                   f"{open_w}.json) is not on file here: each name says whether the paper book holds it.")
+        out["problems"].append(f"dashboard/keys/desk.json holds names in the week of {open_w}, and "
+                               f"results/desk_targets/{open_w}.json is not on file")
     names = [sym for _, sym in held] + ["BTC"]
     prices, at, source = ia.read_marks(now, cfg, paths["marks"], paths["store"], names)
     stale = at is None or now - at > cfg["marks_max_age_min"] * 60
@@ -390,14 +626,30 @@ def build(now, paths=None):
     late = {sym: d for (w, key), d in listed.items() if w == open_w and ia.DAY.match(d or "") and d > t["entry_date"]
             for sym in [key.split(" ", 1)[1]]}
     ratio = cfg["mark_sanity_ratio"]
-    # the alerts' last accepted mark of each name this week: a mark near it is a move, as intraday_alerts.book takes it
-    seen = ia.load_state(paths["alerts_state"]).get("week")
-    seen = seen.get("last") if isinstance(seen, dict) and seen.get("week") == open_w else None
-    seen = seen if isinstance(seen, dict) else {}
+    # the alerts' record of this week: the last accepted mark of each name (a mark near it is a move, as
+    # intraday_alerts.book takes it) and the entry it took, once a week, for each name
+    rec = ia.load_state(paths["alerts_state"]).get("week")
+    rec = rec if isinstance(rec, dict) and rec.get("week") == open_w else {}
+    seen, taken = (rec.get(k) if isinstance(rec.get(k), dict) else {} for k in ("last", "entries"))
     moves = {"long": [], "short": []}
     for side, sym in held:
+        key = f"{side} {sym}"
         entry, mark = ia.entry_close(files.get(sym, []), t["entry_date"]), prices.get(sym)
-        last = seen.get(f"{side} {sym}")
+        booked = legs[key][1] if legs and key in legs else None
+        mine = per.get(key) if legs is None else (key in legs, None if key in legs else per.get(key, (0, None))[1]
+                                                 or "not in the paper book")
+        if entry is not None and booked and abs(entry / booked - 1) > PRICE_GAP:
+            out["problems"].append(f"{key}: data/panel_xs's {t['entry_date']} close {price(entry)} is "
+                                   f"{abs(entry / booked - 1) * 100:.1f}% off the {price(booked)} the paper desk booked: "
+                                   "this page and Telegram count the panel's, the paper book its own")
+        # no panel close: the price the desk booked, as intraday_alerts.book takes it, so the two count the same names.
+        # Telegram keeps the entry it took first for the whole week: that one, where it differs (a panel close that came
+        # or changed later), so the two count the same moves
+        entry, entry_from = (entry, "data/panel_xs") if entry is not None else (booked, "paper desk" if booked else None)
+        kept = ia.number(taken.get(key))
+        if kept is not None and kept > 0 and kept != entry:
+            entry, entry_from = kept, "paper desk" if booked is not None and kept == booked else "data/panel_xs"
+        last = seen.get(key)
         last = ia.number(last.get("mark")) if isinstance(last, dict) else None
         refs = [entry] + ([last] if last is not None and last > 0 else [])
         why = None
@@ -414,11 +666,12 @@ def build(now, paths=None):
                    + ": another contract or a real jump")
         move = None if why else (mark / entry - 1) * 100
         result = None if move is None else (move if side == "long" else 0.0 - move)
-        row = {"symbol": sym, "entry": price(entry), "price": price(mark), "price_move_pct": pct(move, NAME_DIGITS),
-               "result_pct": pct(result, NAME_DIGITS),
+        row = {"symbol": sym, "entry": price(entry), "entry_from": entry_from, "price": price(mark),
+               "price_move_pct": pct(move, NAME_DIGITS), "result_pct": pct(result, NAME_DIGITS),
                "vs_btc_pct": pct(move - btc_move, NAME_DIGITS) if move is not None and btc_move is not None else None,
                "fund_date": fund_day[sym] if sym in fund_day else funding_day(files, sym),
-               "listed_late": late.get(sym), "why_unpriced": why}
+               "listed_late": late.get(sym), "why_unpriced": why,
+               "paper": None if mine is None else {"held": mine[0], "why": mine[1], "entry": price(booked)}}
         out["longs" if side == "long" else "shorts"].append(row)
         if why:
             out["unpriced"].append({"side": side, "symbol": sym, "why": why})
@@ -618,18 +871,27 @@ def lines(key):
                    f"{fmt(sides['short']['avg_price_move_pct'])} (price moves), BTC {fmt((key['btc'] or {}).get('move_pct'))}")
         if key["unpriced"]:
             out.append("ls_live: no price: " + "; ".join(f"{u['side']} {u['symbol']} ({u['why']})" for u in key["unpriced"]))
+        if (week.get("paper") or {}).get("text"):
+            out.append(f"ls_live: paper desk, week {week['week']}: {week['paper']['text']}")
     else:
         out.append(f"ls_live: no open week: {week.get('why') or 'see problems'}")
     out.append(f"ls_live: funding of the board's {f['names']} names ({f['names_from']}): {f['fresh']} within "
                f"{f['max_age_days']} days of {f['ref_day']}, {f['stale']} older, {f['none']} none; newest {f['newest']}, "
                f"oldest {f['oldest']}")
     nl = key.get("next_list") or {}
+    paper = nl.get("paper") or {}
     if nl.get("late"):
-        out.append(f"ls_live: next list {nl['week']} LATE: the {nl['list_day']} refresh did not write it; the next daily "
-                   f"refresh ({nl['write_at']}) writes it after its entry close of {nl['entry_date']} ({nl['entry_at']})")
+        out.append(f"ls_live: next list {nl['week']} LATE: not written by its entry close of {nl['entry_date']} "
+                   f"({nl['entry_at']}); the next daily refresh ({nl['write_at']}) writes it, a position from that close "
+                   "with each name listed late" + ("; the paper desk holds nothing this week"
+                                                     if paper.get("status") == "missed" else ""))
+    elif nl.get("listed"):
+        out.append(f"ls_live: next list {nl['week']} written {nl['listed_at'] or ''}, entered at the close of "
+                   f"{nl['entry_date']} ({nl['entry_at']})" + (f"; {paper['text']}" if paper.get("text") else ""))
     elif nl:
-        out.append(f"ls_live: next list {nl['week']} {'written' if nl['listed'] else 'written by ' + nl['listed_by']}, "
-                   f"entered at the close of {nl['entry_date']} ({nl['entry_at']})")
+        wait = nl.get("waits") or {}
+        out.append(f"ls_live: next list {nl['week']} not written yet, {wait.get('text') or 'nothing it waits for is missing'}"
+                   f"; written by {nl['listed_by']}; entered at the close of {nl['entry_date']} ({nl['entry_at']})")
     out += [f"ls_live: PROBLEM {p}" for p in key.get("problems") or []]
     return out
 

@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import desk_run  # noqa: E402
 import ls_live  # noqa: E402
 import recover  # noqa: E402
 import scheduler  # noqa: E402
@@ -100,6 +101,39 @@ class Layout:
     def build(self, now=OPEN):
         return ls_live.build(now, self.paths)
 
+    def write(self, key, value):
+        os.makedirs(os.path.dirname(self.paths[key]), exist_ok=True)
+        Path(self.paths[key]).write_text(json.dumps(value))
+
+    def desk(self, enabled=True, first_rule="ALT_LS", as_of="2026-12-21", week="2026-12-14", legs=(), stopped=None):
+        """ops/desk.json and the desk's key as desk_run.py writes them: legs [(side, symbol, entry)] in its alerts block."""
+        self.write("desk_config", {"enabled": enabled, "first_rule": first_rule, "epoch": 1})
+        self.write("desk", {"as_of": as_of, "written_at": f"{as_of}T07:00:00Z", "rule": "ALT_LS",
+                            "live": {"stopped": stopped},
+                            "alerts": {"week": week, "legs": [{"symbol": sym, "side": side, "weight_pct": 1.25,
+                                                               "entry": entry} for side, sym, entry in legs]}})
+
+    def appended(self, day, done=True):
+        self.write("append_state", {"day": day, "done": done})
+
+    def frozen(self, week, held, dropped=(), frozen_at=None, rule="ALT_LS", changed=False):
+        """results/desk_targets/<week>.json as regime_tester.desk.freeze writes it, stamped as write_result stamps it.
+        held [(side, symbol)], dropped [(side, symbol, reason)]. changed: edited after the stamp."""
+        entry = (datetime.fromisoformat(week) + timedelta(days=1)).date().isoformat()
+        body = {"schema": 1, "week": week, "entry_date": entry,
+                "exit_date": (datetime.fromisoformat(week) + timedelta(days=8)).date().isoformat(),
+                "frozen_at": frozen_at or f"{entry}T08:50:00Z", "epoch": 1, "rule": rule, "verdict": None, "config": {},
+                "listed": len(held) + len(dropped), "hedge_pct": 0.0,
+                "positions": [{"symbol": sym, "contract": f"{sym}USDT", "side": side, "reason": "listed",
+                               "weight_pct": 1.0, "beta": 1.0, "gamma": 1.0, "s": 1.0} for side, sym in held],
+                "dropped": [{"symbol": sym, "side": side, "reason": why} for side, sym, why in dropped],
+                "lost": [], "tradeable": {f"{sym}USDT": {"beta": 1.0, "adv": 1e8} for _, sym in held}}
+        stamped = {**body, "provenance": {"payload_sha256": ls_live.payload_sha256(body)}}
+        if changed:
+            stamped["positions"] = stamped["positions"][1:]
+        os.makedirs(self.paths["targets"], exist_ok=True)
+        Path(self.paths["targets"], f"{week}.json").write_text(json.dumps(stamped))
+
 
 # ---------------------------------------------------------------- the cases, also the page's fixture
 WEEK = [("2026-12-14", "long", s) for s in ("PIEVERSE", "INIT", "SKYAI", "STRK", "RIVER")] + \
@@ -143,7 +177,37 @@ def case_empty(lay):
     lay.marks({"BTC": 91000.0}, fetched_at=OPEN - 60)
 
 
-CASES = {"open": (case_open, OPEN), "pending_and_stale": (case_pending, PENDING_NOW), "empty": (case_empty, OPEN)}
+def case_waits(lay):
+    """Tuesday 2026-12-22 03:10, the paper desk on: the list of 2026-12-21 is not written yet, as the board waits for
+    Monday's funding (INIT and STRK lack it; ICNT and AKE stopped in November and VVV has none, so not waited for)."""
+    for sym, entry in ENTRIES.items():
+        fund_to = {"INIT": "2026-12-20", "STRK": "2026-12-20", "ICNT": "2026-11-17", "AKE": "2026-11-17"}
+        lay.panel(sym, entry, end="2026-12-21", fund_to=fund_to.get(sym, "2026-12-21"), funding=sym != "VVV")
+    lay.ledger(WEEK)
+    lay.marks({"PIEVERSE": 2.2, "INIT": 0.49, "STRK": 0.125, "ZRO": 2.9, "JCT": 0.0041, "EVAA": 1.05, "WLFI": 0.145,
+               "BTC": 90900.0, "RIVER": 9.5}, fetched_at=WAITS_NOW - 200)
+    lay.board(as_of="2026-12-21", universe=len(UNIVERSE), universe_names=UNIVERSE)
+    lay.appended("2026-12-21")
+    lay.desk()
+
+
+WAITS_NOW = at("2026-12-22T03:10:00Z")
+
+
+def case_frozen(lay):
+    """As pending_and_stale, with the paper desk on: it froze the list of 2026-12-21 at 08:50 without AKE, and holds the
+    open week's names but SKYAI, which has no panel close (RIVER is a LATE row, never a position)."""
+    case_pending(lay)
+    held = [(side, sym) for _, side, sym in WEEK if sym not in ("SKYAI", "RIVER")]
+    lay.frozen("2026-12-14", held, [("long", "RIVER", "added to the list after its entry close"),
+                                    ("long", "SKYAI", "no daily bars on 2026-12-15")], frozen_at="2026-12-15T02:50:00Z")
+    lay.desk(legs=[(side, sym, ENTRIES[sym]) for side, sym in held])
+    lay.frozen("2026-12-21", [("long", "ICNT"), ("long", "PIEVERSE"), ("short", "ZRO")],
+               [("short", "AKE", "no daily bars on 2026-12-21")])
+
+
+CASES = {"open": (case_open, OPEN), "pending_and_stale": (case_pending, PENDING_NOW), "empty": (case_empty, OPEN),
+         "waits_for_funding": (case_waits, WAITS_NOW), "frozen_by_the_desk": (case_frozen, PENDING_NOW)}
 
 
 def fixtures():
@@ -247,11 +311,20 @@ class OpenWeek(Base):
                                              "next_build_at": "2026-12-18T06:35:00Z"})
 
     def test_the_next_list_is_mondays_written_on_tuesday_and_entered_at_its_close(self):
-        self.assertEqual(self.key["next_list"], {
-            "week": "2026-12-21", "listed": False, "listed_at": None, "list_day": "2026-12-22",
-            "listed_by": "the daily refresh at 06:35 UTC on 2026-12-22", "late": False,
-            "write_at": "2026-12-22T06:35:00Z", "entry_date": "2026-12-22", "entry_at": "2026-12-23T00:00:00Z",
-            "longs": [], "shorts": []})
+        nl = self.key["next_list"]
+        self.assertEqual({k: v for k, v in nl.items() if k not in ("listed_by", "waits", "paper")}, {
+            "week": "2026-12-21", "listed": False, "listed_at": None, "list_day": "2026-12-22", "writer": "daily_refresh",
+            "late": False, "write_at": "2026-12-22T06:35:00Z", "entry_date": "2026-12-22",
+            "entry_at": "2026-12-23T00:00:00Z", "longs": [], "shorts": []})
+        # what the board's first write waits for, counted on the funding of the board's names: ICNT and AKE stop in
+        # November and VVV has none, so the board does not wait for them
+        self.assertEqual(nl["waits"], {
+            "day": "2026-12-21", "append_done": False, "funded": 0, "of": 10, "needed": 10,
+            "until": "2026-12-22T16:00:00Z", "ready": False,
+            "text": "waits for panel_append to be done with 2026-12-21 (ops/panel_append_state.json: no day done) and "
+                    "2026-12-21's funding: 0 of the 10 names have it, 10 needed"})
+        self.assertEqual((nl["paper"]["week"], nl["paper"]["status"]), ("2026-12-21", "none"))
+        self.assertEqual((self.key["week"]["paper"]["status"], self.key["longs"][0]["paper"]), ("none", None))
 
     def test_the_rule_failed_its_history_test_and_says_so(self):
         h = self.key["history_test"]
@@ -262,11 +335,12 @@ class OpenWeek(Base):
         self.assertIn("none is distinguishable from luck", h["text"])
 
     def test_percent_only_and_no_nan(self):
-        text = ls_live.encode(self.key).decode()
-        self.assertNotIn("NaN", text)
-        self.assertNotIn("Infinity", text)
-        banned = ("size", "usd", "notional", "weight", "nav", "book_value", "dollar")
-        self.assertEqual([k for k in keys_of(self.key) if any(b in k.lower() for b in banned)], [])
+        for name, key in [("open", self.key)] + list(fixtures()["cases"].items()):  # the paper desk's cases too
+            text = ls_live.encode(key).decode()
+            self.assertNotIn("NaN", text)
+            self.assertNotIn("Infinity", text)
+            banned = ("size", "usd", "notional", "weight", "nav", "book_value", "dollar")
+            self.assertEqual([k for k in keys_of(key) if any(b in k.lower() for b in banned)], [], name)
 
 
 class Moves(Base):
@@ -413,17 +487,25 @@ class Weeks(Base):
                          ("2026-12-14", False, True, "2026-12-18T06:35:00Z", "2026-12-15"))
         self.assertIn("LATE", "\n".join(ls_live.lines(key)))
 
-    def test_a_tuesday_refresh_that_did_not_write_the_list(self):
+    def test_without_the_desk_a_list_the_tuesday_refresh_did_not_write_is_pending_until_the_close(self):
+        # the paper desk off: only the daily refresh runs the board. A list its 06:35 run held back (LEDGER-WAIT) is
+        # written by the next one, after the entry close; pending until that close, late from it, as DESK-LATE has it
         self.lay.ledger([("2026-12-14", "long", "AAA"), ("2026-12-14", "short", "BBB")])
 
         def nl(stamp):
             n = self.lay.build(at(stamp))["next_list"]
-            return n["week"], n["late"], n["write_at"]
-        self.assertEqual(nl("2026-12-22T06:10:00Z"), ("2026-12-21", False, "2026-12-22T06:35:00Z"))  # not due yet
-        self.assertEqual(nl("2026-12-22T09:10:00Z"), ("2026-12-21", True, "2026-12-23T06:35:00Z"))  # due, not written
-        self.assertEqual(nl("2026-12-23T03:10:00Z"), ("2026-12-21", True, "2026-12-23T06:35:00Z"))  # entry close passed
+            return n["week"], n["writer"], n["late"], n["write_at"]
+        self.assertEqual(nl("2026-12-22T06:10:00Z"), ("2026-12-21", "daily_refresh", False, "2026-12-22T06:35:00Z"))
+        self.assertEqual(nl("2026-12-22T09:10:00Z"), ("2026-12-21", "daily_refresh", False, "2026-12-23T06:35:00Z"))
+        self.assertEqual(nl("2026-12-22T23:59:59Z"), ("2026-12-21", "daily_refresh", False, "2026-12-23T06:35:00Z"))
+        self.assertEqual(nl("2026-12-23T00:00:00Z"), ("2026-12-21", "daily_refresh", True, "2026-12-23T06:35:00Z"))
+        self.assertEqual(nl("2026-12-23T03:10:00Z"), ("2026-12-21", "daily_refresh", True, "2026-12-23T06:35:00Z"))
         key = self.lay.build(at("2026-12-22T09:10:00Z"))
-        self.assertIn("the 2026-12-22 refresh did not write it", key["next_list"]["listed_by"])
+        self.assertIn("after the entry close of 2026-12-22: the paper desk does not take this list",
+                      key["next_list"]["listed_by"])
+        said = "\n".join(ls_live.lines(key))
+        self.assertIn("ls_live: next list 2026-12-21 not written yet, waits for", said)
+        self.assertNotIn("LATE", said)
         # the refresh of 12-23 writes it: the week is open from the 12-22 close, each name listed late
         self.lay.ledger([("2026-12-14", "long", "AAA"), ("2026-12-14", "short", "BBB"),
                          ("2026-12-21", "long", "AAA", "2026-12-23"), ("2026-12-21", "short", "BBB", "2026-12-23")])
@@ -464,6 +546,255 @@ class Weeks(Base):
     def test_no_ledger_is_a_problem_not_a_crash(self):
         key = self.lay.build()
         self.assertTrue(any("results/ls_ledger.csv unreadable" in p for p in key["problems"]))
+
+
+class ListTimes(Base):
+    """When the next list is written, as the board's LEDGER-WAIT (alt_ls_board.not_listed_yet) and the desk's freeze
+    have it: pending until the Tuesday close, late only from it (desk_run's DESK-LATE and missed week)."""
+
+    def setUp(self):
+        super().setUp()
+        case_waits(self.lay)
+
+    def nl(self, stamp):
+        return self.lay.build(at(stamp))["next_list"]
+
+    def test_before_the_close_a_list_not_written_waits_for_mondays_funding_and_is_not_late(self):
+        nl = self.nl("2026-12-22T03:10:00Z")
+        self.assertEqual((nl["week"], nl["listed"], nl["late"], nl["writer"], nl["write_at"]),
+                         ("2026-12-21", False, False, "paper_desk", "2026-12-22T16:50:00Z"))
+        # 13 names: ICNT and AKE have had no funding in the six days before, VVV none at all; INIT and STRK lack Monday's
+        self.assertEqual(nl["waits"], {"day": "2026-12-21", "append_done": True, "funded": 8, "of": 10, "needed": 10,
+                                       "until": "2026-12-22T16:00:00Z", "ready": False,
+                                       "text": "waits for 2026-12-21's funding: 8 of the 10 names have it, 10 needed"})
+        self.assertIn("from 16:00 UTC on 2026-12-22 with what is on file: by the 16:50 UTC run at the latest",
+                      nl["listed_by"])
+        self.assertEqual(nl["paper"]["status"], "not_frozen")
+        key = self.lay.build(at("2026-12-22T03:10:00Z"))
+        self.assertEqual(key["board"]["next_build_at"], "2026-12-22T03:50:00Z")  # the desk runs the board each hour
+        self.assertEqual(self.lay.build(at("2026-12-21T12:00:00Z"))["board"]["next_build_at"], "2026-12-22T06:35:00Z")
+        said = ls_live.lines(key)
+        self.assertIn("ls_live: next list 2026-12-21 not written yet, waits for 2026-12-21's funding: 8 of the 10 names "
+                      "have it, 10 needed; written by the board, at the paper desk's run at :50 each hour on 2026-12-22 "
+                      "or the daily refresh at 06:35 UTC, whichever comes first once nothing is missing, and from 16:00 "
+                      "UTC on 2026-12-22 with what is on file: by the 16:50 UTC run at the latest; entered at the close "
+                      "of 2026-12-22 (2026-12-23T00:00:00Z)", said)
+        self.assertFalse([line for line in said if "LATE" in line])
+        self.lay.appended("2026-12-20")  # the append still at work on Monday: waited for as well
+        self.assertEqual(self.nl("2026-12-22T00:40:00Z")["waits"]["text"],
+                         "waits for panel_append to be done with 2026-12-21 (ops/panel_append_state.json: 2026-12-20) "
+                         "and 2026-12-21's funding: 8 of the 10 names have it, 10 needed")
+
+    def test_once_nothing_is_missing_the_next_run_writes_it(self):
+        for sym in ("INIT", "STRK"):
+            self.lay.panel(sym, ENTRIES[sym], end="2026-12-21", fund_to="2026-12-21")
+        for stamp, write_at in (("2026-12-22T03:10:00Z", "2026-12-22T03:50:00Z"),  # the desk's next run
+                                ("2026-12-22T05:55:00Z", "2026-12-22T06:35:00Z")):  # the daily refresh comes first
+            nl = self.nl(stamp)
+            self.assertEqual((nl["waits"]["ready"], nl["waits"]["funded"], nl["waits"]["text"], nl["write_at"],
+                              nl["late"]), (True, 10, None, write_at, False), stamp)
+        with mock.patch.object(ls_live, "board_waits", return_value={"ready": True}):  # never before Monday's row
+            self.assertEqual(self.nl("2026-12-17T12:00:00Z")["write_at"], "2026-12-22T00:50:00Z")
+        for sym in ("INIT", "STRK"):
+            self.lay.panel(sym, ENTRIES[sym], end="2026-12-21", fund_to="2026-12-20")
+        nl = self.nl("2026-12-22T16:10:00Z")  # from 16:00 nothing is waited for: the board makes do
+        self.assertEqual((nl["waits"]["ready"], nl["waits"]["funded"], nl["write_at"]), (True, 8, "2026-12-22T16:50:00Z"))
+        nl = self.nl("2026-12-22T23:55:00Z")  # the desk's last run of the Tuesday has passed: the close comes first
+        self.assertEqual((nl["late"], nl["write_at"]), (False, "2026-12-23T06:35:00Z"))
+        self.assertIn("after the entry close of 2026-12-22: the paper desk's last run before it has passed",
+                      nl["listed_by"])
+
+    def test_late_only_once_the_tuesday_close_passed_without_a_list(self):
+        for stamp, late in (("2026-12-22T23:59:59Z", False), ("2026-12-23T00:00:00Z", True),
+                            ("2026-12-23T05:10:00Z", True)):
+            self.assertEqual(self.nl(stamp)["late"], late, stamp)
+        key = self.lay.build(at("2026-12-23T05:10:00Z"))
+        nl = key["next_list"]
+        self.assertEqual((nl["week"], nl["write_at"], nl["waits"], nl["paper"]["status"]),
+                         ("2026-12-21", "2026-12-23T06:35:00Z", None, "missed"))
+        self.assertIn("ls_live: next list 2026-12-21 LATE: not written by its entry close of 2026-12-22 "
+                      "(2026-12-23T00:00:00Z); the next daily refresh (2026-12-23T06:35:00Z) writes it, a position from "
+                      "that close with each name listed late; the paper desk holds nothing this week", ls_live.lines(key))
+        # the close is the desk's own: from it on desk_run.py freezes nothing for the week, and reads a file frozen
+        # from it on as not used
+        for week in ("2026-12-21", "2026-12-28", "2027-01-04"):
+            self.assertEqual(ls_live.iso(ls_live.ia.week_times(week)["entry_at"]),
+                             f"{desk_run.dk.deadline(week):%Y-%m-%dT%H:%M:%SZ}")
+
+    def test_the_desk_takes_the_boards_list_only_when_it_runs_the_board_for_it(self):
+        now = at("2026-12-22T03:10:00Z")
+        cfg = ls_live.ia.load_config(self.lay.paths["config"])[0]
+
+        def takes():
+            return ls_live.desk_takes(self.lay.paths, now, cfg)
+        self.assertTrue(takes())
+        for change in ({"enabled": False}, {"first_rule": "LS2"}, {"as_of": "2026-12-19"}, {"stopped": "2026-12-20"}):
+            self.lay.desk(**change)
+            self.assertFalse(takes(), change)
+            self.assertEqual(self.nl("2026-12-22T03:10:00Z")["writer"], "daily_refresh", change)
+        self.lay.desk()
+        for study, taken in (({"stage": "scored", "held_by_desk": "LS2"}, False),
+                             ({"stage": "scored", "held_by_desk": None}, False),
+                             ({"stage": "scored", "held_by_desk": "ALT_LS"}, True),
+                             ({"stage": "gates_passed", "held_by_desk": None}, True)):
+            self.lay.write("ls2", study)
+            self.assertEqual(takes(), taken, study)
+            config = json.loads(Path(self.lay.paths["desk_config"]).read_text())  # the rule as the alerts read it
+            self.assertEqual(taken, ls_live.ia.list_due(config, study) and (
+                study.get("held_by_desk") if study["stage"] == "scored" else config["first_rule"]) == "ALT_LS")
+        Path(self.lay.paths["desk"]).write_text(json.dumps({"rule": "ALT_LS"}))  # a key without its dates
+        self.assertFalse(takes())
+        os.remove(self.lay.paths["desk"])
+        self.assertFalse(takes())
+        self.lay.desk()
+        os.remove(self.lay.paths["desk_config"])
+        self.assertFalse(takes())
+
+    def test_the_append_state_is_read_as_ls_core_reads_it(self):
+        for state in ({"day": "2026-12-21", "done": True}, {"day": "2026-12-21", "done": False}, {"day": 5, "done": True},
+                      {}, None):
+            if state is None:
+                os.remove(self.lay.paths["append_state"])
+            else:
+                self.lay.write("append_state", state)
+            with mock.patch.object(desk_run.ls, "ROOT", str(self.lay.root), create=True):
+                want = desk_run.ls.appended(str(self.lay.root))
+            self.assertEqual(ls_live.appended(self.lay.paths["append_state"]), want if isinstance(want, str) else "",
+                             state)
+
+
+class PaperDesk(Base):
+    """What the paper desk holds of the list, and which wins where the two could differ."""
+
+    def setUp(self):
+        super().setUp()
+        case_pending(self.lay)  # Tuesday 09:10: the list of 2026-12-21 is written
+        self.lay.desk()
+
+    def test_a_frozen_list_is_the_ledgers_less_what_the_desk_cannot_trade(self):
+        self.lay.frozen("2026-12-21", [("long", "ICNT"), ("long", "PIEVERSE"), ("short", "ZRO")],
+                        [("short", "AKE", "no daily bars on 2026-12-21")])
+        key = self.lay.build(PENDING_NOW)
+        self.assertEqual(key["next_list"]["paper"], {
+            "week": "2026-12-21", "status": "frozen", "rule": "ALT_LS", "frozen_at": "2026-12-22T08:50:00Z",
+            "held": {"long": 2, "short": 1}, "same_list": True,
+            "left_out": [{"side": "short", "symbol": "AKE", "why": "no daily bars on 2026-12-21"}],
+            "text": "Frozen by the paper desk at 2026-12-22T08:50:00Z: it holds 2 long and 1 short of this list, and "
+                    "leaves out 1, each with its reason."})
+        self.assertFalse([p for p in key["problems"] if "paper desk" in p or "desk_targets" in p])
+        frozen = json.loads(Path(self.lay.paths["targets"], "2026-12-21.json").read_text())
+        self.assertEqual(frozen["entry_date"], key["next_list"]["entry_date"])  # one entry close
+        self.assertIn("ls_live: next list 2026-12-21 written 2026-12-22, entered at the close of 2026-12-22 "
+                      "(2026-12-23T00:00:00Z); Frozen by the paper desk at 2026-12-22T08:50:00Z: it holds 2 long and 1 "
+                      "short of this list, and leaves out 1, each with its reason.", ls_live.lines(key))
+
+    def test_a_frozen_list_of_other_names_is_a_problem_and_the_ledger_stands(self):
+        self.lay.frozen("2026-12-21", [("long", "ICNT"), ("long", "STRK"), ("short", "ZRO")],
+                        [("short", "AKE", "no daily bars on 2026-12-21")])
+        key = self.lay.build(PENDING_NOW)
+        paper = key["next_list"]["paper"]
+        self.assertIs(paper["same_list"], False)
+        self.assertEqual(paper["left_out"], [{"side": "long", "symbol": "PIEVERSE", "why": "not in the paper book"},
+                                             {"side": "short", "symbol": "AKE", "why": "no daily bars on 2026-12-21"}])
+        self.assertIn("the paper desk froze other names for 2026-12-21 than results/ls_ledger.csv has: only in the ledger "
+                      "['long PIEVERSE'], only in the frozen list ['long STRK']; the ledger's are shown and counted here "
+                      "and in Telegram, the frozen list is the paper book", key["problems"])
+        self.assertEqual((key["next_list"]["longs"], key["next_list"]["shorts"]), (["ICNT", "PIEVERSE"], ["AKE", "ZRO"]))
+        # another rule's list (LS2 after its verdict) is no mismatch: it is another book
+        self.lay.frozen("2026-12-21", [("long", "STRK"), ("short", "JCT")], rule="LS2")
+        key = self.lay.build(PENDING_NOW)
+        self.assertEqual((key["next_list"]["paper"]["rule"], key["next_list"]["paper"]["same_list"]), ("LS2", None))
+        self.assertFalse([p for p in key["problems"] if "froze other names" in p])
+
+    def test_a_late_row_the_desk_leaves_out_is_not_a_mismatch(self):
+        # alt_ls_board.LATE keeps RIVER in the week of 2026-12-14 as a record: never a position here, and the desk drops
+        # it as added after the entry close
+        case_open(self.lay)
+        held = [(side, sym) for _, side, sym in WEEK if sym not in ("RIVER", "SKYAI")]
+        self.lay.frozen("2026-12-14", held, [("long", "RIVER", "added to the list after its entry close"),
+                                             ("long", "SKYAI", "no daily bars on 2026-12-14")])
+        key = self.lay.build()
+        paper = key["week"]["paper"]
+        self.assertEqual((paper["status"], paper["same_list"], paper["held"]), ("frozen", True, {"long": 3, "short": 4}))
+        self.assertEqual(paper["left_out"], [{"side": "long", "symbol": "SKYAI", "why": "no daily bars on 2026-12-14"}])
+        skyai = next(r for r in key["longs"] if r["symbol"] == "SKYAI")
+        self.assertEqual(skyai["paper"], {"held": False, "why": "no daily bars on 2026-12-14", "entry": None})
+        # the desk's key holding the week without its frozen file should never be: said, and no "holds nothing"
+        self.lay.desk(as_of="2026-12-16", week="2026-12-14", legs=[("long", "PIEVERSE", 2.0)])
+        os.remove(Path(self.lay.paths["targets"], "2026-12-14.json"))
+        key = self.lay.build()
+        self.assertEqual(key["week"]["paper"]["status"], "no_file")
+        self.assertIn("dashboard/keys/desk.json holds names in the week of 2026-12-14, and "
+                      "results/desk_targets/2026-12-14.json is not on file", key["problems"])
+        self.assertEqual([r["paper"]["held"] for r in key["longs"][:2]], [True, False])
+
+    def test_a_file_the_desk_refuses_is_refused_here_too(self):
+        root = str(self.lay.root)
+        for name, kw, desk_says in (("as frozen", {}, "used"),
+                                    ("changed after", {"changed": True}, "refused"),
+                                    ("frozen at the close", {"frozen_at": "2026-12-23T00:00:00Z"}, "not used")):
+            self.lay.frozen("2026-12-21", [("long", "ICNT"), ("short", "ZRO")], **kw)
+            try:
+                weeks, notes = desk_run.read_targets(root)
+                desk = "used" if "2026-12-21" in weeks else "not used"
+            except desk_run.Refused:
+                desk = "refused"
+            self.assertEqual(desk, desk_says, name)
+            got, problem = ls_live.frozen(self.lay.paths, "2026-12-21")
+            self.assertEqual(got is not None, desk == "used", name)
+            paper = self.lay.build(PENDING_NOW)["next_list"]["paper"]
+            self.assertEqual(paper["status"], "frozen" if desk == "used" else "refused", name)
+            if desk != "used":
+                self.assertEqual(paper["text"], problem)
+                self.assertIn(problem, self.lay.build(PENDING_NOW)["problems"])
+
+    def test_open_week_names_entries_and_moves_agree_with_telegram(self):
+        case_open(self.lay)
+        # the desk booked SKYAI, which has no panel close, at 0.8; INIT at 0.52 against the panel's 0.5; it holds DOGE,
+        # which the board does not list, and STRK the other way
+        self.lay.desk(as_of="2026-12-16", week="2026-12-14", legs=[
+            ("long", "PIEVERSE", 2.0), ("short", "ZRO", 3.0), ("long", "SKYAI", 0.8), ("long", "INIT", 0.52),
+            ("long", "DOGE", 0.1), ("short", "STRK", 0.12)])
+        marks = {"PIEVERSE": 2.3, "INIT": 0.47, "STRK": 0.126, "ZRO": 2.85, "JCT": 0.0042, "EVAA": 1.12, "WLFI": 0.141,
+                 "BTC": 91800.0, "RIVER": 10.0, "SKYAI": 0.9, "DOGE": 0.11}
+        self.lay.marks(marks, fetched_at=OPEN - 60)
+        key = self.lay.build()
+        rows = {f"{side} {r['symbol']}": r for side in ("long", "short") for r in key[side + "s"]}
+        self.assertNotIn("long DOGE", rows)  # the board's names only: the desk's own are on the Desk tab
+        self.assertEqual({k: rows["long SKYAI"][k] for k in ("entry", "entry_from", "price_move_pct", "paper")},
+                         {"entry": 0.8, "entry_from": "paper desk", "price_move_pct": 12.5,
+                          "paper": {"held": True, "why": None, "entry": 0.8}})
+        self.assertEqual({k: rows["long INIT"][k] for k in ("entry", "entry_from", "paper")},
+                         {"entry": 0.5, "entry_from": "data/panel_xs", "paper": {"held": True, "why": None, "entry": 0.52}})
+        self.assertEqual(rows["long STRK"]["paper"], {"held": False, "why": "not in the paper book", "entry": None})
+        self.assertIn("long INIT: data/panel_xs's 2026-12-15 close 0.5 is 3.8% off the 0.52 the paper desk booked: this "
+                      "page and Telegram count the panel's, the paper book its own", key["problems"])
+        # one run of the Telegram alerts on the same files
+        paths = {**self.lay.paths, "state": self.lay.paths["alerts_state"], "panel": str(self.lay.root / "no_panel.csv"),
+                 "risk": str(self.lay.root / "no_risk.json"), "desk_faults": str(self.lay.root / "ops" / "desk_faults.json"),
+                 "results": str(self.lay.root / "results")}
+        lines, state, saved = ls_live.ia.run(OPEN, paths)
+        self.assertIs(saved, True)
+        rec, key = state["week"], self.lay.build()
+        rows = {f"{side} {r['symbol']}": r for side in ("long", "short") for r in key[side + "s"]}
+        board = [f"{side} {sym}" for _, side, sym in WEEK if sym != "RIVER"]
+        self.assertEqual(sorted(rows), sorted(board))
+        self.assertEqual({k: ls_live.price(rec["entries"].get(k)) for k in board}, {k: rows[k]["entry"] for k in board})
+        self.assertEqual(sorted(k for k in rec["last"] if k in board), sorted(k for k in board if rows[k]["price_move_pct"]
+                                                                              is not None))
+        for k in rec["last"]:
+            if k in board:
+                self.assertEqual(ls_live.ia.pct((rec["last"][k]["mark"] / rec["entries"][k] - 1) * 100),
+                                 f"{rows[k]['price_move_pct']:+.1f}%", k)
+        self.assertEqual(key["spread_pct"], rec["basket_last"]["spread_pct"])
+        self.assertIn("ALERT long SKYAI +12.5% since entry 2026-12-15 (1.25% of the paper book, adds 0.16%)", lines)
+        # later the panel gets a SKYAI close and INIT's is corrected: Telegram keeps the entries it took this week, and
+        # so does the page
+        self.lay.panel("SKYAI", 0.85)
+        self.lay.panel("INIT", 0.51)
+        rows = {f"{side} {r['symbol']}": r for side in ("long", "short") for r in self.lay.build()[side + "s"]}
+        self.assertEqual([(rows[k]["entry"], rows[k]["entry_from"]) for k in ("long SKYAI", "long INIT")],
+                         [(0.8, "paper desk"), (0.5, "data/panel_xs")])
 
 
 class Funding(Base):
@@ -780,15 +1111,17 @@ class Wiring(unittest.TestCase):
                 lines = scheduler.failed_jobs(now + timedelta(hours=1))
         self.assertEqual([scheduler.problem_key(ln) for ln in lines if ln.startswith("ls_live")], ["ls_live: failed"])
 
-    def test_recover_writes_the_key_after_the_board_and_before_the_assembler(self):
+    def test_recover_writes_the_key_after_the_board_and_the_desk_and_before_the_assembler(self):
+        # after the desk, so that a list the desk froze in this refresh is said to be frozen in the morning's data.json
         calls = []
         with mock.patch.object(recover, "run", side_effect=lambda name, cmd, **kw: calls.append((name, cmd, kw))), \
                 mock.patch.object(recover, "record_panel_end"), \
                 mock.patch.object(recover, "panel_end", return_value="2026-12-16"):
             recover.refresh()
         names = [c[0] for c in calls]
-        self.assertEqual(names.index("ls_live"), names.index("ls_board") + 1)
-        self.assertLess(names.index("ls_live"), names.index("assemble"))
+        self.assertLess(names.index("ls_board"), names.index("desk"))
+        self.assertEqual(names.index("ls_live"), names.index("desk") + 1)
+        self.assertEqual(names.index("assemble"), names.index("ls_live") + 1)
         name, cmd, kw = calls[names.index("ls_live")]
         self.assertTrue(cmd[-1].endswith("ls_live.py"))  # no --push: the recover holds the lock that one takes
         self.assertLessEqual(kw["timeout"], 300)
