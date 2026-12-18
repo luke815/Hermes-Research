@@ -15,7 +15,7 @@
    "first_week_listed": false,
    "fresh_funding": {
     "as_of": "2026-12-16",
-    "names": 0,
+    "names": 62,
     "universe": 62
    }
   }
@@ -24,83 +24,29 @@
   "max_age_days": 3,
   "as_of": "2026-12-16",
   "universe": 62,
-  "fresh": 0,
-  "stale": 62,
+  "fresh": 62,
+  "stale": 0,
   "none": 0,
-  "newest_stale": "2026-11-17",
+  "newest_stale": null,
   "unfiltered": {
-   "longs": [
-    "PIEVERSE",
-    "ICNT",
-    "INIT",
-    "IDOL",
-    "RIVER",
-    "VVV"
-   ],
-   "shorts": [
-    "ZRO",
-    "JCT",
-    "BULLA",
-    "EVAA",
-    "WLFI",
-    "AKE"
-   ]
+   "longs": [],
+   "shorts": []
   },
   "old_reading_would_exclude": {
-   "longs": [
-    "ICNT",
-    "IDOL",
-    "VVV"
-   ],
-   "shorts": [
-    "BULLA",
-    "AKE"
-   ]
+   "longs": [],
+   "shorts": []
   }
  },
  "prereg": "research/outside/ALT_LS_PREREG.md",
  "longs": [
   {
-   "symbol": "PIEVERSE",
-   "rs30": 171.42,
-   "rs7": 21.15,
-   "fund_pct": null,
-   "fund_bps_day": null,
-   "fund_date": "2026-11-17",
-   "fund_note": "funding stale since 2026-11-17",
-   "oi_chg30": null,
-   "oi_date": null
-  },
-  {
-   "symbol": "ICNT",
-   "rs30": 123.37,
-   "rs7": 71.96,
-   "fund_pct": null,
-   "fund_bps_day": null,
-   "fund_date": "2026-11-17",
-   "fund_note": "funding stale since 2026-11-17",
-   "oi_chg30": null,
-   "oi_date": null
-  },
-  {
    "symbol": "INIT",
    "rs30": 109.61,
    "rs7": 30.53,
-   "fund_pct": null,
-   "fund_bps_day": null,
-   "fund_date": "2026-11-17",
-   "fund_note": "funding stale since 2026-11-17",
-   "oi_chg30": null,
-   "oi_date": null
-  },
-  {
-   "symbol": "IDOL",
-   "rs30": 78.8,
-   "rs7": 25.46,
-   "fund_pct": null,
-   "fund_bps_day": null,
-   "fund_date": "2026-11-17",
-   "fund_note": "funding stale since 2026-11-17",
+   "fund_pct": 0.45,
+   "fund_bps_day": 2.38,
+   "fund_date": "2026-12-16",
+   "fund_note": null,
    "oi_chg30": null,
    "oi_date": null
   },
@@ -108,21 +54,10 @@
    "symbol": "RIVER",
    "rs30": 70.95,
    "rs7": 50.17,
-   "fund_pct": null,
-   "fund_bps_day": null,
-   "fund_date": "2026-11-17",
-   "fund_note": "funding stale since 2026-11-17",
-   "oi_chg30": null,
-   "oi_date": null
-  },
-  {
-   "symbol": "VVV",
-   "rs30": 54.21,
-   "rs7": 12.32,
-   "fund_pct": null,
-   "fund_bps_day": null,
-   "fund_date": "2026-11-17",
-   "fund_note": "funding stale since 2026-11-17",
+   "fund_pct": 0.36,
+   "fund_bps_day": 3.0,
+   "fund_date": "2026-12-16",
+   "fund_note": null,
    "oi_chg30": null,
    "oi_date": null
   }
@@ -132,10 +67,10 @@
    "symbol": "ZRO",
    "rs30": -22.94,
    "rs7": 6.57,
-   "fund_pct": null,
-   "fund_bps_day": null,
-   "fund_date": "2026-11-17",
-   "fund_note": "funding stale since 2026-11-17",
+   "fund_pct": 1.0,
+   "fund_bps_day": 3.0,
+   "fund_date": "2026-12-16",
+   "fund_note": null,
    "oi_chg30": null,
    "oi_date": null
   },
@@ -143,10 +78,10 @@
    "symbol": "JCT",
    "rs30": -32.03,
    "rs7": 2.09,
-   "fund_pct": null,
-   "fund_bps_day": null,
-   "fund_date": "2026-11-17",
-   "fund_note": "funding stale since 2026-11-17",
+   "fund_pct": 0.78,
+   "fund_bps_day": 12.83,
+   "fund_date": "2026-12-16",
+   "fund_note": null,
    "oi_chg30": null,
    "oi_date": null
   },
@@ -154,10 +89,10 @@
    "symbol": "BULLA",
    "rs30": -38.87,
    "rs7": -0.43,
-   "fund_pct": null,
-   "fund_bps_day": null,
-   "fund_date": "2026-11-17",
-   "fund_note": "funding stale since 2026-11-17",
+   "fund_pct": 0.6,
+   "fund_bps_day": 20.1,
+   "fund_date": "2026-12-16",
+   "fund_note": null,
    "oi_chg30": null,
    "oi_date": null
   },
@@ -165,21 +100,10 @@
    "symbol": "EVAA",
    "rs30": -52.75,
    "rs7": 24.47,
-   "fund_pct": null,
-   "fund_bps_day": null,
-   "fund_date": "2026-11-17",
-   "fund_note": "funding stale since 2026-11-17",
-   "oi_chg30": null,
-   "oi_date": null
-  },
-  {
-   "symbol": "WLFI",
-   "rs30": -54.22,
-   "rs7": -6.39,
-   "fund_pct": null,
-   "fund_bps_day": null,
-   "fund_date": "2026-11-17",
-   "fund_note": "funding stale since 2026-11-17",
+   "fund_pct": 0.24,
+   "fund_bps_day": 3.0,
+   "fund_date": "2026-12-16",
+   "fund_note": null,
    "oi_chg30": null,
    "oi_date": null
   },
@@ -187,35 +111,28 @@
    "symbol": "AKE",
    "rs30": -63.45,
    "rs7": -3.38,
-   "fund_pct": null,
-   "fund_bps_day": null,
-   "fund_date": "2026-11-17",
-   "fund_note": "funding stale since 2026-11-17",
+   "fund_pct": 0.34,
+   "fund_bps_day": 3.31,
+   "fund_date": "2026-12-16",
+   "fund_note": null,
    "oi_chg30": null,
    "oi_date": null
   }
  ],
  "decile_size": 6,
  "excluded": {
-  "longs_crowded": [],
-  "shorts_washed": [],
+  "longs_crowded": [
+   "PIEVERSE",
+   "ICNT",
+   "IDOL",
+   "VVV"
+  ],
+  "shorts_washed": [
+   "WLFI"
+  ],
   "funding_unfiltered": {
-   "longs": [
-    "PIEVERSE",
-    "ICNT",
-    "INIT",
-    "IDOL",
-    "RIVER",
-    "VVV"
-   ],
-   "shorts": [
-    "ZRO",
-    "JCT",
-    "BULLA",
-    "EVAA",
-    "WLFI",
-    "AKE"
-   ]
+   "longs": [],
+   "shorts": []
   }
  },
  "history": {
@@ -316,7 +233,7 @@
    }
   },
   "past_funding": {
-   "filled_cells_hidden": 0,
+   "filled_cells_hidden": 8229,
    "error": null
   }
  },
@@ -384,8 +301,8 @@
    "--mode",
    "xs"
   ],
-  "commit": "d79a11d16ac3f396a4c34eadd50e9b3829bdb076",
-  "written_at": "2026-12-17T19:10:44Z",
+  "commit": "1e99fb2bb66bde3fa1a00cf6067aae965f044804",
+  "written_at": "2026-12-17T22:17:31Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -393,12 +310,12 @@
     "path": "data/panel_xs",
     "kind": "dir",
     "files": 2568,
-    "bytes": 65658304,
-    "listing_sha256": "002a74b49da4235c4b933b864ab8186556d181ff353df994725574836fc0bd96",
-    "content_sha256": "a6ce360f27301bb8c04f20ca96bc571aa2ec168a8e4c6e3f34bb72d591756d4c",
+    "bytes": 65921595,
+    "listing_sha256": "ef8330cb88290dd6f334ef498ad149b8b556b79c4b1717f76f83e3e2c5e824eb",
+    "content_sha256": "33bb185aaea30806f1460b568b9b1b32b0f287aa563d44171afb6d9f5749dcec",
     "content_partial": false
    }
   ],
-  "payload_sha256": "94e4196c6c0933c86293ec7e19bfd898c889b3a69d8a79803ad7a8d169f3f2d8"
+  "payload_sha256": "a47cb61490274323c35dfaaa0accdd9f90d01f76dcc1b6095d1d90ef94770e65"
  }
 }
