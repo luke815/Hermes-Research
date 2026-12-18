@@ -1615,7 +1615,7 @@
  "paper_since_kept": true,
  "provenance": {
   "script": "scripts/build_risk.py",
-  "script_blob": "0226259c12516ad034412e7b855969ff9ab9d9ce",
+  "script_blob": "567e3c96b5e1991211fe5e8aa1a7dd7fed798489",
   "script_tracked": true,
   "script_dirty": false,
   "argv": [],
@@ -1623,8 +1623,8 @@
    "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
    "/opt/data/workspace/regime-tester/scripts/build_risk.py"
   ],
-  "commit": "4df8cf412c3331104a792953f9e107ed50b5e515",
-  "written_at": "2026-12-18T07:43:21Z",
+  "commit": "a8b24128122eed26be3021a7b52b58722dac9101",
+  "written_at": "2026-12-18T09:24:54Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -1632,7 +1632,7 @@
     "path": "data/panel.csv",
     "kind": "file",
     "bytes": 418731,
-    "mtime_ns": 1797579658644240726,
+    "mtime_ns": 1797585756119365022,
     "sha256": "95a98153fc29c6dc6f32d2460971e6a6ca6b44a9ed84eed74b591837ea6d6480"
    },
    {
