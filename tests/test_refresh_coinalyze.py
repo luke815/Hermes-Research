@@ -9,8 +9,10 @@
    already saved; the SUMMARY line and ops/coinalyze_status.json follow contract C1.
 4. (2026-12-18) Coinalyze answers 404 for a whole request that holds one symbol it no longer serves (HK0700USDT_PERP.A),
    which sank the good symbols of its chunk. Such a chunk is now split and each symbol asked for alone; one symbol
-   alone answered 400, 404 or 422 is rejected, not retried, and an alt so rejected does not hold the run at behind
-   when other series of its file have yesterday. Rejections never count toward the three-failures-in-a-row stop.
+   alone answered 400, 404 or 422 is rejected, not retried. The status file remembers it ("rejected_once"), and the
+   next run asks for it alone; rejected again, it is listed as "rejected" and no longer holds the run at behind, when
+   other series of its file have yesterday. A split that gets nothing back counts toward the three-in-a-row stop; a
+   lone rejected request does not.
 No network: a fake vendor, a fake clock, temp directories.
 """
 
@@ -469,16 +471,28 @@ class Throttled(Base):
 class Rejected(Base):
     """2026-12-18 on the box: Coinalyze answered 404 for HK0700USDT_PERP.A, LYNUSDT_PERP.A and COPPERUSDT_PERP.A
     (Binance TradFi and new perps). A chunk that failed twice was skipped with its symbols still live, so they held
-    funding, OI and liquidations at behind, the run exited 75, and the hourly job kept starting catch-ups."""
+    funding, OI and liquidations at behind, the run exited 75, and the hourly job kept starting catch-ups.
+
+    A rejection counts only when two runs in a row get it: a minute of 404s from an outage would otherwise excuse every
+    alt asked for alone in that minute. The first run records it under "rejected_once" and stays behind; the hourly
+    catch-up asks for it alone and, answered the same, excuses it."""
 
     BOX = ("HK0700USDT_PERP.A", "LYNUSDT_PERP.A", "COPPERUSDT_PERP.A")
     REQUESTED = re.compile(r"([a-z-]+-history): (\d+) -> (\d+) \((\d+) symbols\)")
+    FIRST = "the first time, so still counted behind until the next run gets the same answer"
+
+    def catch_up(self, vendor, *argv):
+        """The hourly job's catch-up an hour later, the same day: the status file has said behind for 30 minutes."""
+        self.clock.t += 3600
+        return self.run_main(vendor, *argv)
+
+    def rows(self):
+        return self.status()["endpoints"]
 
     def test_one_bad_symbol_does_not_sink_the_other_nine_of_its_chunk(self):
         bad = "A03USDT_PERP.A"
         vendor = Vendor(self.clock, reject={bad}, on={"open-interest-history"})
         code, lines = self.run_main(vendor)
-        self.assertEqual(code, 0, lines[-5:])
         oi = [c["symbols"] for c in vendor.calls if c["endpoint"] == "open-interest-history"]
         chunk = next(c for c in oi if bad in c)
         self.assertEqual(len(chunk), rc.CHUNK)
@@ -488,37 +502,148 @@ class Rejected(Base):
         self.assertEqual(oi.count([bad]), 1)
         got = lasts(self.raw, "open-interest-history")
         self.assertEqual({s: got[s] for s in chunk}, {s: END - DAY if s == bad else END for s in chunk})
+        # the first time: recorded, and still behind
+        self.assertEqual(code, 75, lines[-5:])
+        self.assertEqual(self.status()["behind"], {"open-interest-history": "2026-12-08"})
+        self.assertEqual(self.rows()["open-interest-history"]["rejected_once"], [{"symbol": bad, "http": 404}])
+        self.assertNotIn("rejected", self.rows()["open-interest-history"])
+        self.assertIn(f"open-interest-history: the vendor answers 404 for A03USDT_PERP.A (other series have 2026-12-09); "
+                      f"{self.FIRST}", lines)
+        within_the_cap(self, vendor.calls)
+        self.assertEqual(lines[-1], summary_line("behind", self.status()["behind"], vendor.calls))
+        # the catch-up asks for it alone, once; the same answer excuses it
+        again = Vendor(self.clock, reject={bad}, on={"open-interest-history"})
+        code, lines = self.catch_up(again)
+        self.assertEqual(code, 0, lines[-5:])
+        self.assertEqual([(c["endpoint"], c["symbols"]) for c in again.calls], [("open-interest-history", [bad])])
         status = self.status()
         self.assertEqual((status["status"], status["behind"]), ("current", {}))
-        self.assertEqual(status["endpoints"]["open-interest-history"]["rejected"], [{"symbol": bad, "http": 404}])
-        self.assertEqual(status["endpoints"]["open-interest-history"]["last_day"], "2026-12-09")
+        self.assertEqual(status["endpoints"]["open-interest-history"],
+                         {"last_day": "2026-12-09", "live": 30, "dead": 2, "series": 32,
+                          "rejected": [{"symbol": bad, "http": 404}]})
         self.assertIn("open-interest-history: the vendor answers 404 for A03USDT_PERP.A "
                       "(other series have 2026-12-09); not counted behind", lines)
-        within_the_cap(self, vendor.calls)
-        self.assertEqual(lines[-1], summary_line("current", {}, vendor.calls))
+        self.assertEqual(lines[-1], "SUMMARY coinalyze status=current behind={} requests=1 symbol_calls=1")
 
-    def test_a_chunk_of_only_bad_symbols_is_rejected_and_the_run_is_current(self):
-        """The box's case: everything else current, the three a day behind on funding, OI and liquidations."""
+    def test_the_box_case_costs_one_call_a_run_per_symbol_once_recorded(self):
+        """Everything else current, the three a day behind on funding, OI and liquidations; then the next day."""
         write_files(self.raw, last=END)
         hit = ("funding-rate-history", "open-interest-history", "liquidation-history")
         for endpoint in hit:
             add_series(self.raw, endpoint, END - DAY, *self.BOX)
+        listed = [{"symbol": s, "http": 404} for s in sorted(self.BOX)]
+        named = "COPPERUSDT_PERP.A,HK0700USDT_PERP.A,LYNUSDT_PERP.A"
         vendor = Vendor(self.clock, reject=set(self.BOX), on=set(hit))
         code, lines = self.run_main(vendor)
-        self.assertEqual(code, 0, lines[-5:])
+        self.assertEqual(code, 75, lines[-5:])
         for endpoint in hit:
             asked = [c["symbols"] for c in vendor.calls if c["endpoint"] == endpoint]
             self.assertEqual(asked, [list(self.BOX)] * 2 + [[s] for s in self.BOX], endpoint)
-            self.assertEqual(self.status()["endpoints"][endpoint]["rejected"],
-                             [{"symbol": s, "http": 404} for s in sorted(self.BOX)])
-            self.assertIn(f"{endpoint}: the vendor answers 404 for COPPERUSDT_PERP.A,HK0700USDT_PERP.A,LYNUSDT_PERP.A "
-                          "(other series have 2026-12-09); not counted behind", lines)
+            self.assertEqual(self.rows()[endpoint]["rejected_once"], listed)
+            self.assertIn(f"{endpoint}: the vendor answers 404 for {named} (other series have 2026-12-09); {self.FIRST}",
+                          lines)
             self.assertEqual({lasts(self.raw, endpoint)[s] for s in self.BOX}, {END - DAY})
         # each single request prints its own '(1 symbols)' line, in the prefix box_report.py and the box greps parse
         got = [m.groups() for m in map(self.REQUESTED.match, lines) if m]
         self.assertEqual(got, [(e, str(END), str(END), n) for e in hit for n in ("3", "1", "1", "1")])
-        self.assertEqual(lines[-1], "SUMMARY coinalyze status=current behind={} requests=15 symbol_calls=27")
+        # three splits that got nothing back in a row; the third was the last request, so nothing went unasked
+        self.assertEqual([ln for ln in lines if ln.startswith("stopped:")],
+                         ["stopped: the vendor rejected each of the 3 symbols alone; 1 of 3 requests left for the next run"])
+        self.assertEqual(lines[-1], 'SUMMARY coinalyze status=behind behind={"funding-rate-history":"2026-12-08",'
+                                    '"open-interest-history":"2026-12-08","liquidation-history":"2026-12-08"} '
+                                    'requests=15 symbol_calls=27')
+        # the catch-up: each alone, once per endpoint, no chunk, no retry, and the run is current
+        again = Vendor(self.clock, reject=set(self.BOX), on=set(hit))
+        code, lines = self.catch_up(again)
+        self.assertEqual(code, 0, lines[-5:])
+        self.assertEqual([(c["endpoint"], c["symbols"]) for c in again.calls], [(e, [s]) for e in hit for s in self.BOX])
+        for endpoint in hit:
+            self.assertEqual(self.rows()[endpoint]["rejected"], listed)
+            self.assertNotIn("rejected_once", self.rows()[endpoint])
+            self.assertIn(f"{endpoint}: the vendor answers 404 for {named} (other series have 2026-12-09); "
+                          "not counted behind", lines)
+        self.assertEqual(lines[-1], "SUMMARY coinalyze status=current behind={} requests=9 symbol_calls=9")
+        # the next day everyone is a day behind: the others go in chunks, and each of the three costs one call per
+        # endpoint, after its endpoint's chunks
+        self.clock.t = T0 + DAY
+        nxt = Vendor(self.clock, reject=set(self.BOX), on=set(hit))
+        code, lines = self.run_main(nxt)
+        self.assertEqual(code, 0, lines[-5:])
+        for endpoint in hit:
+            asked = [c["symbols"] for c in nxt.calls if c["endpoint"] == endpoint]
+            self.assertEqual([c for c in asked if set(self.BOX) & set(c)], [[s] for s in self.BOX], endpoint)
+            self.assertEqual(asked[-3:], [[s] for s in self.BOX], endpoint)
+            self.assertEqual(self.rows()[endpoint]["rejected"], listed)
+            self.assertEqual({t for s, t in lasts(self.raw, endpoint).items()
+                              if s not in self.BOX and not s.startswith(("D00", "E00"))}, {END + DAY}, endpoint)
         self.assertEqual(self.status()["behind"], {})
+        within_the_cap(self, nxt.calls)
+
+    def test_a_minute_of_404s_mid_run_is_behind_and_the_catch_up_refills_it(self):
+        """A short outage, a CDN or a maintenance page answering 404 to everything once BTC and ETH are in: the alts
+        asked for alone in that minute look rejected, but nobody has rejected them twice."""
+        start = {}
+
+        def fail(endpoint, symbols, n):
+            if n == 7:
+                start["t"] = self.clock.t
+            if "t" in start and self.clock.t - start["t"] < 60:
+                return http_error(404)
+        vendor = Vendor(self.clock, fail)
+        code, lines = self.run_main(vendor)
+        self.assertEqual(code, 75, lines[-5:])
+        missing = sorted(s for s, t in lasts(self.raw, "ohlcv-history").items() if t < END)
+        self.assertEqual(len(missing), 10)
+        self.assertEqual(self.status()["behind"], {"ohlcv-history": "2026-12-08"})
+        self.assertNotIn("rejected", self.rows()["ohlcv-history"])
+        self.assertEqual([r["symbol"] for r in self.rows()["ohlcv-history"]["rejected_once"]], missing)
+        self.assertEqual(lines[-1], summary_line("behind", {"ohlcv-history": "2026-12-08"}, vendor.calls))
+        # the catch-up, the vendor well again: each asked for alone and saved, and nothing is remembered
+        again = Vendor(self.clock)
+        code, lines = self.catch_up(again)
+        self.assertEqual(code, 0, lines[-5:])
+        self.assertEqual([c["symbols"] for c in again.calls], [[s] for s in missing])
+        self.assertEqual(set(lasts(self.raw, "ohlcv-history").values()), {END})
+        for endpoint in ORDER:
+            self.assertEqual(set(self.rows()[endpoint]), {"last_day", "live", "dead", "series"}, endpoint)
+        self.assertEqual(self.status()["behind"], {})
+
+    def test_an_endpoint_answering_404_to_every_alt_is_behind(self):
+        def fail(endpoint, symbols, n):
+            if endpoint == "funding-rate-history" and not GATE & set(symbols):
+                return http_error(404)
+        vendor = Vendor(self.clock, fail)
+        code, lines = self.run_main(vendor)
+        self.assertEqual(code, 75, lines[-5:])
+        funding = lasts(self.raw, "funding-rate-history")
+        self.assertEqual((funding[BTC], funding[ETH]), (END, END))
+        self.assertEqual({t for s, t in funding.items() if s.startswith("A")}, {END - DAY})
+        self.assertEqual(self.status()["behind"]["funding-rate-history"], "2026-12-08")
+        self.assertNotIn("rejected", self.rows()["funding-rate-history"])
+        # three splits that got nothing back stop the run: the vendor is down for funding, so nothing after it is asked
+        self.assertEqual(sum(len(c["symbols"]) > 1 for c in vendor.calls if c["endpoint"] == "funding-rate-history"
+                             and not GATE & set(c["symbols"])), 3 * 2)
+        self.assertFalse([c for c in vendor.calls if ORDER.index(c["endpoint"]) > 1 and not GATE & set(c["symbols"])])
+        stopped = [ln for ln in lines if ln.startswith("stopped:")]
+        self.assertEqual(len(stopped), 1)
+        self.assertTrue(stopped[0].startswith("stopped: the vendor rejected each of the 8 symbols alone;"), stopped)
+
+    def test_a_vendor_answering_404_to_everything_stops_after_three_empty_splits(self):
+        vendor = Vendor(self.clock, lambda endpoint, symbols, n: http_error(404))
+        code, lines = self.run_main(vendor, "--deadline", "780")
+        self.assertEqual(code, 75)
+        both, btc, eth = [BTC, ETH], [BTC], [ETH]
+        # ohlcv's BTC and ETH split, funding's ETH and BTC asked alone (they lag apart; a lone rejection counts neither
+        # way), then OI's and liquidations' splits: three that got nothing back, and no alt was asked
+        self.assertEqual([c["symbols"] for c in vendor.calls],
+                         [both, both, btc, eth, eth, btc, both, both, btc, eth, both, both, btc, eth])
+        self.assertEqual([ln for ln in lines if ln.startswith("stopped:")],
+                         ["stopped: the vendor rejected each of the 2 symbols alone; 15 of 19 requests left for the "
+                          "next run"])
+        self.assertLess(self.clock.t - T0, 60)
+        self.assertEqual(list(self.status()["behind"]), ORDER)
+        for endpoint in ORDER:
+            self.assertEqual(set(self.rows()[endpoint]), {"last_day", "live", "dead", "series"}, endpoint)
 
     def test_btc_answered_404_stays_behind_and_is_never_rejected(self):
         vendor = Vendor(self.clock, reject={BTC})
@@ -530,6 +655,7 @@ class Rejected(Base):
                                             "long-short-ratio-history": "2026-12-08"})
         for endpoint in ORDER:
             self.assertNotIn("rejected", status["endpoints"][endpoint], endpoint)
+            self.assertNotIn("rejected_once", status["endpoints"][endpoint], endpoint)
             got = lasts(self.raw, endpoint)
             # ETH shared BTC's request everywhere but funding, and was saved once asked for alone
             self.assertEqual((got[BTC], got[ETH]), (END - (2 if endpoint == "funding-rate-history" else 1) * DAY, END))
@@ -537,6 +663,37 @@ class Rejected(Base):
             self.assertEqual(got["A00USDT_PERP.A"], END, endpoint)
         self.assertFalse([ln for ln in lines if "the vendor answers" in ln])
         self.assertEqual(lines[-1], summary_line("behind", status["behind"], vendor.calls))
+
+    def test_btc_in_the_status_file_is_still_asked_first_and_never_excused(self):
+        """A status file edited by hand, or by a future bug, cannot excuse BTC: it is never remembered."""
+        rc.STATUS.parent.mkdir(parents=True, exist_ok=True)
+        rc.STATUS.write_text(json.dumps({"endpoints": {e: {"rejected": [{"symbol": BTC, "http": 404}]} for e in ORDER}}))
+        vendor = Vendor(self.clock, reject={BTC})
+        code, _ = self.run_main(vendor)
+        self.assertEqual(code, 75)
+        self.assertEqual(vendor.calls[0]["symbols"], [BTC, ETH])
+        self.assertEqual(sorted(self.status()["behind"]), sorted(ORDER))
+        for endpoint in ORDER:
+            self.assertNotIn("rejected", self.rows()[endpoint], endpoint)
+
+    def test_an_unreadable_status_file_remembers_nothing(self):
+        bad = "A03USDT_PERP.A"
+        rc.STATUS.parent.mkdir(parents=True, exist_ok=True)
+        for text in ("{not json", json.dumps([1]), json.dumps({"endpoints": {
+                "open-interest-history": {"rejected": bad, "rejected_once": [1, {"symbol": 3}, None]},
+                "ohlcv-history": [bad]}})):
+            write_files(self.raw)
+            rc.STATUS.write_text(text)
+            vendor = Vendor(self.clock, reject={bad}, on={"open-interest-history"})
+            code, _ = self.run_main(vendor)
+            self.assertEqual(code, 75, text)
+            # asked in its chunk, as a symbol never rejected before would be
+            self.assertEqual([c["symbols"] for c in vendor.calls if c["endpoint"] == "open-interest-history"
+                              and bad in c["symbols"]].count([bad]), 1, text)
+            self.assertEqual(sum(c["endpoint"] == "open-interest-history" and bad in c["symbols"]
+                                 and len(c["symbols"]) == rc.CHUNK for c in vendor.calls), 2, text)
+            self.assertEqual(self.rows()["open-interest-history"]["rejected_once"], [{"symbol": bad, "http": 404}])
+            self.clock.t += 3600
 
     def test_a_404_on_a_day_nobody_has_is_behind_not_rejected(self):
         bad = "A03USDT_PERP.A"
@@ -553,6 +710,7 @@ class Rejected(Base):
         self.assertEqual(self.status()["behind"], {"liquidation-history": "2026-12-08"})
         row = self.status()["endpoints"]["liquidation-history"]
         self.assertNotIn("rejected", row)
+        self.assertNotIn("rejected_once", row)
         self.assertNotIn("unserved", row)
         # asked for alone once and answered 404, but nobody has 2026-12-09, so the vendor may simply not have it yet
         self.assertEqual([c["symbols"] for c in vendor.calls].count([bad]), 1)
@@ -575,15 +733,17 @@ class Rejected(Base):
         self.assertEqual({got[s] for s in (bad, "A04USDT_PERP.A", "A10USDT_PERP.A")}, {END - DAY})
         self.assertIn("open-interest-history", self.status()["behind"])
         self.assertNotIn("rejected", self.status()["endpoints"]["open-interest-history"])
+        self.assertNotIn("rejected_once", self.status()["endpoints"]["open-interest-history"])
         stopped = [ln for ln in lines if ln.startswith("stopped:")]
         self.assertEqual(len(stopped), 1)
         self.assertTrue(stopped[0].startswith("stopped: deadline (3 of the 10 symbols asked for alone);"), stopped)
 
     def test_rejected_singles_do_not_trip_the_three_in_a_row_stop(self):
         bad = {"A03USDT_PERP.A", "A13USDT_PERP.A", "A23USDT_PERP.A"}
+        listed = [{"symbol": s, "http": 404} for s in sorted(bad)]
         vendor = Vendor(self.clock, reject=bad, on=set(BIG))
         code, lines = self.run_main(vendor)
-        self.assertEqual(code, 0, lines[-5:])
+        self.assertEqual(code, 75, lines[-5:])
         self.assertFalse([ln for ln in lines if ln.startswith("stopped:")])
         # funding's three chunks and then OI's three, each holding one bad symbol: six in a row, each split
         chunks = [(c["endpoint"], c["symbols"]) for c in vendor.calls
@@ -596,26 +756,42 @@ class Rejected(Base):
         for endpoint in BIG:
             got = {s: t for s, t in lasts(self.raw, endpoint).items() if not s.startswith(("D00", "E00"))}
             self.assertEqual({s for s, t in got.items() if t != END}, bad, endpoint)
-            self.assertEqual(self.status()["endpoints"][endpoint]["rejected"],
-                             [{"symbol": s, "http": 404} for s in sorted(bad)])
-        self.assertEqual(self.status()["behind"], {})
+            self.assertEqual(self.rows()[endpoint]["rejected_once"], listed)
+        # every other endpoint is complete; the two hold only for their first-time rejections
+        self.assertEqual(self.status()["behind"], {e: "2026-12-08" for e in BIG})
         within_the_cap(self, vendor.calls)
+        again = Vendor(self.clock, reject=bad, on=set(BIG))
+        code, lines = self.catch_up(again)
+        self.assertEqual(code, 0, lines[-5:])
+        self.assertEqual([(c["endpoint"], c["symbols"]) for c in again.calls],
+                         [(e, [s]) for e in BIG for s in sorted(bad)])
+        for endpoint in BIG:
+            self.assertEqual(self.rows()[endpoint]["rejected"], listed)
+        self.assertEqual(self.status()["behind"], {})
 
-    def test_chunks_of_only_rejected_symbols_never_count_as_an_outage(self):
+    def test_lone_requests_the_vendor_rejects_never_count_as_an_outage(self):
         """Four bad symbols, each its own request (each lags a different number of days), then a good one."""
         write_files(self.raw, last=END)
         bad = [f"X{k}USDT_PERP.A" for k in range(1, 5)]
+        listed = [{"symbol": s, "http": 404} for s in bad]
         for k, symbol in enumerate(bad, 1):
             add_series(self.raw, "open-interest-history", END - k * DAY, symbol)
         add_series(self.raw, "open-interest-history", END - 5 * DAY, "G5USDT_PERP.A")
         vendor = Vendor(self.clock, reject=set(bad))
         code, lines = self.run_main(vendor)
-        self.assertEqual(code, 0, lines[-5:])
+        self.assertEqual(code, 75, lines[-5:])
+        self.assertFalse([ln for ln in lines if ln.startswith("stopped:")])
         self.assertEqual([c["symbols"] for c in vendor.calls], [[s] for s in bad] + [["G5USDT_PERP.A"]])
         self.assertEqual(lasts(self.raw, "open-interest-history")["G5USDT_PERP.A"], END)
-        self.assertEqual(self.status()["endpoints"]["open-interest-history"]["rejected"],
-                         [{"symbol": s, "http": 404} for s in bad])
-        self.assertEqual(lines[-1], "SUMMARY coinalyze status=current behind={} requests=5 symbol_calls=5")
+        self.assertEqual(self.rows()["open-interest-history"]["rejected_once"], listed)
+        self.assertEqual(lines[-1], 'SUMMARY coinalyze status=behind behind={"open-interest-history":"2026-12-05"} '
+                                    'requests=5 symbol_calls=5')
+        again = Vendor(self.clock, reject=set(bad))
+        code, lines = self.catch_up(again)
+        self.assertEqual(code, 0, lines[-5:])
+        self.assertEqual([c["symbols"] for c in again.calls], [[s] for s in bad])
+        self.assertEqual(self.rows()["open-interest-history"]["rejected"], listed)
+        self.assertEqual(lines[-1], "SUMMARY coinalyze status=current behind={} requests=4 symbol_calls=4")
 
     def test_a_split_whose_singles_all_fail_otherwise_counts_as_one_failure(self):
         def fail(endpoint, symbols, n):
@@ -634,6 +810,7 @@ class Rejected(Base):
         self.assertEqual(len(stopped), 1)
         self.assertTrue(stopped[0].startswith("stopped: failed twice: HTTP Error 503"), stopped)
         self.assertNotIn("rejected", self.status()["endpoints"]["funding-rate-history"])
+        self.assertNotIn("rejected_once", self.status()["endpoints"]["funding-rate-history"])
 
     def test_a_chunk_404_the_vendor_serves_symbol_by_symbol_is_all_saved(self):
         bad = "A03USDT_PERP.A"
@@ -644,7 +821,7 @@ class Rejected(Base):
         for endpoint in ORDER:
             got = {s: t for s, t in lasts(self.raw, endpoint).items() if not s.startswith(("D00", "E00"))}
             self.assertEqual(set(got.values()), {END}, endpoint)
-            self.assertNotIn("rejected", status["endpoints"][endpoint])
+            self.assertEqual(set(status["endpoints"][endpoint]), {"last_day", "live", "dead", "series"}, endpoint)
             self.assertEqual([c["symbols"] for c in vendor.calls if c["endpoint"] == endpoint].count([bad]), 1)
         self.assertEqual((status["status"], status["behind"]), ("current", {}))
         self.assertFalse([ln for ln in lines if "the vendor answers" in ln])
@@ -729,23 +906,31 @@ class StatusContract(Base):
 
     def test_rejected_symbols_are_in_the_status_file_and_the_summary_is_unchanged(self):
         reject = {"A03USDT_PERP.A": 404, "A04USDT_PERP.A": 400, "A11USDT_PERP.A": 422}
-        vendor = Vendor(self.clock, reject=reject, on={"ohlcv-history"})
-        code, lines = self.run_main(vendor)
-        self.assertEqual(code, 0, lines[-5:])
-        m = self.SUMMARY.match(lines[-1])
-        self.assertIsNotNone(m, lines[-1])
-        self.assertEqual((m.group(1), json.loads(m.group(2))), ("current", {}))
-        self.assertEqual(int(m.group(3)), len(vendor.calls))
-        self.assertEqual(int(m.group(4)), sum(len(c["symbols"]) for c in vendor.calls))
-        status = self.status()
-        self.assertEqual(set(status), {"ts", "ts_epoch", "status", "behind", "endpoints", "retry_after_epoch"})
-        self.assertEqual(status["endpoints"]["ohlcv-history"],
-                         {"last_day": "2026-12-09", "live": 20, "dead": 0, "series": 20,
-                          "rejected": [{"symbol": s, "http": reject[s]} for s in sorted(reject)]})
-        for endpoint in ORDER[1:]:
-            self.assertEqual(set(status["endpoints"][endpoint]), {"last_day", "live", "dead", "series"})
-        self.assertIn("ohlcv-history: the vendor answers 400 for A04USDT_PERP.A and 404 for A03USDT_PERP.A and 422 for "
-                      "A11USDT_PERP.A (other series have 2026-12-09); not counted behind", lines)
+        listed = [{"symbol": s, "http": reject[s]} for s in sorted(reject)]
+        for run, (key, verdict, code_, state) in enumerate((
+                ("rejected_once", "the first time, so still counted behind until the next run gets the same answer",
+                 75, "behind"),
+                ("rejected", "not counted behind", 0, "current"))):
+            if run:
+                self.clock.t += 3600  # the catch-up
+            vendor = Vendor(self.clock, reject=reject, on={"ohlcv-history"})
+            code, lines = self.run_main(vendor)
+            self.assertEqual(code, code_, lines[-5:])
+            m = self.SUMMARY.match(lines[-1])
+            self.assertIsNotNone(m, lines[-1])
+            self.assertEqual((m.group(1), json.loads(m.group(2))),
+                             (state, {"ohlcv-history": "2026-12-08"} if code_ else {}))
+            self.assertEqual(int(m.group(3)), len(vendor.calls))
+            self.assertEqual(int(m.group(4)), sum(len(c["symbols"]) for c in vendor.calls))
+            status = self.status()
+            self.assertEqual(set(status), {"ts", "ts_epoch", "status", "behind", "endpoints", "retry_after_epoch"})
+            self.assertEqual(status["endpoints"]["ohlcv-history"],
+                             {"last_day": "2026-12-08" if code_ else "2026-12-09", "live": 20, "dead": 0, "series": 20,
+                              key: listed})
+            for endpoint in ORDER[1:]:
+                self.assertEqual(set(status["endpoints"][endpoint]), {"last_day", "live", "dead", "series"})
+            self.assertIn("ohlcv-history: the vendor answers 400 for A04USDT_PERP.A and 404 for A03USDT_PERP.A and 422 "
+                          f"for A11USDT_PERP.A (other series have 2026-12-09); {verdict}", lines)
 
     def test_status_file_is_written_atomically(self):
         self.run_main(Vendor(self.clock))
