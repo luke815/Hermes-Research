@@ -526,7 +526,7 @@ def record(today, filled, writer=None, daily=None, refill_error=None, earlier=No
     when the name or the payload is wrong. daily is what produce() did for
     the six daily series.
 
-    The 05:35 slot and recover's laevitas step both run every day and write
+    The 05:37 slot and recover's laevitas step both run every day and write
     the same file, so the record of the day is merged, never replaced: earlier
     is the payload already written today (earlier_record). filled is the union
     of every run's days; daily keeps, per series, the last entry of a run that

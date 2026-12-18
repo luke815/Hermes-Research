@@ -607,7 +607,7 @@ class Files(Base):
 class Scheduled(unittest.TestCase):
     def test_a_daily_slot_whose_refusal_is_a_failure_and_is_tried_again(self):
         job = next(j for j in scheduler.JOBS if j["name"] == "universe_refresh")
-        self.assertEqual((job["script"], job["at"]), ("scripts/universe_refresh.py", "04:10"))
+        self.assertEqual((job["script"], job["at"]), ("scripts/universe_refresh.py", "04:12"))
         self.assertFalse(scheduler.clean(job, {"ok": False, "exit": 3}))
         self.assertNotIn(3, job.get("done_codes", ()))
         self.assertTrue(os.path.exists(os.path.join(REPO, job["script"])))

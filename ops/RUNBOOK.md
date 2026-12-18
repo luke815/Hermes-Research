@@ -61,7 +61,7 @@ both pushes succeed.
 - WARN source_lag=col:date on the hourly line: that column is blank on the panel's last day and the date is its last
   value. It is a source that did not reach the panel's last day, not a failure: nothing is filled and heat does not
   use it. It is posted once when it changes. basis_btc and basis_eth come from laevitas_refresh.py (recover's
-  laevitas step and the 05:35 slot), which extends them into data/raw/basis_<asset>_v.json. When its guard refuses
+  laevitas step and the 05:37 slot), which extends them into data/raw/basis_<asset>_v.json. When its guard refuses
   the vendor's rows it writes nothing, prints a line naming the series and the reason, and exits 3: a laevitas FAIL
   that is not retried, because the same rows come back. Report that line to the owner; do not pull by hand. It never
   rewrites a saved day: a line '<stem>: kept the saved row on N overlap days the vendor now reports differently' is a
@@ -199,12 +199,33 @@ change applies from the next run after recover merges it. A key left out takes t
   -10%) is 10 points or more from the P&L last posted for it this week (0 at entry), either way: a new high, a fall
   from a posted high and a round trip all post, and the line gives the P&L last posted. Shorts also give the price
   move. Before the entry close the list is pending and nothing is alerted. LATE rows are not positions. A list written
-  after its entry close (listed_at after the entry row's day: the Tuesday refresh ran late) is alerted, and each line
-  says "listed <day>, after the entry close": its P&L is the model's, from a close the owner could not trade. A new
-  week starts from zero.
+  after its entry close (listed_at after the entry row's day: no run wrote it before the Tuesday close) is alerted, and
+  each line says "listed <day>, after the entry close": its P&L is the model's, from a close the owner could not trade. A new
+  week starts from zero. While the paper desk holds the same week, each line ends with what the name is there: "1.25% of
+  the paper book, costs 0.16%" (the weight at entry, and what the price move alone makes of the book), or "not in the paper
+  book". A name only the desk holds is watched too. A coin the two hold on opposite sides posts as the desk has it.
 - Basket (basket_step_pct, 5): mean move of the longs minus mean move of the shorts since entry, posted the same way.
   The line gives the long leg and the short leg with the P&L sign, so they add up to the spread: "short leg +2.0%"
-  means the shorts fell 2%.
+  means the shorts fell 2%. It is the board's list at equal weights, never the paper book.
+- Paper desk (desk_lines, true; desk_max_age_days, 2), each line once for its event, all in percent of the paper book:
+  - "DESK paper trades for tonight's close": the list is frozen, on the Tuesday. Cut to the largest names when it is long;
+    the Desk tab has all. "Kept out by missing daily bars" names coins the list lacks because the panel has holes.
+  - "DESK paper book entered the list of <Monday> at the <Tuesday> close": instead of the trades line, when the list was
+    frozen too late for a run before the close (the desk's 23:50 run, or the box down then). The trades are on the Desk tab.
+  - "DESK paper book X% below its peak": at 50, 75 and 100 percent of the way to the brake while the book holds something,
+    and again only after a close at a new peak. "At live prices" is an estimate: the booked close moved by each coin's
+    price since, without the day's funding. Only the daily close stops the desk.
+  - "DESK paper book stopped on <day>": the brake, or the live record. See "The paper desk" for the way back.
+  - "DESK no targets yet, N hours to the close": from 18:00 UTC on a Tuesday without its list. Act on it as on DESK-LATE
+    in "The paper desk". The health check posts the same fault within the hour as `desk: list refused`: one fault, not two.
+  - "DESK no paper list was entered at the <Tuesday> close": after that close, also when the box was down over it. The week
+    is lost: nothing to do. The health check's `health cleared: desk: list refused` that follows within the hour only
+    means that the desk stopped waiting for that list.
+  Without the desk's key, or with one whose last close is over 2 days old, there are no such lines and the others are as they
+  were before the desk. ops/alerts_state.json says under desk.key whether it is used, and why not.
+- LS2 study: "LS2 gates passed", "LS2 gates failed: <gate>" and "LS2 verdict: ..." once per record in results/ that verifies.
+  Post them as they are and add nothing to a verdict. The health check also has `ls2_study: gates failed` for as long as it
+  stands.
 - Risk card (risk_dial_change, 0.05): dashboard/keys/risk.json's state differs from the one last posted, or its dial
   moved 0.05 from the dial last posted. The card is built each morning, so this posts after the morning build. The
   first run records the card and posts nothing.
@@ -233,9 +254,11 @@ change applies from the next run after recover merges it. A key left out takes t
     more than 5 times off both (mark_sanity_ratio). A squeeze that builds run by run is followed, and the name is
     watched again once a mark is back inside. After a gap in the marks (a STALE line before it) the jump can be real and
     the loss is not alerted: post the mark in data/intraday/marks.json beside the entry.
-- At most 8 lines a run (max_lines); past that, 7 and "+N more: ...". The state is ops/alerts_state.json (box-local);
+- At most 8 lines a run (max_lines); past that, 7 and "+N more: ...", and fewer when one Telegram message would not hold
+  them. The risk, DESK and LS2 lines come first. The state is ops/alerts_state.json (box-local);
   `sh scripts/py scripts/intraday_alerts.py --dry-run` prints what a run would post and saves nothing. Never edit or
-  delete the state file to re-post an alert: a deleted state re-posts every open position this week.
+  delete the state file to re-post an alert: a deleted state re-posts every open position this week, the trades of a list
+  that is not entered yet, and the newest LS2 line.
 
 ## The GitHub inbox
 Since 2026-12-17 an instruction can come as a file: the owner merges a pull request that adds inbox/<id>.md, the job
@@ -289,7 +312,7 @@ stop until the credit returns or the owner pins those jobs to another provider (
 <name> --model <model>`); that is the owner's decision.
 
 ## The Binance universe
-The scheduler runs scripts/universe_refresh.py daily at 04:10 UTC (since 2026-12-17; before, data/universe.csv was
+The scheduler runs scripts/universe_refresh.py daily at 04:12 UTC (since 2026-12-17; before, data/universe.csv was
 frozen at about 2026-11-02). One exchangeInfo call says which USDT perps trade and which settled. A settled name is
 marked delisted with the last day it traded, once data/panel_xs (or Binance's klines) shows no volume after its
 settlement day; a new coin perp is added 7 days after its listing. It never removes a name, and the panel files stay.
@@ -310,7 +333,7 @@ Lines to read:
 - The health check posts `universe_refresh: <SYMBOL> relisted since <date>: <what>` once for each of these that needs the
   owner (ops/universe_relisted.json): a coin that is not live until the owner decides, or any symbol with days of the new
   contract in its old file. Post it unedited and change nothing by hand. The decision goes into DECIDED in
-  scripts/universe_refresh.py through a pull request; the line is cleared after the next 04:10 run.
+  scripts/universe_refresh.py through a pull request; the line is cleared after the next 04:12 run.
 - `ENDS-SOON`: a live name with a settlement date set by the exchange.
 Perps on stocks, indices, FX and commodities are not added; data/binance_listings.csv has every USDT perp with its type,
 listing date and status. The files before a change are in data/universe_history/. Do not run build_universe_csv.py to
@@ -360,6 +383,64 @@ missing`, nothing asked or written) instead of starting it again from empty: put
 line and leave it to the owner. The board's
 `FUND-STALE ls_board` line says how many names had none on the day and which decile names were left unfiltered.
 
+## The long/short book on the page
+scripts/ls_live.py (since 2026-12-17) puts the ledger's open week on the page at live prices: each name's entry close
+(its data/panel_xs close on the Tuesday of the week) and Binance mark (data/intraday/marks.json, written by the live
+daemon every 5 minutes), the price move since entry, the side's result (a short's is the move with the sign turned),
+each side's equal-weight average, the spread (long minus short), BTC over the same time, the names without a price and
+why, how fresh the funding behind the board's names is now, when the next list is written and entered, and the history
+test the rule failed. Percent only, never a size. It reads files on the box and calls no vendor.
+- The scheduler runs `ls_live.py --push` every hour at :10. It writes dashboard/keys/ls_live.json and pushes the same
+  bytes as `ls_live.json` at the dashboard repository's root, alone in its commit, built on GitHub's main (the box's
+  dashboard branch and files are not used). The page reads that file. No commit when only the time stamp changed. The
+  daily refresh (06:35) writes the key too, after the board and the paper desk, so the morning's data.json carries it
+  as `ls_live` and says whether the desk froze the list in that refresh.
+- Its push takes the same lock as recover's (recover.lock, with the inbox's marker): a recover at work makes it skip
+  the slot (exit 75, `push skipped`); a recover waits up to a minute for it. A push refused because main moved is
+  built again on the new tip. The token goes to git through the environment, as for every push here.
+- Lines: `SUMMARY ls_live <time>: wrote dashboard/keys/ls_live.json; push pushed|unchanged|skipped|failed: <why>`.
+  Exit 2 is `push failed` (GitHub unreachable, or refusing): the scheduler tries again in the hour and the health check
+  posts `ls_live: failed`; post the SUMMARY line. Exit 1 is a key that could not be built or written: post the line.
+  ops/ls_live_last.json (box-local) keeps the last run's outcome.
+- `ls_live: funding of the board's N names ...: F within 3 days of <day>, S older, X none`: S above 0 hours after a
+  :35 funding run that wrote, or the same counts day after day, is a funding problem: read the `## data/panel_xs
+  funding` lines above. The board itself changes only at the next daily refresh, or on the Tuesday of a list not written
+  yet at the paper desk's :50 run (`board.next_build_at` in the key), and the open week's list never changes: fresh
+  funding reaches the next list.
+- `no price: <side> <SYMBOL> (<why>)`: no data/panel_xs close on the entry day, no live mark (not a Binance USDT
+  perpetual), or a mark more than 5 times off both the entry and the last mark the Telegram alerts took for the name
+  (the alerts' own test, so the page and Telegram count the same names). In the first hours of a week every name and
+  BTC say `the <day> close is not on data/panel_xs yet`: normal until panel_append writes that row (about 00:45 UTC);
+  only after 8 hours does it read `no <day> close`, a fault. A STALE price time means the live daemon's marks are old:
+  `sh scripts/py scripts/recover.py --check`.
+- `ls_live: next list <week> not written yet, waits for ...`: the board writes Monday's list once panel_append is done
+  with that Monday and 98% of its names have that Monday's funding (its `LEDGER-WAIT` line; `next_list.waits` in the
+  key gives the count), and from 16:00 UTC on the Tuesday with what is on file. While the paper desk takes the board's
+  list, the desk runs the board at :50 each hour of the Tuesday (`WAIT ... LEDGER-WAIT` in "The paper desk"): the list
+  is written at about 02:50, at the 06:35 refresh, or by the 16:50 run at the latest, and the desk freezes it in the
+  same run. Pending, not late, until the Tuesday close (24:00 UTC): nothing to do. With the desk off, stopped or on
+  LS2's list, only the 06:35 refresh runs the board: a list that waits then is written the next morning, after its
+  entry close (the line says so); on the Tuesday, `sh scripts/py scripts/recover.py --refresh` after 16:00 UTC writes
+  it in time. From the Tuesday 00:00 UTC it also waits, at any hour, for Monday's bars (`waits for <week>'s daily bars
+  on data/panel_xs (K of the N names have one, BTC has|has not; ...)`): without them no run writes it, not even after
+  16:00, and the line gives no time. Normal until panel_append has stored Monday (about 00:45); later it is
+  panel_append down or behind, and the desk's DESK-LATE follows from 17:00: act on that, as in "The paper desk".
+- `ls_live: next list <week> LATE`: the Tuesday close passed without the list, as the desk's DESK-LATE and missed week
+  have it. The next daily refresh once Monday's bars are on file writes it (the line says when it still waits for
+  them), the week is held from that close on the page and in Telegram, each name marked listed late, and the paper
+  desk holds nothing that week. Act on the DESK-LATE line before it, as in "The paper desk".
+- `ls_live: paper desk, week <week>: ...` and the next list's line: what the desk holds of the list. Where the two
+  could differ, the ledger (results/ls_ledger.csv) is what this page, the basket and the position alerts count, and the
+  frozen file (results/desk_targets/<week>.json) is the paper book; the desk takes the board's list name for name
+  (`same_list` in the key), leaving out coins it cannot trade, each with its reason. Both enter at the same Tuesday
+  close. A name's entry is its data/panel_xs close, here and in Telegram (or the entry Telegram took first this week,
+  where the panel's changed since); the price the desk booked is shown beside it (`paper.entry`), and is used only when
+  the panel has no close. `PROBLEM the paper desk froze other names ...`, or an entry more than 0.5% off the desk's
+  booked one, should never happen: post the line. `The paper desk's book had not started by this week` is the open
+  week of a desk with no list frozen yet (switched on after that week's entry close): as its own key, it counts no
+  week missed before its first list.
+Never add a dollar amount, a position size or a balance to this key: the dashboard repository is public.
+
 ## The long history store
 data/panel_xs_long holds every USDT perp Binance ever listed, one file per contract life, daily from its first day, in
 data/panel_xs's columns and units. It exists because the panel's live names start around 2022-10-06 while the names that
@@ -385,3 +466,94 @@ first full store will likely need a few. Its column crypto is 1 for coins. A dea
 life of its own with kind unknown and crypto 1; a WARN line names the ones whose type is a guess. The last days of a
 contract that ended this month come from the archive's daily files, in the round after its end, and their funding once the
 month is over; until then a WARN line says so, and neither is a failure.
+
+## The paper desk
+A long/short book on paper, and the LS2 study that decides which list it holds (research/outside/LS2_PREREG.md). No
+order is placed anywhere, and every size is percent of the book. Both run from the scheduler and need no model. Nothing
+here is fixed by hand on the box: post the line, and change files through a pull request or with the commands below.
+
+Every hour at :50, and in the daily refresh, scripts/desk_run.py marks the open book for each closed day, looks at the
+brake and the live record, and on a Tuesday (UTC) freezes the list of Monday in results/desk_targets/<week>.json. It is
+entered on paper at Tuesday's close and never changed. Lines and exits:
+- Exit 0: done. Exit 75, `WAIT <what>`: something is not on file yet; the next hour tries again. Nothing to do.
+  `WAIT another desk_run.py is at work`: two runs met, the other one does it. On a Tuesday from about 00:50 until
+  Monday's funding is in (panel_xs_funding, about 02:35), `WAIT there is no list for <week>; alt_ls_board.py exit 0:
+  LEDGER-WAIT ...` is the board waiting for Monday's bars and funding before it writes its week: from 16:00 UTC it writes
+  it with what is on file. The page's next list says the same (`ls_live: next list <week> not written yet, waits for
+  ...`): pending until the Tuesday close, late only after it.
+- `FROZEN results/desk_targets/<week>.json: <rule>, N long, N short, N left out`: the list is taken. If it goes on with
+  `missing daily bars alone kept N coins off the list`, the panel has holes: the same names are on the page and in the
+  file. Until 16:00 UTC a list waits while more than 2% of the coins it could have are lost that way, after it while
+  more than 20%.
+- `FUNDED <coin> <day>`: late funding replaced the charge for it. Nothing to do.
+- Exit 2, `DESK-CONFIG <why>`: ops/desk.json cannot be used, or the LS2 score record cannot. No new list is taken; the
+  open book is still marked. The file is put right by a pull request; the record as below.
+- Exit 2, `DESK-FREEZE <error>`: Monday's list could not be sized. Tried again every hour until Tuesday 24:00 UTC. Post
+  it at once: the week is missed otherwise, and a missed week is never filled in.
+- Exit 2, `DESK-LATE none yet for <week>, ...: <what it waits for>`: past 17:00 UTC on Tuesday without a list. Run
+  `sh scripts/py scripts/desk_run.py --check` and post its `panel`, `holes` and `list` lines with the DESK-LATE line, and
+  say that the week is lost at 24:00 UTC. If `panel` says the last whole day is not yesterday, the panel_append daemon is
+  behind: as in "Something is down, stale or unclear". The desk runs the list's own script itself every hour: do not
+  run it by hand.
+- Exit 3, `DESK-REFUSED <why>`: the book's files do not add up, or an input cannot be read. The book and the page stay
+  as they were. Nothing is lost by it: the days are booked once the cause is gone. A full disk: free space. A file
+  changed or gone: `git checkout HEAD -- results/desk_targets/<week>.json`, or all three of
+  `results/desk_trades.csv results/desk_positions.csv results/desk_nav.csv` together; the next run books the days since
+  that commit again and gets the same. A week git does not have yet (frozen since the last daily refresh): post it and
+  change nothing.
+- The health check posts `desk: <config|score_record|list|book> refused since <date>: <why>` once for each
+  (ops/desk_refused.json, which a clean run removes; do not edit it). `desk_record` in a recover record: a frozen or
+  scored file was changed after it was written and is not committed, so that GitHub keeps the good copy; put it back
+  with the same `git checkout HEAD --`.
+
+In Telegram the desk speaks through regime-alerts-script: the trades of a frozen list, the way to the brake, a stop, a
+late list and a missed one ("Intraday alerts" above). Those lines need nothing done but the late list.
+
+The day before a list, every Monday after the 06:35 refresh: `sh scripts/py scripts/desk_run.py --check`, and post its
+lines when the exit is not 0. It writes nothing, asks no vendor and takes no lock, so it may run at any time, also
+through the inbox. It prints the config, the rule and its label, the panel's last whole day, how many coins are
+tradeable and eligible, how many lack funding, how many are lost to missing bars, whether a list would have to wait, the
+last list sized on trial, and its time and memory. Exit 0: a list could be frozen. Exit 75: it would wait, the line
+`list` says for what. Exit 2 and 3 as above.
+
+ops/desk.json, through a pull request only:
+- `"enabled": false` acts from the next list on. A list that is frozen by then is entered and held to its exit. It
+  leaves no position early: only the exit by time and the brake do.
+- After a stop (the brake, or the look at week 52 or later) everything leaves at the next close and no list is taken.
+  The page names the epoch that starts it again: set `"epoch"` to that number or a higher one. A lower one does
+  nothing. The index starts again at 100 and the stopped record stays. Only the owner restarts it, and a new rule does
+  not.
+- An epoch never goes back: a lower one than was used is a DESK-CONFIG.
+
+The LS2 study, ls2_study, daily at 02:12 UTC, scripts/ls2_run.py --stage auto, one step a night and one attempt. A step
+may take up to 40 minutes; the hour's other jobs then run late and nothing else happens. The gates run the first night
+on which the long history store is complete and passes its check, the score on a later night, once. From then on the
+desk's next list is the verdict's; the book that is open runs to its exit. On a Tuesday a list frozen before the score
+is written stays; one not frozen by then is the verdict's (the board's list waits for Monday's funding, often until
+about 02:50, so on a Tuesday night of the score the week is usually the verdict's).
+- Exit 75, `SUMMARY ls2 auto <day>: waiting: ...`: the store is not complete. Every night until then, a few seconds, no
+  post.
+- `ls2_study: store refused: Data: <reasons>` from the health check: the store is complete and check_panel_long.py
+  refuses it. Post it. What is real goes into ACCEPTED in that script or into left_out in
+  research/outside/ls2_classes.json, by pull request.
+- `ls2_study: score waits: <reason>`: the gates passed and the store is no longer fit, or is being written to. Every night
+  tries again. Standing for a second day, it is as `store refused`.
+- Exit 1, `ls2_study: gates failed: <gate>: <detail>`: there is no verdict. The gates run again by themselves only when
+  the code or the data has changed. Post it; no rule, threshold or cost is changed for it.
+- Exit 1 with `FAIL ... does not verify`: the record just written is damaged. Post it, change nothing.
+- Exit 3, `REFUSED ls2 <stage> <day>: <why>`: one of the cases below, or one of the study's files is not as committed.
+  Then `git status` names the file; put it back with `git checkout HEAD -- <file>`.
+- Between gates that passed and the score these five files must not change, or the gates run again and the score comes
+  a night later: regime_tester/ls_core.py, regime_tester/ls2.py, scripts/ls2_run.py, research/outside/LS2_PREREG.md and
+  research/outside/ls2_classes.json. Merge no pull request that touches one of them in those nights.
+A score record is written once and never made again. If it is lost or damaged, both scripts stop and say so:
+- `results/<day>_ls2_score.json was written ... and is not on disk`, or `payload edited after it was written`: the
+  daily refresh has committed it, so `git checkout HEAD -- results/<day>_ls2_score.json`. If git does not have it, post
+  that: the owner decides, and nobody deletes the line in ops/results_ledger.jsonl to have it scored again.
+- `no matching line in ops/results_ledger.jsonl`: the ledger is kept on the box only and lost its line. Run
+  `sh scripts/py scripts/ls2_run.py`: it prints the line whole. Compare its payload_sha256 with the one in GitHub's
+  copy of the record, then append the line at the end of ops/results_ledger.jsonl.
+
+A file edited on the box into the very text that a pull request brings no longer stops the merge: recover puts it back
+to HEAD first and says so (`N file(s) edited here into what origin/main has`, and the field same_as_github in its
+record). Any other edit of a file that main changes still does, and the `sync:research` line names it.

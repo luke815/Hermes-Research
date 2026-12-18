@@ -18,12 +18,19 @@ ops/panel_xs_funding_failing.json
 ops/panel_xs_funding_filled.json
 ops/panel_xs_long_refused.json
 ops/universe_relisted.json
+# the paper desk (scripts/desk_run.py): the faults that stand, and files on their way into place, which the next run clears
+ops/desk_refused.json
+ops/desk_refused.json.next
+results/desk_*.csv.next
+results/desk_targets/*.tmp
 ops/boot.json
 ops/supervise_last.json
 ops/supervise_last_post
 # intraday alerts (scripts/intraday_alerts.py, ops/cron/scripts/regime_alerts.sh): box state, never committed
 ops/alerts_state.json
 ops/alerts_last_crash
+# the long/short book on the page (scripts/ls_live.py): the last run's outcome, box state
+ops/ls_live_last.json
 # every USDT mark, rewritten by the live daemon every five minutes
 data/intraday/marks.json
 # the long daily store and its parts; rebuilt by scripts/panel_xs_long.py

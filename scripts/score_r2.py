@@ -4,7 +4,7 @@ The state machine is regime_tester.risk, which follows research/RISK_REGIME.md s
 call of scripts/build_risk.py's refresh(): one readings frame from data/panel.csv and the derivatives store, one
 walk with the five-day hysteresis and the vol scalar, and the whole risk key written from it. Until 2026-12-17 it
 ran the state machine on the raw panel and laid state, dial and rules over a key other scripts had written on other
-days, with a vol scalar read from a panel row that has no volatility column. The scheduler runs it at 06:50, after
+days, with a vol scalar read from a panel row that has no volatility column. The scheduler runs it at 06:48, after
 recover's refresh has written the same card, so the slot is a retry, not a second computation. The results file is
 written by this script, with the payload keys it always had.
 """
@@ -26,7 +26,7 @@ def main():
     card, facts = build_risk.refresh()
     with open(os.path.join(ROOT, "scripts", "scheduler.py")) as handle:
         scheduler = handle.read()
-    slot = '"name": "risk_state", "at": "06:50", "script": "scripts/score_r2.py"'
+    slot = '"name": "risk_state", "at": "06:48", "script": "scripts/score_r2.py"'
     payload = {
         "item": "R2",
         "as_of": card["as_of"],

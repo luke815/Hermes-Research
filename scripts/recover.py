@@ -49,7 +49,7 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import code_since  # beside this file, stdlib only: whether code changed between two commits, procmgr's rule too
@@ -408,10 +408,95 @@ def settle_conflicts(repo: Path, keep_local: tuple = ()) -> bool:
     return True
 
 
+def code_like(path: str) -> bool:
+    return path.endswith((".py", ".sh")) or path == "scripts/py"
+
+
+def tree(repo: Path, commit: str, paths: list) -> dict:
+    """{path: (mode, blob)} of those paths in a commit; a path it does not have is not in it."""
+    r = git(repo, "ls-tree", "-z", "--full-tree", commit, "--", *paths, extra_env={"GIT_LITERAL_PATHSPECS": "1"})
+    rows = (rec.partition("\t") for rec in r.stdout.split("\0") if rec)
+    return {path: (meta.split()[0], meta.split()[2]) for meta, _, path in rows}
+
+
+def put_back_same(repo: Path, skip: tuple = ()) -> list:
+    """Before a merge: every tracked file edited here into what origin/main has goes back to HEAD's copy. Returns
+    [(path, its bytes or None, its file mode, its index entry or None)], for redo_edits.
+
+    Git refuses a merge over an edited file also when the merge would write the very same bytes. On 2026-12-17 three
+    files on the box held edits that a pull request was to bring word for word: from its merge on, no merged code would
+    have reached the box. Nothing is lost by this, because the merge brings the same content a moment later, and only
+    under these conditions, or the file is left alone like any other edit:
+      - only GitHub changed the file since the two sides parted. With a commit of it here as well, the merged file
+        would be a third one
+      - the file as it lies here, and what is staged of it, are each HEAD's or origin/main's. A third version that was
+        staged, or a file mode that neither side has, would be gone
+      - a file deleted here goes back too when origin/main has deleted it. One that origin/main deletes and that holds
+        an edit here stays
+    Not looked at: a symbolic link, an open merge, an untracked file."""
+    if git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
+        return []
+    base = git(repo, "merge-base", "HEAD", "origin/main").stdout.strip()
+    r = git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no", "--ignore-submodules=all")
+    edited = [rec[3:] for rec in r.stdout.split("\0") if rec and "U" not in rec[:2] and rec[3:] not in {*skip, *BOX_LOCAL}]
+    if not base or not edited:
+        return []
+    head, main, old = (tree(repo, commit, edited) for commit in ("HEAD", "origin/main", base))
+    literal = {"GIT_LITERAL_PATHSPECS": "1"}
+    modes = git(repo, "config", "--bool", "core.fileMode").stdout.strip() != "false"  # else git looks at no file's mode
+    out = []
+    for path in edited:
+        full, mine, theirs = repo / path, head.get(path), main.get(path)
+        if mine != old.get(path) or theirs == mine or full.is_symlink() or full.is_dir():
+            continue
+        listed = git(repo, "ls-files", "-s", "-z", "--", path, extra_env=literal).stdout.split("\0")[0].split()
+        staged, here, data, mode = (listed[0], listed[1]) if listed else None, None, None, 0
+        if full.is_file():
+            blob = git(repo, "hash-object", "--", path).stdout.strip()
+            data, mode = full.read_bytes(), full.stat().st_mode
+            here = (("100755" if mode & 0o100 else "100644") if modes or not (staged or mine) else (staged or mine)[0], blob)
+
+        def kept(entry, mine=mine, theirs=theirs) -> bool:
+            """Nothing of this version is lost once the file is origin/main's."""
+            if entry in (mine, theirs):
+                return True
+            return bool(entry and theirs and entry[1] == theirs[1] and entry[0] in (theirs[0], mine[0] if mine else ""))
+        # edited on disk into main's copy (a mode that only main changed aside), or only staged as it
+        if not kept(here) or not kept(staged) or (here == mine and staged == mine):
+            continue
+        if mine:
+            done = git(repo, "checkout", "-q", "HEAD", "--", path, extra_env=literal).returncode == 0
+        else:  # staged as a new file, and origin/main has it
+            done = git(repo, "rm", "-q", "--cached", "-f", "--", path, extra_env=literal).returncode == 0
+            if done:
+                full.unlink(missing_ok=True)
+        if done:
+            out.append((path, data, mode, staged))
+    return out
+
+
+def redo_edits(repo: Path, put_back: list) -> None:
+    """The merge did not come about: every file of put_back_same as it was, on disk and in the index, so the box goes on
+    running what it ran."""
+    for path, data, mode, staged in put_back:
+        full = repo / path
+        if data is None:
+            full.unlink(missing_ok=True)
+        else:
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_bytes(data)
+            full.chmod(mode & 0o7777)
+        if staged:
+            git(repo, "update-index", "--add", "--cacheinfo", f"{staged[0]},{staged[1]},{path}")
+        else:
+            git(repo, "update-index", "--force-remove", "--", path)
+
+
 def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     """Fetch origin and merge origin/main. Local edits to tracked files are committed first so nothing is lost;
     for files in keep_local a conflicting hunk keeps the local side (generated files only), and the inbox's answers and
-    items are always GitHub's (restore_outbox, settle_conflicts). Any other conflict aborts."""
+    items are always GitHub's (restore_outbox, settle_conflicts). An edit that origin/main has word for word makes way
+    for the merge (put_back_same). Any other conflict aborts."""
     if not (repo / ".git").exists():
         record(f"sync:{name}", False, f"{repo} is not a git checkout")
         return
@@ -432,14 +517,19 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
     mine = [p for p in keep_local if p in dirty]
     if mine:  # only the generated files this script owns are committed; other edits stay uncommitted
         git(repo, "commit", "-q", "-m", f"recover: {', '.join(mine)} before sync", "--", *mine)
-    dirty = [p for p in dirty if p not in mine]
+    same = put_back_same(repo, keep_local)
+    names = [row[0] for row in same]
+    edits = [p for p in dirty if p not in mine]
+    dirty = [p for p in edits if p not in names]
     # the detail is cut at 400 characters, so code edits go first and the full list goes in its own field:
     # a code file edited on the box changes what every run computes and must never be cut off the record
-    code = [p for p in dirty if p.endswith((".py", ".sh")) or p == "scripts/py"]
+    code = [p for p in dirty if code_like(p)]
     left = (f"{len(dirty)} uncommitted edits left as they were, code first: {code + [p for p in dirty if p not in code]}"
             if dirty else "uncommitted edits left as they were: none")
     if put_back:
         left = f"{put_back} written by hand here, put back (copies in ops/inbox_state/strays); {left}"
+    if names:  # first: it is why these files are no edits any more
+        left = f"{len(names)} file(s) edited here into what origin/main has, put back to HEAD for the merge: {names}; {left}"
     behind = git(repo, "rev-list", "--count", "HEAD..origin/main").stdout.strip() or "?"
     ahead = git(repo, "rev-list", "--count", "origin/main..HEAD").stdout.strip() or "?"
     m = git(repo, "merge", "--no-edit", "origin/main")
@@ -449,11 +539,15 @@ def sync(name: str, repo: Path, keep_local: tuple = ()) -> None:
         conflicts = git(repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
         if git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
             git(repo, "merge", "--abort")
+        if same:
+            redo_edits(repo, same)
+            left = left.replace(" put back to HEAD for the merge:", " put back for the merge and, as it failed, edited again:")
         record(f"sync:{name}", False, f"merge with origin/main failed ({conflicts or tail(m.stdout + m.stderr)}); "
-               f"aborted; {left}", uncommitted=dirty, uncommitted_code=code)
+               f"aborted; {left}", uncommitted=edits, uncommitted_code=[p for p in edits if code_like(p)],
+               same_as_github=names)
         return
     record(f"sync:{name}", True, f"was {behind} behind and {ahead} ahead of origin; merged; {left}",
-           behind=behind, ahead=ahead, uncommitted=dirty, uncommitted_code=code)
+           behind=behind, ahead=ahead, uncommitted=dirty, uncommitted_code=code, same_as_github=names)
 
 
 # ---------------------------------------------------------------- re-launch on merged code
@@ -760,8 +854,16 @@ def refresh() -> None:
     # names have a full 50-day window, as after a panel_xs hole) writes nothing and is a FAIL, the last key stays
     run("internals", script("internals.py"), timeout=300)
     # the whole risk card from one walk of today's panel, so the push below carries it for panel_end; exit 3 is a
-    # card whose parts disagree (RISK-CARD-REFUSED), nothing written. score_r2.py at 06:50 runs the same build again
+    # card whose parts disagree (RISK-CARD-REFUSED), nothing written. score_r2.py at 06:48 runs the same build again
     run("risk", script("build_risk.py"), timeout=600)
+    # the paper desk, after the board whose list and history test it shows and before its key goes on the page. 75: it
+    # waits for something, or the scheduler's :50 run is at work. 2 and 3 are FAILs: ops/RUNBOOK.md, "The paper desk"
+    run("desk", script("desk_run.py"), timeout=900, ok_codes=(0, 75))
+    # the open week's baskets at live prices, from the ledger and the board just written, and after the desk, so that a
+    # list it froze in this run is said to be frozen; the push carries the key in data.json, and the scheduler's :10
+    # slot puts the same key on GitHub each hour (ops/RUNBOOK.md, "The long/short book on the page"). No --push here:
+    # this run holds the lock that one takes
+    run("ls_live", script("ls_live.py"), timeout=300)
     run("assemble", script("assemble_dashboard.py") + ["--no-push"], timeout=300)  # commit_and_push pushes it
 
 
@@ -853,14 +955,20 @@ def research_files(today: str) -> list:
     git repair refuses to reset over a recovery commit GitHub lacks (a test checks this)."""
     # reports/heat_data.json is tracked and only the box can build it (the heat step): committed here, so the box
     # copy never sits dirty and a later merge cannot be refused over it
-    # results/<date>_l10_refresh.json is the record of laevitas_refresh.py (recover's laevitas step and the 05:35
+    # results/<date>_l10_refresh.json is the record of laevitas_refresh.py (recover's laevitas step and the 05:37
     # slot, merged across the day's runs); the N10 notice cites it, so it goes to GitHub with the run's record.
     # commit_research adds an earlier day's left behind (l10_records)
     # results/<date>_regime-daily-digest.json is the 07:30 digest's record: on GitHub it shows an outside check that the
     # digest ran. The daily refresh is at 06:35, so the digest is usually committed by the next day's (digest_records)
+    # the LS2 study's records, its weekly ledger and the paper desk's files: targets that are on GitHub before their entry
+    # close are what shows that nothing was filled in afterwards. desk_records adds an earlier day's
+    day = date.fromisoformat(today)
+    monday = day - timedelta(days=(day.weekday() - 1) % 7 + 1)  # the last one that is over, whose list is frozen by now
     return [f"results/{today}_recover.json", f"results/{today}_ls_board.json", "results/ls_ledger.csv",
             f"results/{today}_risk_daily.json", f"results/{today}_l10_refresh.json", f"results/{today}{DIGEST}",
-            "ops/daemons.default.json", "reports/heat_data.json"]
+            f"results/{today}_ls2_gates.json", f"results/{today}_ls2_score.json", "results/ls2_ledger.csv",
+            f"results/desk_targets/{monday}.json", "results/desk_trades.csv", "results/desk_positions.csv",
+            "results/desk_nav.csv", "ops/daemons.default.json", "reports/heat_data.json"]
 
 
 def l10_records() -> list:
@@ -918,12 +1026,48 @@ def digest_records() -> list:
     return out
 
 
+DESK_RECORDS = ("*_ls2_gates.json", "*_ls2_score.json", "desk_targets/*.json")  # in results/
+
+
+def desk_records() -> list:
+    """Every day's LS2 gates and score record and every frozen week of the paper desk on the box, as they were written. The
+    study runs at 02:12 and the desk every hour, so a run may well find one of an earlier day, or one written while it
+    worked past midnight.
+
+    One that was changed since it was written stays on the box and is a FAIL: GitHub's copy is what the runbook puts back,
+    and a changed one committed over it would take that away. So does one that cannot be read."""
+    files = sorted(f for pattern in DESK_RECORDS for f in (ROOT / "results").glob(pattern) if f.is_file())
+    out, changed = [], []
+    if not files:
+        return out
+    try:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from regime_tester.results_io import payload_sha256
+    except ImportError as exc:
+        record("desk_record", False, f"no LS2 or desk record committed, its hash cannot be checked: {exc}")
+        return out
+    for f in files:
+        good = False
+        with contextlib.suppress(OSError, ValueError, KeyError, AttributeError, TypeError):
+            payload = json.loads(f.read_text())
+            good = payload.pop("provenance")["payload_sha256"] == payload_sha256(payload)
+        (out if good else changed).append(f"results/{f.relative_to(ROOT / 'results')}")
+    if changed:
+        record("desk_record", False, f"{len(changed)} changed after it was written, not committed: {', '.join(changed)}; "
+               "ops/RUNBOOK.md, The paper desk, says how to put GitHub's copy back")
+    return out
+
+
 def commit_research(label: str, pe: str | None) -> None:
-    """Commit only the files this run wrote, an earlier day's l10 record and the digest's records (ops/python_path is
-    box state and is never committed)."""
+    """Commit only the files this run wrote, an earlier day's l10 record, the digest's records and those of the LS2 study
+    and the paper desk (ops/python_path is box state and is never committed)."""
     today = datetime.now(timezone.utc).date().isoformat()
-    mine = [m for m in research_files(today) if (ROOT / m).exists() and not m.endswith(DIGEST)]
-    mine += [m for m in l10_records() + digest_records() if m not in mine]
+    by_hash = digest_records() + desk_records()  # these only as a script wrote them, today's too
+    checked = (DIGEST, "_ls2_gates.json", "_ls2_score.json")
+    mine = [m for m in research_files(today) if (ROOT / m).exists() and not m.endswith(checked)
+            and not m.startswith("results/desk_targets/")]
+    mine += [m for m in l10_records() + by_hash if m not in mine]
     if mine:
         git(ROOT, "add", "-f", "--", *mine)
         if git(ROOT, "diff", "--cached", "--name-only", "--", *mine).stdout.strip():

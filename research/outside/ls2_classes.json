@@ -1,0 +1,38 @@
+{
+ "about": "LS2_PREREG.md section 4 rule 1: names that are not coins, or are the benchmarks, whatever type Binance has on file. Written on 2026-12-17 from the archive's list of names (data/binance_symbols.txt), before any LS2 code ran on real data. Names are without USDT. regime_tester/ls_core.py reads exclude and left_out; kept is for the reader. A change here changes the study's hash, so the gates run again.",
+ "exclude": {
+  "BTC": "the hedge",
+  "ETH": "a benchmark, with BTC",
+  "USDC": "stablecoin",
+  "FDUSD": "stablecoin, no perp on 2026-12-17",
+  "TUSD": "stablecoin, no perp on 2026-12-17",
+  "BUSD": "stablecoin, no perp on 2026-12-17",
+  "USDP": "stablecoin, no perp on 2026-12-17",
+  "DAI": "stablecoin, no perp on 2026-12-17",
+  "USDE": "stablecoin, no perp on 2026-12-17",
+  "USDS": "stablecoin, no perp on 2026-12-17",
+  "USD1": "stablecoin, no perp on 2026-12-17",
+  "RLUSD": "stablecoin, no perp on 2026-12-17",
+  "PYUSD": "stablecoin, no perp on 2026-12-17",
+  "BTCDOM": "index contract: BTC's price against a basket of coins",
+  "DEFI": "index contract: a basket of DeFi coins",
+  "FOOTBALL": "index contract: a basket of fan tokens, settled",
+  "BLUEBIRD": "index contract: a basket of coins tied to Twitter, settled",
+  "ALL": "index contract: every coin perp in one basket",
+  "XAU": "metal: gold",
+  "XAUT": "metal: a token on gold",
+  "PAXG": "metal: a token on gold",
+  "XAG": "metal: silver",
+  "XPT": "metal: platinum",
+  "XPD": "metal: palladium",
+  "COPPER": "metal: copper"
+ },
+ "left_out": {},
+ "kept": {
+  "USTC": "once a stablecoin; it lost its peg in May 2022, before its perp was listed, and trades as a coin",
+  "FRAX": "the Frax chain's own coin, FXS before its rename, not the old stablecoin of that name",
+  "STABLE": "a chain's own coin, not a stablecoin",
+  "STBL": "a stablecoin issuer's own coin, not a stablecoin",
+  "USDEX": "not known offline on 2026-12-17. First funded on 2026-10-06, so under 120 days old in every week of the study. Look before the weekly list of 2027-02-08"
+ }
+}

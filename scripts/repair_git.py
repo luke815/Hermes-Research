@@ -20,17 +20,20 @@ Repair, per checkout on main, each step printed as one OK or FAIL line:
    and any fetch there, --refetch included, fails outright while main points at a missing commit; so a damaged
    object GitHub has comes back whole only this way, on any git version;
 3. fsck runs again; when it is clean, the checkout is done;
-4. otherwise the branch and the index are pointed at origin/main with `git reset --mixed origin/main` (the working
-   tree is untouched) only when all of these hold: the fetch worked (else origin/main may be stale); fsck ran to the
-   end (a timeout is not damage); the damage is in the commits GitHub lacks (`rev-list --objects HEAD --not
+4. otherwise the branch and the index are pointed at origin/main with `git read-tree origin/main` and then `git reset
+   --mixed origin/main` (the working tree is untouched; the reset alone dies on the damaged copy of a file changed
+   since) only when all of these hold: the fetch worked (else origin/main may be stale); fsck ran to the end (a
+   timeout is not damage); the damage is in the commits GitHub lacks (`rev-list --objects HEAD --not
    origin/main` fails; damage elsewhere, in a stash say, a reset cannot mend); and every file the box changed (where
    the working tree, the index or HEAD differs from origin/main, files origin/main lacks included, and the box's copy
    is not the merge base's) is one the box writes itself (dashboard: data.json; research: the recover records and
    the box results recover commits). A file only GitHub changed (a merged pull request the box has not merged: the
-   box's copy is the merge base's) is no obstacle: its working copy becomes GitHub's after the reset. The box's own
-   files are then committed again at once (recover commits only today's records, so an earlier day's would never
-   reach GitHub), ops/python_path aside (box state, never committed). Then the unreachable reflog entries of HEAD and
-   main alone are expired, so fsck stops walking into the dropped commits; the stash and other branches keep theirs.
+   box's copy is the merge base's) is no obstacle: its working copy becomes GitHub's after the reset; and no LS2
+   gates or score record on the box is stamped with a commit origin/main lacks (the reset drops that commit from the
+   history, and the record would never verify again; the study is scored once). The box's own files are then
+   committed again at once (recover commits only today's records, so an earlier day's would never reach GitHub),
+   ops/python_path aside (box state, never committed). Then the unreachable reflog entries of HEAD and main alone are
+   expired, so fsck stops walking into the dropped commits; the stash and other branches keep theirs.
    The reset line names the old tip: git keeps its objects for two weeks. Anything else is left alone and the FAIL
    line says why: the owner decides;
 4b. when the commits GitHub lacks are whole (so no reset), the damage is placed by what reaches it (added
@@ -58,6 +61,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -86,13 +90,16 @@ FETCH_TIMEOUT = 1800
 def box_owned(name: str) -> tuple:
     """Patterns of the files the box writes itself in each checkout: the only differences a reset may carry over.
     The research patterns cover every file recover.research_files() names (the risk card's record, the l10_refresh
-    record and the digest's joined them on 2026-12-17), and every day's l10_refresh and digest record
-    (recover.l10_records, recover.digest_records). Also the inbox's answers (scripts/inbox_lib.py publish, which writes
-    nothing that is not on this list); of those, a reset takes GitHub's copy: they are published there first."""
+    record and the digest's joined them on 2026-12-17, the LS2 study's and the paper desk's files with them), and every
+    day's l10_refresh, digest, gates, score and targets record (recover.l10_records, digest_records, desk_records). Also
+    the inbox's answers (scripts/inbox_lib.py publish, which writes nothing that is not on this list); of those, a reset takes
+    GitHub's copy: they are published there first."""
     if name == "dashboard":
         return ("data.json",)
     return ("results/*_recover.json", "results/*_ls_board.json", "results/*_risk_daily.json",
             "results/*_l10_refresh.json", "results/*_regime-daily-digest.json", "results/ls_ledger.csv",
+            "results/*_ls2_gates.json", "results/*_ls2_score.json", "results/ls2_ledger.csv",
+            "results/desk_targets/*.json", "results/desk_trades.csv", "results/desk_positions.csv", "results/desk_nav.csv",
             "ops/daemons.default.json", "reports/heat_data.json", "ops/python_path", "outbox/[0-9]*.md")
 
 
@@ -279,6 +286,24 @@ def take_github_copies(repo: Path, paths: list) -> tuple:
 
 def owned(path: str, patterns: tuple) -> bool:
     return any(fnmatch(path, pat) for pat in patterns)
+
+
+def stamped_off(repo: Path) -> list:
+    """The LS2 gates and score records in the checkout whose stamp names a commit that origin/main does not contain.
+
+    write_result stamps the HEAD of the moment, which is a commit GitHub lacks while pushes fail, and that is when a
+    repair resets. results_io.verify_result wants the commit in the history; a reset to origin/main takes it out, and
+    the record, written once, would never verify again. A record without a commit or one that cannot be read is left
+    to the scripts that read it."""
+    out = []
+    for path in sorted([*repo.glob("results/*_ls2_gates.json"), *repo.glob("results/*_ls2_score.json")]):
+        try:
+            commit = (json.loads(path.read_text(encoding="utf-8")).get("provenance") or {}).get("commit")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if commit and recover.git(repo, "merge-base", "--is-ancestor", str(commit), "origin/main").returncode != 0:
+            out.append(path.relative_to(repo).as_posix())
+    return out
 
 
 def git_version(repo: Path) -> tuple:
@@ -574,8 +599,16 @@ def _repair(name: str, repo: Path, stamp: str) -> bool:
         return line(False, f"repair:{name}", f"the box changed files it does not own and GitHub lacks the change "
                     f"({', '.join(foreign[:8])}{' ...' if len(foreign) > 8 else ''}); not reset, the owner "
                     f"decides. fsck: {why}")
+    lost = stamped_off(repo)
+    if lost:
+        return line(False, f"repair:{name}", f"{', '.join(lost[:4])} {'is' if len(lost) == 1 else 'are'} stamped "
+                    f"with a commit GitHub lacks, which the reset would drop: not reset, the owner decides. fsck: {why}")
     old = recover.git(repo, "rev-parse", "-q", "--verify", "HEAD").stdout.strip()
-    r = recover.git(repo, "reset", "-q", "--mixed", "origin/main")
+    # the index is made origin/main's first: the reset reads the index's copy of a file whose working copy changed
+    # since, and when that copy is the damaged blob it dies ("unable to read", git 2.48), as it would for the desk's
+    # files, rewritten each night after their commit. read-tree takes origin/main's copies without reading the old ones
+    r = recover.git(repo, "read-tree", "origin/main")
+    r = recover.git(repo, "reset", "-q", "--mixed", "origin/main") if r.returncode == 0 else r
     if r.returncode != 0:
         return line(False, f"reset:{name}", recover.tail(r.stderr) or f"git reset exit {r.returncode}")
     if repo == recover.ROOT:

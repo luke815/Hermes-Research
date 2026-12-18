@@ -19,5 +19,9 @@
  "_btc_watch": "WATCH lines: live BTC past the level at which the risk card's btc_vs_200d or weekly_band input flips at today's close.",
  "btc_watch": true,
  "_watch_max_per_day": "WATCH lines per input (btc_vs_200d, weekly_band) per UTC day. Each change of side from the side last said posts, so in a whipsaw the last line names the side price is on; the last one allowed says later crossings are not posted.",
- "watch_max_per_day": 6
+ "watch_max_per_day": 6,
+ "_desk_lines": "The DESK and LS2 lines (trades of the week's list, the way to the brake, a stop, a list that is late, the study's gates and verdict), and what the ALERT lines say of the paper book. false: only the lines there were before the desk. The brake, the size and the rule are in ops/desk.json.",
+ "desk_lines": true,
+ "_desk_max_age_days": "dashboard/keys/desk.json is not read once its last booked close (before the first one: its writing) is older than this, as on the Desk tab; the lines are then as without a desk.",
+ "desk_max_age_days": 2
 }
