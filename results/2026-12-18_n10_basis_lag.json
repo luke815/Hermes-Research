@@ -1,0 +1,45 @@
+{
+ "item": "N10",
+ "day": "2026-12-18",
+ "verify_panel": "PASS panel_end=2026-12-17 today=2026-12-18 age=1d rows=2523 trailing_blank_cols=0 dupes=0 missing_days=0",
+ "source_lag": {},
+ "listed": [],
+ "panel_end": "2026-12-17",
+ "basis_last": {
+  "basis_btc": "2026-12-17",
+  "basis_eth": "2026-12-17"
+ },
+ "clear": true,
+ "provenance": {
+  "script": "scripts/n10_basis_lag.py",
+  "script_blob": "1e85715e25dd2718cbc0303afd743707e146ee82",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/n10_basis_lag.py"
+  ],
+  "commit": "ba9b525ae54becd63e81d8437e21566a4765d111",
+  "written_at": "2026-12-18T08:02:58Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel.csv",
+    "kind": "file",
+    "bytes": 418731,
+    "mtime_ns": 1797579658644240726,
+    "sha256": "95a98153fc29c6dc6f32d2460971e6a6ca6b44a9ed84eed74b591837ea6d6480"
+   },
+   {
+    "path": "/opt/data/workspace/regime-tester/results/2026-12-18_hourly.json",
+    "kind": "file",
+    "bytes": 2253,
+    "mtime_ns": 1797579635411429707,
+    "sha256": "e0799b83742c297a0d3c937454a6c71722b14c371a3fbffcd836daa304b9cc9c"
+   }
+  ],
+  "payload_sha256": "c64307915b227dbd681a4837b6293bbac5328f199231f65e353dd396e9ee06cf"
+ }
+}
