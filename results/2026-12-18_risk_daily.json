@@ -1623,8 +1623,8 @@
    "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
    "/opt/data/workspace/regime-tester/scripts/build_risk.py"
   ],
-  "commit": "bb020860bf26d3b705883cce40d21efa06d0201c",
-  "written_at": "2026-12-18T06:38:08Z",
+  "commit": "4df8cf412c3331104a792953f9e107ed50b5e515",
+  "written_at": "2026-12-18T07:43:21Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -1632,7 +1632,7 @@
     "path": "data/panel.csv",
     "kind": "file",
     "bytes": 418731,
-    "mtime_ns": 1797575743477851246,
+    "mtime_ns": 1797579658644240726,
     "sha256": "95a98153fc29c6dc6f32d2460971e6a6ca6b44a9ed84eed74b591837ea6d6480"
    },
    {

@@ -29,11 +29,11 @@
    "largest": [
     [
      "/opt/data/workspace/regime-tester/data",
-     4310831103
+     4311189025
     ],
     [
      "/opt/data/workspace/regime-tester/data/laevitas",
-     1214341014
+     1214625760
     ],
     [
      "/opt/data/workspace/regime-tester/data/panel_xs_cache",
@@ -41,7 +41,7 @@
     ],
     [
      "/opt/data/workspace/regime-tester/dashboard",
-     324731821
+     327433278
     ],
     [
      "/opt/data/workspace/regime-tester/data/raw",
@@ -81,11 +81,11 @@
     ],
     [
      "/opt/data/workspace/regime-tester/ops",
-     141977562
+     142195706
     ],
     [
      "/opt/data/workspace/regime-tester/ops/logs",
-     129864169
+     130077047
     ]
    ]
   },
@@ -148,7 +148,7 @@
   {
    "step": "coinalyze",
    "ok": false,
-   "detail": "exit 75, 1 attempt(s): SUMMARY coinalyze status=behind behind={\"liquidation-history\":\"2026-12-16\"} requests=5 symbol_calls=24 | funding-rate-history: no bar for 2026-12-17 from the vendor for LYNUSDT_PERP.A (other series have it); not counted behind | open-interest-history: no bar for 2026-12-17 from the vendor for COPPERUSDT_PERP.A,HK0700USDT_PERP.A,LYNUSDT_PERP.A (other series have it); not coun",
+   "detail": "exit 75, 1 attempt(s): SUMMARY coinalyze status=behind behind={\"funding-rate-history\":\"2026-12-16\",\"open-interest-history\":\"2026-12-16\",\"liquidation-history\":\"2026-12-16\"} requests=6 symbol_calls=12 | open-interest-history: 1797465600 -> 1797465600 (3 symbols) 2026-12-17..2026-12-17, 1 days, not saved, failed twice: HTTP Error 404: Not Found: HK0700USDT_PERP.A,LYNUSDT_PERP.A,COPPERUSDT_PERP.A | st",
    "exit": 75,
    "attempts": 1,
    "gave_up": false
@@ -172,7 +172,7 @@
   {
    "step": "panel_end",
    "ok": true,
-   "detail": "panel ends 2026-12-17 (was 2026-12-16)",
+   "detail": "panel ends 2026-12-17 (was 2026-12-17)",
    "panel_end": "2026-12-17"
   },
   {
@@ -194,7 +194,7 @@
   {
    "step": "data_json",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3610417 panel_end 2026-12-17 series 122 dates 2523",
+   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3610438 panel_end 2026-12-17 series 122 dates 2523",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -218,7 +218,7 @@
   {
    "step": "macro",
    "ok": true,
-   "detail": "exit 0, 1 attempt(s): SUMMARY macro_pull stale=none failed=none age: DTWEXBGS 5bd (12-11, weekly), DFII10 2bd (12-16), WALCL 2bd (12-16, weekly), SP500 2bd (12-16), NASDAQCOM 1bd (12-17), VIXCLS 2bd (12-16), DGS10 2bd (12-16), usdt 0bd (12-18), usdc 0bd (12-18) | macro_pull: DGS10 269771 bytes in 9 s, last print 2026-12-16 | {\"written\": [\"macro_dxy\", \"macro_real10\", \"macro_fed_bs\", \"macro_spx\", \"m",
+   "detail": "exit 0, 1 attempt(s): SUMMARY macro_pull stale=none failed=none age: DTWEXBGS 5bd (12-11, weekly), DFII10 2bd (12-16), WALCL 2bd (12-16, weekly), SP500 2bd (12-16), NASDAQCOM 1bd (12-17), VIXCLS 2bd (12-16), DGS10 2bd (12-16), usdt 0bd (12-18), usdc 0bd (12-18) | macro_pull: DGS10 269771 bytes in 10 s, last print 2026-12-16 | {\"written\": [\"macro_dxy\", \"macro_real10\", \"macro_fed_bs\", \"macro_spx\", \"",
    "exit": 0,
    "attempts": 1,
    "gave_up": false
@@ -254,19 +254,9 @@
    "exit": 0,
    "attempts": 1,
    "gave_up": false
-  },
-  {
-   "step": "push:dashboard",
-   "ok": true,
-   "detail": "   c2a5cc6..81c9132  HEAD -> main"
-  },
-  {
-   "step": "push:research",
-   "ok": true,
-   "detail": "   bb02086..d56e028  HEAD -> main"
   }
  ],
- "written_utc": "2026-12-18T06:38:17Z",
+ "written_utc": "2026-12-18T07:43:27Z",
  "provenance": {
   "script": "scripts/recover.py",
   "script_blob": "07e303fdcf0957bcc62cd98682a5c41433307274",
@@ -284,8 +274,8 @@
    "--lock-wait",
    "30"
   ],
-  "commit": "d56e028ecbdae391cd66dbce4728f5c539d43efb",
-  "written_at": "2026-12-18T06:38:17Z",
+  "commit": "4df8cf412c3331104a792953f9e107ed50b5e515",
+  "written_at": "2026-12-18T07:43:27Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -293,7 +283,7 @@
     "path": "data/panel.csv",
     "kind": "file",
     "bytes": 418731,
-    "mtime_ns": 1797575743477851246,
+    "mtime_ns": 1797579658644240726,
     "sha256": "95a98153fc29c6dc6f32d2460971e6a6ca6b44a9ed84eed74b591837ea6d6480"
    },
    {
@@ -304,6 +294,6 @@
     "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
    }
   ],
-  "payload_sha256": "0eb82b21fd16893f08a207453f14d74d3993b3a46dbdba2e53b01685e9b69073"
+  "payload_sha256": "0c1761e06b136943c1329c021e12b2fe2fa7778af806c4332ce71c18a99412ad"
  }
 }
