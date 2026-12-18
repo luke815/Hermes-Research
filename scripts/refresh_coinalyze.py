@@ -17,21 +17,47 @@ a crash or the deadline keeps every chunk already saved.
 
 --deadline counts from the start of the process, lock wait included, so the run
 ends within it plus one request. Exit 0 when every live series of every endpoint
-is current through yesterday (UTC); 75 when work is left (a 429 that outlasts
-the deadline, a request that failed twice, the deadline, or another copy holding
-ops/locks/refresh_coinalyze.lock); anything else is a crash. An endpoint file
-that cannot be read is left as it is and reported behind as null, the others are
-still refreshed, and the run exits 1: no rerun fixes it. The last stdout line
-is the SUMMARY, and ops/coinalyze_status.json says the same.
+is current through yesterday (UTC) or is excused as unserved or rejected (below);
+75 when work is left (a 429 that outlasts the deadline, a request that failed
+twice, the deadline, or another copy holding ops/locks/refresh_coinalyze.lock);
+anything else is a crash. An endpoint file that cannot be read is left as it is
+and reported behind as null, the others are still refreshed, and the run exits
+1: no rerun fixes it. The last stdout line is the SUMMARY, and
+ops/coinalyze_status.json says the same.
 
 A symbol the vendor stopped serving would otherwise keep the run behind until it
-ages into the dead set 30 days later, firing a catch-up every six hours. So an
-alt that this run requested, that came back without a bar for yesterday while
-other series of the same file have yesterday, is reported as "unserved" in the
-status file and does not hold the status at behind. BTC and ETH never count as
-unserved: the panel cannot advance without them. A request that fails twice
-other than by 429 (a 4xx for one chunk, say) skips that chunk and the run goes
-on; three such chunks in a row stop it, since the vendor is then down.
+ages into the dead set 30 days later, firing a catch-up every six hours. It
+shows in one of two ways:
+
+- Unserved: an alt this run requested came back without a bar for yesterday.
+- Rejected: the vendor answers 400, 404 or 422 for the symbol asked for alone
+  (Binance TradFi and new perps such as HK0700USDT_PERP.A, 2026-12-18).
+
+Coinalyze answers such a 4xx for the whole request, so one bad symbol would sink
+the up to nine good ones in its chunk, and those would then share its start day
+in every later run and never catch up. So a chunk of more than one symbol that
+fails twice with 400, 404 or 422 is split: each symbol is asked for alone, one
+request each, in the chunk's order, through the same rate bucket and the same
+deadline, and each that comes back is merged and saved exactly as a chunk is
+(the endpoint file rewritten after each request). One symbol alone answered
+400, 404 or 422 is not asked again: that is the vendor's answer. A network
+error or a 5xx still gets its one retry. Nothing is remembered between runs: a
+rejected symbol is asked for again in the next run (with any others that lag as
+far, then alone) until it ages into the dead set.
+
+An unserved or rejected alt does not hold its endpoint at behind, but only when
+other live series of the same file already have yesterday's bar; when nobody has
+it, the vendor has not published the day yet and every gap is still behind. Such
+alts are listed in the status file under endpoints[<endpoint>]["unserved"] (a
+list of symbols) or ["rejected"] (a sorted list of {"symbol", "http"}), and a
+line per endpoint says so. BTC and ETH are never excused: the panel cannot
+advance without them, so a 404 for BTC or ETH keeps the run behind and exits 75.
+
+A request that fails twice other than by 429 or a rejection (a 5xx, a network
+error, a 401) skips that chunk and the run goes on; three such chunks in a row
+stop it, since the vendor is then down. A split counts as one such failure only
+when none of its symbols came back and at least one failed other than by a
+rejection. Rejections alone never count: the vendor answered, so it is not down.
 """
 
 import argparse
@@ -76,6 +102,7 @@ CHUNK = 10  # symbols per request
 DEAD_DAYS = 30
 TIMEOUT = 60  # per request
 PAUSE = 5  # before the one retry of a request that failed other than by 429
+REJECTS = (400, 404, 422)  # the vendor rejects these symbols: a chunk is split, one symbol alone is not asked again
 EX_TEMPFAIL = 75
 
 
@@ -229,16 +256,20 @@ def note_429(endpoint: str, cost: int, header, wait_s: float, now: float) -> Non
 
 
 def fetch_chunk(endpoint, symbols, params, fetch, deadline_at, clock, sleep, counts):
-    """One request, sent again through 429s until the deadline. Returns (rows, None) or (None, why it stopped)."""
+    """One request, sent again through 429s until the deadline and once more after any other failure, except one
+    symbol alone answered 400, 404 or 422: that is the vendor's answer, and asking again would get it again.
+
+    Returns (rows, None, None), or (None, why it stopped, the HTTP code when the last answer was one of REJECTS).
+    """
     backoff, failed = 0.0, False
     while True:
         if clock() >= deadline_at or not rate_budget.wait_coinalyze(
                 len(symbols), deadline=deadline_at, clock=clock, sleep=sleep):
-            return None, "deadline"
+            return None, "deadline", None
         counts["requests"] += 1
         counts["symbol_calls"] += len(symbols)
         try:
-            return fetch(endpoint, params), None
+            return fetch(endpoint, params), None, None
         except urllib.error.HTTPError as exc:
             if exc.code == 429:
                 now = clock()
@@ -250,57 +281,103 @@ def fetch_chunk(endpoint, symbols, params, fetch, deadline_at, clock, sleep, cou
                 resume = rate_budget.coinalyze_cooldown(backoff, now=now)
                 note_429(endpoint, len(symbols), header, resume - now, now)
                 if resume > deadline_at:
-                    return None, "429 past the deadline"
+                    return None, "429 past the deadline", None
                 sleep(resume - now)
                 continue
             error = exc
         except (OSError, ValueError, http.client.HTTPException) as exc:
             error = exc  # network, timeout, or a body that is not the expected JSON
+        code = error.code if isinstance(error, urllib.error.HTTPError) and error.code in REJECTS else None
+        if code and len(symbols) == 1:
+            return None, f"rejected: {error}", code
         if failed:
-            return None, f"failed twice: {error}"
+            return None, f"failed twice: {error}", code
         failed = True
         print(f"  {endpoint}: {error}; retrying once in {PAUSE}s", flush=True)
         if clock() + PAUSE > deadline_at:
-            return None, f"deadline, after {error}"
+            return None, f"deadline, after {error}", None
         sleep(PAUSE)
+
+
+def send(f, symbols, start, end, fetch, deadline_at, clock, sleep, counts) -> tuple:
+    """One request for `symbols` of file f, merged and saved as it comes back. Returns (outcome, why):
+
+    'saved'; 'rejected' (the vendor answered 400, 404 or 422: twice for a chunk, once for one symbol alone, which is
+    then recorded in f["rejected"]); 'failed' (twice, otherwise than by 429); or 'stop' (the deadline, or a 429 past
+    it).
+    """
+    endpoint = f["endpoint"]
+    params = {"symbols": ",".join(symbols), "interval": "daily", "from": start, "to": end}
+    if endpoint in USD:
+        params["convert_to_usd"] = USD[endpoint]
+    # the old line's '<endpoint>: <from> -> <to> (N symbols)' first: box_report.py and the box greps parse it
+    head = (f"{endpoint}: {start} -> {end} ({len(symbols)} symbols) {iso(start)}..{iso(end)}, "
+            f"{(end - start) // DAY + 1} days,")
+    rows, why, code = fetch_chunk(endpoint, symbols, params, fetch, deadline_at, clock, sleep, counts)
+    if rows is None:
+        print(f"{head} not saved, {why}: {','.join(symbols)}", flush=True)
+        if code:
+            if len(symbols) == 1:
+                f.setdefault("rejected", {})[symbols[0]] = code
+            return "rejected", why
+        return ("failed" if why.startswith("failed twice") else "stop"), why
+    f["unsaved"] = True
+    added, short = merge(f, symbols, rows, end)
+    f.setdefault("short", set()).update(short)
+    write_atomic(f["path"], json.dumps(f["payload"]))
+    f["unsaved"] = False
+    gap = f"; no bar through {iso(end)} for {','.join(short)}" if short else ""
+    print(f"{head} saved {added} bars: {','.join(symbols)}{gap}", flush=True)
+    return "saved", None
+
+
+def split(f, symbols, start, end, fetch, deadline_at, clock, sleep, counts) -> tuple:
+    """Each symbol of a chunk the vendor rejected as a whole, asked for alone in the chunk's order. Returns
+    (outcome, why) for the chunk: 'saved' when any came back, 'failed' when none did and one failed otherwise than by a
+    rejection, 'rejected' when every one was rejected, and 'stop' at the deadline or a 429 past it."""
+    print(f"  {f['endpoint']}: the vendor rejected {len(symbols)} symbols as one request; asking for each alone",
+          flush=True)
+    outcomes, failed_why = [], None
+    for k, symbol in enumerate(symbols):
+        outcome, why = send(f, [symbol], start, end, fetch, deadline_at, clock, sleep, counts)
+        if outcome == "stop":
+            return "stop", f"{why} ({k} of the {len(symbols)} symbols asked for alone)"
+        outcomes.append(outcome)
+        failed_why = why if outcome == "failed" else failed_why
+    if "saved" in outcomes:
+        return "saved", None
+    if failed_why:
+        return "failed", failed_why
+    return "rejected", why
 
 
 def refresh(files, end, fetch, deadline_at, clock, sleep, counts) -> None:
     """Send the planned requests in order, saving the endpoint file after each.
 
-    A 429 past the deadline, or the deadline itself, stops the run. A chunk that failed twice otherwise is skipped,
-    so one symbol set the vendor rejects cannot block every chunk after it; three in a row stop the run.
+    A 429 past the deadline, or the deadline itself, stops the run. A chunk of several symbols the vendor rejects
+    (400, 404 or 422, twice) is split and each symbol asked for alone. A chunk that failed twice otherwise is skipped,
+    so one bad answer cannot block every chunk after it; three in a row stop the run, since the vendor is then down.
+    A rejection is an answer, so a chunk whose symbols were all rejected neither counts toward the three nor clears
+    the count.
     """
     todo = plan(files)
     failures = 0
     for n, (f, symbols, start) in enumerate(todo):
-        endpoint = f["endpoint"]
-        params = {"symbols": ",".join(symbols), "interval": "daily", "from": start, "to": end}
-        if endpoint in USD:
-            params["convert_to_usd"] = USD[endpoint]
-        # the old line's '<endpoint>: <from> -> <to> (N symbols)' first: box_report.py and the box greps parse it
-        head = (f"{endpoint}: {start} -> {end} ({len(symbols)} symbols) {iso(start)}..{iso(end)}, "
-                f"{(end - start) // DAY + 1} days,")
-        rows, why = fetch_chunk(endpoint, symbols, params, fetch, deadline_at, clock, sleep, counts)
-        if rows is None:
-            print(f"{head} not saved, {why}: {','.join(symbols)}", flush=True)
-            if why.startswith("failed twice") and failures < 2:
-                failures += 1
-                continue
+        outcome, why = send(f, symbols, start, end, fetch, deadline_at, clock, sleep, counts)
+        if outcome == "rejected" and len(symbols) > 1:
+            outcome, why = split(f, symbols, start, end, fetch, deadline_at, clock, sleep, counts)
+        if outcome == "saved":
+            failures = 0
+        elif outcome == "failed" and failures < 2:
+            failures += 1
+        elif outcome != "rejected":
             print(f"stopped: {why}; {len(todo) - n} of {len(todo)} requests left for the next run", flush=True)
             return
-        failures = 0
-        f["unsaved"] = True
-        added, short = merge(f, symbols, rows, end)
-        f.setdefault("short", set()).update(short)
-        write_atomic(f["path"], json.dumps(f["payload"]))
-        f["unsaved"] = False
-        gap = f"; no bar through {iso(end)} for {','.join(short)}" if short else ""
-        print(f"{head} saved {added} bars: {','.join(symbols)}{gap}", flush=True)
 
 
-def unserved(payload: dict, asked: set, state: dict, end: int) -> list:
-    """Alts this run requested that came back without yesterday's bar while the file has it for other series."""
+def excused(payload: dict, asked: set, state: dict, end: int) -> list:
+    """Alts among `asked` still without yesterday's bar while the file has it for other series: the vendor published
+    the day and does not serve these (they came back without it, or were rejected when asked for alone)."""
     lasts = list(state["live"].values())
     if not lasts or day(max(lasts)) < end:
         return []  # nobody has yesterday: the vendor has not published it, so every gap is still behind
@@ -332,8 +409,11 @@ def report(files, end, counts, clock) -> str:
             endpoints[f["endpoint"]] = {"last_day": None, "live": None, "dead": None, "series": None}
             behind[f["endpoint"]] = None
             continue
-        gone = unserved(payload, f.get("short") or set(), state, end)
-        lagging = [day(t) for i, t in state["live"].items() if payload["data"][i]["symbol"] not in gone]
+        gone = excused(payload, f.get("short") or set(), state, end)
+        codes = f.get("rejected") or {}
+        refused = excused(payload, set(codes), state, end)
+        lagging = [day(t) for i, t in state["live"].items()
+                   if payload["data"][i]["symbol"] not in gone and payload["data"][i]["symbol"] not in refused]
         oldest = min(lagging) if lagging else None
         last_day = iso(oldest) if oldest is not None else None
         endpoints[f["endpoint"]] = {"last_day": last_day, "live": len(state["live"]),
@@ -342,6 +422,14 @@ def report(files, end, counts, clock) -> str:
             endpoints[f["endpoint"]]["unserved"] = gone
             print(f"{f['endpoint']}: no bar for {iso(end)} from the vendor for {','.join(gone)} "
                   f"(other series have it); not counted behind", flush=True)
+        if refused:
+            endpoints[f["endpoint"]]["rejected"] = [{"symbol": s, "http": codes[s]} for s in refused]
+            by_code = {}
+            for s in refused:
+                by_code.setdefault(codes[s], []).append(s)
+            answers = " and ".join(f"{code} for {','.join(syms)}" for code, syms in sorted(by_code.items()))
+            print(f"{f['endpoint']}: the vendor answers {answers} (other series have {iso(end)}); "
+                  f"not counted behind", flush=True)
         if oldest is None or oldest < end:
             behind[f["endpoint"]] = last_day
     status = "behind" if behind else "current"
