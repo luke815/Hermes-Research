@@ -1,4 +1,8 @@
 
+## 2026-12-18, N10 basis no longer lagged
+
+results/2026-12-18_n10_basis_lag.json: source_lag lists neither basis stem, panel_end 2026-12-17, both columns present through that date. The producer is scripts/laevitas_refresh.py, which wrote both stems to 2026-12-17 at 05:41 UTC (results/2026-12-18_l10_refresh.json).
+
 ## 2026-12-17, three notices posted
 
 Risk card: computed once a day by scripts/build_risk.py, its only writer. vol_scalar shows the scalar the dial used; the dial is unchanged. The inputs are for the card's own date. OI-weighted funding, funding percentile and basis percentile are dated and marked stale when their source lags. The paper track keeps its 2026-11-20 start. A 365-day dial and state series is added. Not computed, so no rule can use them: breadth, OI flush, the liquidation cascade, the alt-basket drop cut, the vol-expanding check. State: risk_off_trend_down since 2026-11-12. The card stays provisional.
