@@ -206,8 +206,23 @@ def case_frozen(lay):
                [("short", "AKE", "no daily bars on 2026-12-21")])
 
 
+def case_no_bars(lay):
+    """Tuesday 2026-12-22 19:10, the paper desk on: panel_append has stored nothing of Monday 2026-12-21 (its last day
+    done is Sunday's), so the board cannot write its list at any hour and the desk runs DESK-LATE."""
+    for sym, entry in ENTRIES.items():
+        lay.panel(sym, entry, end="2026-12-20", fund_to="2026-12-20")
+    lay.ledger(WEEK)
+    lay.marks({"PIEVERSE": 2.2, "INIT": 0.49, "STRK": 0.125, "ZRO": 2.9, "JCT": 0.0041, "EVAA": 1.05, "WLFI": 0.145,
+               "BTC": 90900.0, "RIVER": 9.5}, fetched_at=NO_BARS_NOW - 200)
+    lay.board(as_of="2026-12-20", universe=len(UNIVERSE), universe_names=UNIVERSE)
+    lay.appended("2026-12-20")
+    lay.desk()
+
+
+NO_BARS_NOW = at("2026-12-22T19:10:00Z")
 CASES = {"open": (case_open, OPEN), "pending_and_stale": (case_pending, PENDING_NOW), "empty": (case_empty, OPEN),
-         "waits_for_funding": (case_waits, WAITS_NOW), "frozen_by_the_desk": (case_frozen, PENDING_NOW)}
+         "waits_for_funding": (case_waits, WAITS_NOW), "frozen_by_the_desk": (case_frozen, PENDING_NOW),
+         "waits_for_mondays_bars": (case_no_bars, NO_BARS_NOW)}
 
 
 def fixtures():
@@ -319,8 +334,8 @@ class OpenWeek(Base):
         # what the board's first write waits for, counted on the funding of the board's names: ICNT and AKE stop in
         # November and VVV has none, so the board does not wait for them
         self.assertEqual(nl["waits"], {
-            "day": "2026-12-21", "append_done": False, "funded": 0, "of": 10, "needed": 10,
-            "until": "2026-12-22T16:00:00Z", "ready": False,
+            "day": "2026-12-21", "append_done": False, "bars": {"on_file": False, "names": 0, "of": 13, "btc": False},
+            "funded": 0, "of": 10, "needed": 10, "until": "2026-12-22T16:00:00Z", "ready": False,
             "text": "waits for panel_append to be done with 2026-12-21 (ops/panel_append_state.json: no day done) and "
                     "2026-12-21's funding: 0 of the 10 names have it, 10 needed"})
         self.assertEqual((nl["paper"]["week"], nl["paper"]["status"]), ("2026-12-21", "none"))
@@ -478,8 +493,9 @@ class Weeks(Base):
 
     def test_a_missed_list_is_named_as_none_open_and_as_late(self):
         # 12-14's entry close has passed with no list: alt_ls_board writes the panel's last Monday whenever the ledger
-        # lacks it, so the next refresh writes 12-14's, a position from its entry close, listed late
+        # lacks it, so the next refresh writes 12-14's, a position from its entry close, listed late (the panel has it)
         self.lay.ledger([("2026-12-07", "long", "AAA"), ("2026-12-07", "short", "BBB")])
+        self.lay.panel("BTC", 90000.0)
         key = self.lay.build(at("2026-12-17T10:00:00Z"))
         self.assertEqual(key["week"]["status"], "none")
         nl = key["next_list"]
@@ -491,6 +507,7 @@ class Weeks(Base):
         # the paper desk off: only the daily refresh runs the board. A list its 06:35 run held back (LEDGER-WAIT) is
         # written by the next one, after the entry close; pending until that close, late from it, as DESK-LATE has it
         self.lay.ledger([("2026-12-14", "long", "AAA"), ("2026-12-14", "short", "BBB")])
+        self.lay.panel("BTC", 90000.0, end="2026-12-21")  # Monday's bars are on file
 
         def nl(stamp):
             n = self.lay.build(at(stamp))["next_list"]
@@ -564,8 +581,9 @@ class ListTimes(Base):
         self.assertEqual((nl["week"], nl["listed"], nl["late"], nl["writer"], nl["write_at"]),
                          ("2026-12-21", False, False, "paper_desk", "2026-12-22T16:50:00Z"))
         # 13 names: ICNT and AKE have had no funding in the six days before, VVV none at all; INIT and STRK lack Monday's
-        self.assertEqual(nl["waits"], {"day": "2026-12-21", "append_done": True, "funded": 8, "of": 10, "needed": 10,
-                                       "until": "2026-12-22T16:00:00Z", "ready": False,
+        self.assertEqual(nl["waits"], {"day": "2026-12-21", "append_done": True,
+                                       "bars": {"on_file": True, "names": 13, "of": 13, "btc": True},
+                                       "funded": 8, "of": 10, "needed": 10, "until": "2026-12-22T16:00:00Z", "ready": False,
                                        "text": "waits for 2026-12-21's funding: 8 of the 10 names have it, 10 needed"})
         self.assertIn("from 16:00 UTC on 2026-12-22 with what is on file: by the 16:50 UTC run at the latest",
                       nl["listed_by"])
@@ -593,7 +611,8 @@ class ListTimes(Base):
             nl = self.nl(stamp)
             self.assertEqual((nl["waits"]["ready"], nl["waits"]["funded"], nl["waits"]["text"], nl["write_at"],
                               nl["late"]), (True, 10, None, write_at, False), stamp)
-        with mock.patch.object(ls_live, "board_waits", return_value={"ready": True}):  # never before Monday's row
+        # never before Monday's row
+        with mock.patch.object(ls_live, "board_waits", return_value={"ready": True, "bars": {"on_file": True}}):
             self.assertEqual(self.nl("2026-12-17T12:00:00Z")["write_at"], "2026-12-22T00:50:00Z")
         for sym in ("INIT", "STRK"):
             self.lay.panel(sym, ENTRIES[sym], end="2026-12-21", fund_to="2026-12-20")
@@ -610,8 +629,8 @@ class ListTimes(Base):
             self.assertEqual(self.nl(stamp)["late"], late, stamp)
         key = self.lay.build(at("2026-12-23T05:10:00Z"))
         nl = key["next_list"]
-        self.assertEqual((nl["week"], nl["write_at"], nl["waits"], nl["paper"]["status"]),
-                         ("2026-12-21", "2026-12-23T06:35:00Z", None, "missed"))
+        self.assertEqual((nl["week"], nl["write_at"], nl["waits"]["ready"], nl["waits"]["text"], nl["paper"]["status"]),
+                         ("2026-12-21", "2026-12-23T06:35:00Z", True, None, "missed"))
         self.assertIn("ls_live: next list 2026-12-21 LATE: not written by its entry close of 2026-12-22 "
                       "(2026-12-23T00:00:00Z); the next daily refresh (2026-12-23T06:35:00Z) writes it, a position from "
                       "that close with each name listed late; the paper desk holds nothing this week", ls_live.lines(key))
@@ -661,6 +680,106 @@ class ListTimes(Base):
                 want = desk_run.ls.appended(str(self.lay.root))
             self.assertEqual(ls_live.appended(self.lay.paths["append_state"]), want if isinstance(want, str) else "",
                              state)
+
+
+class MondayBars(Base):
+    """Monday's daily bars not on data/panel_xs (panel_append down or behind): the board ranks the panel's last Monday,
+    so no run writes the list, at any hour, and the desk waits for them too. The 2026-12-18 review: from 16:00 the key
+    said nothing was missing and the next :50 run wrote it, while the desk ran DESK-LATE and Telegram said why."""
+
+    def setUp(self):
+        super().setUp()
+        case_no_bars(self.lay)
+
+    def nl(self, stamp):
+        return self.lay.build(at(stamp))["next_list"]
+
+    def test_from_16_00_it_still_waits_for_them_and_gives_no_time(self):
+        key = self.lay.build(NO_BARS_NOW)
+        nl = key["next_list"]
+        self.assertEqual((nl["week"], nl["late"], nl["writer"], nl["write_at"], nl["waits"]["ready"]),
+                         ("2026-12-21", False, "paper_desk", None, False))
+        self.assertEqual(nl["waits"]["bars"], {"on_file": False, "names": 0, "of": 13, "btc": False})
+        self.assertEqual(nl["waits"]["text"], "waits for 2026-12-21's daily bars on data/panel_xs (0 of the 13 names "
+                                              "have one, BTC has not; ops/panel_append_state.json: 2026-12-20)")
+        self.assertEqual(nl["listed_by"], (
+            "the board, once 2026-12-21's daily bars are on data/panel_xs (no run can write it before): the paper desk's "
+            "run at :50 each hour on 2026-12-22 or the daily refresh at 06:35 UTC, whichever comes first once nothing is "
+            "missing, and from 16:00 UTC on 2026-12-22 with what is on file; if they come after the paper desk's last "
+            "run before the entry close, the first daily refresh after they are, after the entry close of 2026-12-22, a "
+            "position from that close with each name listed late"))
+        said = [line for line in ls_live.lines(key) if "next list" in line]
+        self.assertEqual(len(said), 1)
+        self.assertTrue(said[0].startswith("ls_live: next list 2026-12-21 not written yet, waits for 2026-12-21's daily "
+                                           "bars on data/panel_xs"), said)
+        self.assertEqual(key["board"]["next_build_at"], "2026-12-23T06:35:00Z")  # the desk runs no board without them
+        # before 16:00 too: no "by the 16:50 run at the latest", which only holds once they are there
+        nl = self.nl("2026-12-22T03:10:00Z")
+        self.assertEqual((nl["write_at"], nl["waits"]["text"]), (None, (
+            "waits for 2026-12-21's daily bars on data/panel_xs (0 of the 13 names have one, BTC has not; "
+            "ops/panel_append_state.json: 2026-12-20) and 2026-12-21's funding: 0 of the 13 names have it, 13 needed")))
+
+    def test_before_mondays_close_they_are_not_due(self):
+        nl = self.nl("2026-12-21T12:00:00Z")
+        self.assertEqual((nl["write_at"], nl["waits"]["bars"]["on_file"]), ("2026-12-22T16:50:00Z", False))
+        self.assertNotIn("daily bars", nl["waits"]["text"])
+        self.assertIn("panel_append to be done with 2026-12-21", nl["waits"]["text"])
+
+    def test_after_the_close_the_refresh_writes_it_only_once_they_are_there(self):
+        key = self.lay.build(at("2026-12-23T03:10:00Z"))
+        nl = key["next_list"]
+        self.assertEqual((nl["late"], nl["write_at"], nl["paper"]["status"]), (True, None, "missed"))
+        self.assertIn("ls_live: next list 2026-12-21 LATE: not written by its entry close of 2026-12-22 "
+                      "(2026-12-23T00:00:00Z); waits for 2026-12-21's daily bars on data/panel_xs (0 of the 13 names have "
+                      "one, BTC has not; ops/panel_append_state.json: 2026-12-20): the first daily refresh after they are "
+                      "writes it, a position from that close with each name listed late; the paper desk holds nothing "
+                      "this week", ls_live.lines(key))
+
+    def test_once_they_are_stored_the_next_run_writes_it(self):
+        for sym, entry in ENTRIES.items():
+            self.lay.panel(sym, entry, end="2026-12-21", fund_to="2026-12-20")
+        self.lay.appended("2026-12-21")
+        nl = self.nl("2026-12-22T19:10:00Z")  # Monday's funding still missing: from 16:00 the board makes do
+        self.assertEqual((nl["waits"]["bars"]["on_file"], nl["waits"]["ready"], nl["write_at"]),
+                         (True, True, "2026-12-22T19:50:00Z"))
+
+    def test_half_stored_or_without_btc_they_are_not_on_file(self):
+        half = sorted(UNIVERSE)[:6]
+        for sym, entry in ENTRIES.items():
+            self.lay.panel(sym, entry, end="2026-12-21" if sym in half or sym == "BTC" else "2026-12-20",
+                           fund_to="2026-12-20")
+        # the append still at work on Monday: every name is waited for, as the desk waits for the whole day
+        self.assertEqual(self.nl("2026-12-22T19:10:00Z")["waits"]["bars"],
+                         {"on_file": False, "names": 6, "of": 13, "btc": True})
+        # done with Monday: the names it has no bar of did not trade, and the board ranks what is there
+        self.lay.appended("2026-12-21")
+        self.assertEqual(self.nl("2026-12-22T19:10:00Z")["waits"]["ready"], True)
+        # every name but not BTC: the board stops (BTC ends before the names)
+        self.lay.appended("2026-12-20")
+        for sym, entry in ENTRIES.items():
+            self.lay.panel(sym, entry, end="2026-12-20" if sym == "BTC" else "2026-12-21", fund_to="2026-12-20")
+        nl = self.nl("2026-12-22T19:10:00Z")
+        self.assertEqual((nl["waits"]["bars"], nl["write_at"]), ({"on_file": False, "names": 13, "of": 13, "btc": False},
+                                                                 None))
+        # with BTC as well, the append not done: from 16:00 the board makes do with what is on file
+        self.lay.panel("BTC", ENTRIES["BTC"], end="2026-12-21", fund_to="2026-12-20")
+        nl = self.nl("2026-12-22T19:10:00Z")
+        self.assertEqual((nl["waits"]["bars"]["on_file"], nl["waits"]["ready"], nl["write_at"]),
+                         (True, True, "2026-12-22T19:50:00Z"))
+        self.assertEqual(self.nl("2026-12-22T03:10:00Z")["waits"]["text"],
+                         "waits for panel_append to be done with 2026-12-21 (ops/panel_append_state.json: 2026-12-20) "
+                         "and 2026-12-21's funding: 0 of the 13 names have it, 13 needed")
+
+    def test_without_the_desk_only_a_refresh_after_them_writes_it(self):
+        self.lay.desk(enabled=False)
+        nl = self.nl("2026-12-22T06:10:00Z")
+        self.assertEqual((nl["writer"], nl["write_at"]), ("daily_refresh", None))
+        self.assertIn("(no run can write it before): the daily refresh at 06:35 UTC on 2026-12-22 if nothing it waits "
+                      "for is missing then; if not, the first daily refresh after they are, after the entry close",
+                      nl["listed_by"])
+        nl = self.nl("2026-12-22T09:10:00Z")
+        self.assertIn("(no run can write it before): the first daily refresh after they are, after the entry close",
+                      nl["listed_by"])
 
 
 class PaperDesk(Base):
@@ -727,6 +846,22 @@ class PaperDesk(Base):
         self.assertIn("dashboard/keys/desk.json holds names in the week of 2026-12-14, and "
                       "results/desk_targets/2026-12-14.json is not on file", key["problems"])
         self.assertEqual([r["paper"]["held"] for r in key["longs"][:2]], [True, False])
+
+    def test_before_its_first_list_the_desk_missed_no_week(self):
+        # switched on after the open week's entry close (the merge of 2026-12-18): the desk's key says no book yet and
+        # counts no week missed, and so does this (the 2026-12-18 review); a week without a list once it had one is
+        case_open(self.lay)
+        paper = self.lay.build()["week"]["paper"]
+        self.assertEqual((paper["status"], paper["text"]), ("none", (
+            "The paper desk's book had not started by this week: it froze no list of this week or an earlier one, and "
+            "its book starts with the first list it freezes, so it holds nothing this week.")))
+        self.assertIn(f"ls_live: paper desk, week 2026-12-14: {paper['text']}", ls_live.lines(self.lay.build()))
+        self.lay.frozen("2026-12-21", [("long", "ICNT"), ("short", "ZRO")], frozen_at="2026-12-17T08:50:00Z")
+        self.assertEqual(self.lay.build()["week"]["paper"]["status"], "none")  # a later week's list
+        self.lay.frozen("2026-12-07", [("long", "ICNT"), ("short", "ZRO")])
+        self.assertEqual(self.lay.build()["week"]["paper"]["status"], "missed")
+        self.lay.desk(enabled=False)
+        self.assertTrue(self.lay.build()["week"]["paper"]["text"].startswith("The paper desk does not take the board's"))
 
     def test_a_file_the_desk_refuses_is_refused_here_too(self):
         root = str(self.lay.root)

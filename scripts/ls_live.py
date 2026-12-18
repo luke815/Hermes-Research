@@ -24,7 +24,9 @@ Inputs, all files already on the box (no vendor call):
   list     what the board's first write of a Monday's list waits for (alt_ls_board.not_listed_yet, LEDGER-WAIT):
            ops/panel_append_state.json done with that Monday, and ls_core.READY_SHARE of the names that had funding in
            the six days before having that Monday's, counted from the funding dates below; from ls_core.MAKE_DO_HOUR UTC
-           on the Tuesday nothing is waited for.
+           on the Tuesday neither is waited for. At any hour, that Monday's bars: the board ranks the panel's last
+           Monday, so without that Monday's row for BTC and the names (the last row of each file below) no run writes
+           it; and the paper desk runs the board only once the bars are whole (until panel_append is done, every name).
   prices   data/intraday/marks.json, every USDT perpetual's Binance mark, written by the live daemon every 5 minutes;
            without it the top-100 5-minute store (intraday_alerts.read_marks). Marks older than marks_max_age_min
            (ops/alerts.json, 20) are still shown, with their time, and the key says stale. A mark more than
@@ -33,9 +35,9 @@ Inputs, all files already on the box (no vendor call):
            a squeeze that builds over the week stays in the averages here as it does in Telegram.
   board    dashboard/keys/ls_board.json: its as_of and file time, its own funding check at the build, the names of its
            universe (universe_names), and the history test of the rule (history.periods).
-  funding  for each name of the board's universe, the last funding_rate cell of the data/panel_xs file the board reads
-           for it (alt_ls_board.load_xs: the first with a year of closes), read from the end of the file (a few KB a
-           name; a name with more than one file has them counted first).
+  funding  for each name of the board's universe, and BTC, the last row and the last funding_rate cell of the
+           data/panel_xs file the board reads for it (alt_ls_board.load_xs: the first with a year of closes), read from
+           the end of the file (a few KB a name; a name with more than one file has them counted first).
 
 What it says (percent only, never a size: the dashboard repository is public):
   - per name: entry close, live price, the price move since entry, the side's result (a long's is the move, a short's is
@@ -48,8 +50,9 @@ What it says (percent only, never a size: the dashboard repository is public):
     newest close (the as_of the next board build will use), the newest and oldest reading, and what the board itself
     saw at its build
   - when the next list is written and entered: before its entry close a list not written yet waits (what for, and by
-    which run it is written at the latest); late only once that close has passed without it, as the desk's DESK-LATE
-    and missed week have it: the next daily refresh writes it then, a position from that close, listed late
+    which run it is written at the latest; no run while Monday's bars are not on the panel); late only once that close
+    has passed without it, as the desk's DESK-LATE and missed week have it: the next daily refresh once Monday's bars
+    are on file writes it then, a position from that close, listed late
   - what the paper desk holds of the list (paper): the list it froze, the names it left out and why, and the price it
     booked each entry at. Which wins where they could differ:
       names   the board's ledger, for the baskets here and in Telegram; the desk's frozen file for the paper book. The
@@ -260,14 +263,27 @@ def board_names(board):
     return sorted({str(n) for n in lists if n}), "board_lists"
 
 
-def funding(board, files):
-    """The funding block: how fresh the funding behind the board's names is on the panel now, and at the board's
-    build. Also {name: date of its last reading}."""
-    names, source = board_names(board)
+def last_days(board, files):
+    """{name: (the date of its last row, the date of its last funding reading)} for each of the board's names, from the
+    data/panel_xs file the board reads for it."""
     seen = {}
-    for sym in names:
+    for sym in board_names(board)[0]:
         path = board_file(files.get(sym) or [])
         seen[sym] = last_dates(path) if path else (None, None)
+    return seen
+
+
+def panel_day(files, sym):
+    """The date of the last row of the data/panel_xs file the board reads for a name (BTC's, for one), or None."""
+    path = board_file(files.get(sym) or [])
+    return last_dates(path)[0] if path else None
+
+
+def funding(board, files, seen=None):
+    """The funding block: how fresh the funding behind the board's names is on the panel now, and at the board's
+    build. Also {name: date of its last reading}. seen: last_days(board, files), when already read."""
+    names, source = board_names(board)
+    seen = last_days(board, files) if seen is None else seen
     days = [row for row, _ in seen.values() if row]
     ref = max(days) if days else None
     fresh, stale, none = [], [], []
@@ -334,28 +350,48 @@ def appended(path):
     return day if isinstance(day, str) else ""
 
 
-def board_waits(names, fund_day, week, done, now):
-    """What the board's first write of the list of Monday `week` waits for, as alt_ls_board.not_listed_yet has it (its
-    LEDGER-WAIT line): panel_append done with that Monday (done: appended()), and READY_SHARE of the names that had
-    funding in the six days before having that Monday's; from MAKE_DO_HOUR UTC on the Tuesday nothing is waited for.
+def board_waits(names, seen, week, done, now, btc_day):
+    """What the board's first write of the list of Monday `week` waits for: that Monday's daily bars, at any hour from
+    its close (the Tuesday's 00:00 UTC); and until MAKE_DO_HOUR UTC on the Tuesday what alt_ls_board.not_listed_yet
+    waits for (its LEDGER-WAIT line): panel_append done with that Monday (done: appended()), and READY_SHARE of the
+    names that had funding in the six days before having that Monday's.
 
-    Counted from the files the board reads: names is its universe (its key's universe_names), fund_day each name's last
-    funding date (funding()). A name whose last reading is on that Monday or later has it; one whose last reading is in
-    the six days before lacks it; one with an older reading or none is not counted, as the board leaves out a name
-    without funding in those six days. text is None when nothing is waited for: the next board run writes it."""
-    until = ia.midnight(ia.add_days(week, 1)) + MAKE_DO_HOUR * 3600
+    The bars: the board ranks the panel's last Monday, and stops when BTC ends before the names, so without that
+    Monday's row for BTC and for its names no run writes the list, at any hour (it would rank the Monday before, which
+    the ledger has). The desk runs the board only once Monday's bars are whole on file (desk_run.freeze, its WAIT line).
+    So they are on file (bars.on_file) when BTC and some of the names have a row of that Monday and, until panel_append
+    is done with it, every name that had a row in the six days before.
+
+    Counted from the files the board reads: names is its universe (its key's universe_names), seen each name's last
+    row and last funding date (last_days()), btc_day BTC's last row (panel_day()). A name whose last reading is on that
+    Monday or later has it; one whose last reading is in the six days before lacks it; one with an older reading or
+    none is not counted, as the board leaves out a name without funding in those six days. text is None when nothing
+    is waited for: the next board run writes it."""
+    due = ia.midnight(ia.add_days(week, 1))  # that Monday's close: panel_append stores its bars from then on
+    until = due + MAKE_DO_HOUR * 3600
     since = ia.add_days(week, -6)
-    had = [sym for sym in names if (fund_day.get(sym) or "") >= since]
+    row = {sym: (seen.get(sym) or (None, None))[0] or "" for sym in names}
+    fund_day = {sym: (seen.get(sym) or (None, None))[1] or "" for sym in names}
+    had = [sym for sym in names if fund_day[sym] >= since]
     got = sum(1 for sym in had if fund_day[sym] >= week)
     need = next(n for n in range(len(had) + 1) if n / len(had) >= READY_SHARE) if had else 0
     append_done = bool(done) and done >= week
+    live = [sym for sym in names if row[sym] >= since]
+    barred = sum(1 for sym in live if row[sym] >= week)
+    btc = (btc_day or "") >= week
+    bars = btc and (barred > 0 or not live) and (append_done or barred == len(live))
     what = []
+    if not bars and now >= due:  # before that close they are not due, and the append wait below says it
+        what.append(f"{week}'s daily bars on data/panel_xs ({barred} of the {len(live)} names have one, BTC "
+                    f"{'has' if btc else 'has not'}; ops/panel_append_state.json: {done or 'no day done'})")
     if now < until:
-        if not append_done:
+        if not append_done and (bars or now < due):
             what.append(f"panel_append to be done with {week} (ops/panel_append_state.json: {done or 'no day done'})")
         if got < need:
             what.append(f"{week}'s funding: {got} of the {len(had)} names have it, {need} needed")
-    return {"day": week, "append_done": append_done, "funded": got, "of": len(had), "needed": need,
+    return {"day": week, "append_done": append_done,
+            "bars": {"on_file": bars, "names": barred, "of": len(live), "btc": btc},
+            "funded": got, "of": len(had), "needed": need,
             "until": iso(until), "ready": not what, "text": "waits for " + " and ".join(what) if what else None}
 
 
@@ -392,12 +428,14 @@ def next_list(weeks, listed, pending, open_w, now, waits=None, desk=False):
     or at the 16:50 run at the latest. Without it only the daily refresh runs the board: 06:35 on the Tuesday, and a list
     that waits then is written by the next one, after its entry close. write_at is the run that writes it at the latest
     (the next run when nothing is waited for), unless the desk itself waits first (its own WAIT line: the book not
-    marked through Monday, or Monday's bars), which its DESK-LATE line names from 17:00.
+    marked through Monday, or Monday's bars and holes as it counts them over every contract), which its DESK-LATE line
+    names from 17:00. Without Monday's bars on data/panel_xs (board_waits: bars, due from the Tuesday 00:00 UTC) no run
+    writes it, at any hour: write_at is None then, and the first run after they come writes it.
 
     Late only once the Tuesday close has passed without the list, as the desk's DESK-LATE and missed week have it. The
-    next daily refresh writes it then (alt_ls_board writes the panel's last Monday whenever the ledger lacks it, and after
-    MAKE_DO_HOUR waits for nothing), and it is a position from that close, each name listed late; the paper desk freezes
-    nothing after an entry close, so it holds nothing that week."""
+    next daily refresh writes it then, once Monday's bars are on file (alt_ls_board writes the panel's last Monday
+    whenever the ledger lacks it, and after MAKE_DO_HOUR waits for nothing else), and it is a position from that close,
+    each name listed late; the paper desk freezes nothing after an entry close, so it holds nothing that week."""
     if pending:
         week, done = pending, True
     else:
@@ -411,13 +449,24 @@ def next_list(weeks, listed, pending, open_w, now, waits=None, desk=False):
     names = weeks.get(week, [])
     days = sorted({d for (w, _), d in listed.items() if w == week and ia.DAY.match(d or "")})
     late = not done and now >= t["entry_at"]
-    wait = None if done or late or waits is None else waits(week)
+    wait = None if done or waits is None else waits(week)
     tuesday = ia.midnight(t["entry_date"])
     until = tuesday + MAKE_DO_HOUR * 3600
     refresh = max(refresh_on(t["entry_date"]), refresh_after(now))  # the first refresh with Monday's row
     upto = f"from {MAKE_DO_HOUR:02d}:00 UTC on {t['entry_date']} with what is on file"
     if done:
         write_at, by = None, f"the board, on {days[0]}" if days else "the board"
+    elif wait is not None and not wait["bars"]["on_file"] and now >= tuesday:  # due: no run writes it before them
+        write_at = None
+        first = (f"the paper desk's run at :{DESK_MINUTE} each hour on {t['entry_date']} or the daily refresh at "
+                 f"{DAILY_REFRESH} UTC, whichever comes first once nothing is missing, and {upto}; if they come after "
+                 "the paper desk's last run before the entry close, "
+                 if desk and not late and desk_run_at(max(now, tuesday)) < t["entry_at"] else
+                 f"the daily refresh at {DAILY_REFRESH} UTC on {t['entry_date']} if nothing it waits for is missing "
+                 "then; if not, " if not desk and refresh < t["entry_at"] else "")
+        by = (f"the board, once {week}'s daily bars are on data/panel_xs (no run can write it before): {first}the "
+              f"first daily refresh after they are, after the entry close of {t['entry_date']}, a position from that "
+              "close with each name listed late")
     elif late:
         write_at = refresh_after(now)
         by = (f"the next daily refresh, at {DAILY_REFRESH} UTC on {iso(write_at)[:10]}, after the entry close of "
@@ -469,16 +518,30 @@ def frozen(paths, week):
     return got, None
 
 
-def paper_list(paths, week, names, entered, desk):
+def desk_began(paths, week):
+    """Whether the paper desk had frozen a list of Monday `week` or of an earlier one (results/desk_targets/<W>.json,
+    any rule): its book starts with its first list, and until then it counts no week as missed."""
+    try:
+        got = os.listdir(paths["targets"])
+    except OSError:
+        return False
+    return any(n.endswith(".json") and ia.DAY.match(n[:-5]) and n[:-5] <= week for n in got)
+
+
+def paper_list(paths, week, names, entered, desk, began=True):
     """What the paper desk holds of the board's list of Monday `week` (names, [(side, symbol)] as the ledger has them),
     and the problems found: (block, {'side SYM': (held, why)}, problems). entered: whether its entry close has passed.
+    began: whether the desk had frozen a list of that week or an earlier one (desk_began; build asks it of the open
+    week).
 
     status  frozen      the desk froze a list of that week: the board's (rule ALT_LS: held and left out name by name,
                         same_list says whether its names are the ledger's) or another rule's (LS2: same_list null)
             not_frozen  none yet, the entry close to come, and the desk takes the board's list: it freezes it at its
                         first run after the board writes it
             missed      none, the entry close passed, and the desk takes the board's list: it holds nothing that week
-            none        none, and the desk does not take the board's list (off, stopped, or holding LS2's)
+            none        none, and the desk does not take the board's list (off, stopped, or holding LS2's); or (began
+                        false) its book had not started by that week, as when it was switched on after its entry close:
+                        the desk counts no week missed before its first list
             refused     a file the desk does not use either (changed, or frozen from its entry close on)
             no_file     (the open week, set by build) none, but the desk's key holds names that week: a problem, and each
                         name says whether the paper book holds it"""
@@ -486,8 +549,12 @@ def paper_list(paths, week, names, entered, desk):
     block = {"week": week, "status": None, "rule": None, "frozen_at": None, "held": None, "left_out": [],
              "same_list": None, "text": None}
     if got is None:
-        status = "refused" if problem else "missed" if desk and entered else "not_frozen" if desk else "none"
-        text = {"refused": problem,
+        early = desk and entered and not began
+        status = "refused" if problem else "none" if early else "missed" if desk and entered else \
+            "not_frozen" if desk else "none"
+        text = problem if problem else (
+            "The paper desk's book had not started by this week: it froze no list of this week or an earlier one, and "
+            "its book starts with the first list it freezes, so it holds nothing this week.") if early else {
                 "missed": "The paper desk froze no list for this week, so it holds nothing this week.",
                 "not_frozen": "Not frozen by the paper desk yet: it freezes the list at its first run after the board "
                               "writes it.",
@@ -541,7 +608,8 @@ def build(now, paths=None):
     cfg, problems = ia.load_config(paths["config"])
     board = read_json(paths["board"])
     files = ia.panel_files(paths["panel_xs"])
-    fund, fund_day = funding(board, files)
+    seen = last_days(board, files)
+    fund, fund_day = funding(board, files, seen)
     out = {"schema": SCHEMA, "generated_at": iso(now),
            "about": ("The long/short board's open week marked to the live Binance price, in percent. Equal weight, as "
                      "the ledger's rule. No position size is shown."),
@@ -566,13 +634,15 @@ def build(now, paths=None):
         return out
     open_w, pending = ia.pick_weeks(weeks, now)
     desk, done, universe = desk_takes(paths, now, cfg), appended(paths["append_state"]), board_names(board)[0]
+    btc_day = panel_day(files, "BTC")
     nl = out["next_list"] = next_list(weeks, listed, pending, open_w, now,
-                                      lambda week: board_waits(universe, fund_day, week, done, now), desk)
+                                      lambda week: board_waits(universe, seen, week, done, now, btc_day), desk)
     nl["paper"], _, said = paper_list(paths, nl["week"], weeks.get(nl["week"], []), nl["late"], desk)
     out["problems"] += said
     if out["board"] and nl["writer"] == "paper_desk" and not nl["listed"] and not nl["late"] and \
-            now >= ia.midnight(nl["entry_date"]):
-        # the Tuesday of a list the board has not written: the desk runs it at :50 each hour until it has
+            nl["write_at"] is not None and now >= ia.midnight(nl["entry_date"]):
+        # the Tuesday of a list the board has not written: the desk runs it at :50 each hour until it has, once
+        # Monday's bars are on file (before, the desk waits for them and runs nothing)
         out["board"].update(rebuilt_by=f"the daily refresh at {DAILY_REFRESH} UTC, and on the Tuesday of a list not "
                                        f"written yet the paper desk's run at :{DESK_MINUTE} each hour",
                             next_build_at=iso(min(desk_run_at(now), refresh_after(now))))
@@ -585,7 +655,8 @@ def build(now, paths=None):
     out["week"] = {"week": open_w, "status": "open", "entry_date": t["entry_date"], "entry_at": iso(t["entry_at"]),
                    "exit_date": t["exit_date"], "exit_at": iso(t["exit_at"]), "listed_at": days[0] if days else None,
                    "not_positions": late_rows(open_w), "paper": None}
-    out["week"]["paper"], per, said = paper_list(paths, open_w, held, True, desk)
+    # before its first list the desk counts no week missed (switched on after the open week's entry close, say)
+    out["week"]["paper"], per, said = paper_list(paths, open_w, held, True, desk, desk_began(paths, open_w))
     out["problems"] += said
     # the paper book as the Telegram alerts read it (intraday_alerts.run: read_desk, paper_book), for the price the desk
     # booked each coin's entry at: not at all when its key is old or the alerts' desk_lines are off
@@ -881,10 +952,11 @@ def lines(key):
     nl = key.get("next_list") or {}
     paper = nl.get("paper") or {}
     if nl.get("late"):
+        who = (f"the next daily refresh ({nl['write_at']}) writes it" if nl.get("write_at") else
+               f"{(nl.get('waits') or {}).get('text') or 'it waits'}: the first daily refresh after they are writes it")
         out.append(f"ls_live: next list {nl['week']} LATE: not written by its entry close of {nl['entry_date']} "
-                   f"({nl['entry_at']}); the next daily refresh ({nl['write_at']}) writes it, a position from that close "
-                   "with each name listed late" + ("; the paper desk holds nothing this week"
-                                                     if paper.get("status") == "missed" else ""))
+                   f"({nl['entry_at']}); {who}, a position from that close with each name listed late"
+                   + ("; the paper desk holds nothing this week" if paper.get("status") == "missed" else ""))
     elif nl.get("listed"):
         out.append(f"ls_live: next list {nl['week']} written {nl['listed_at'] or ''}, entered at the close of "
                    f"{nl['entry_date']} ({nl['entry_at']})" + (f"; {paper['text']}" if paper.get("text") else ""))

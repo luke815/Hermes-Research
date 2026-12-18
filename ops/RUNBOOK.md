@@ -421,11 +421,14 @@ test the rule failed. Percent only, never a size. It reads files on the box and 
   same run. Pending, not late, until the Tuesday close (24:00 UTC): nothing to do. With the desk off, stopped or on
   LS2's list, only the 06:35 refresh runs the board: a list that waits then is written the next morning, after its
   entry close (the line says so); on the Tuesday, `sh scripts/py scripts/recover.py --refresh` after 16:00 UTC writes
-  it in time.
+  it in time. From the Tuesday 00:00 UTC it also waits, at any hour, for Monday's bars (`waits for <week>'s daily bars
+  on data/panel_xs (K of the N names have one, BTC has|has not; ...)`): without them no run writes it, not even after
+  16:00, and the line gives no time. Normal until panel_append has stored Monday (about 00:45); later it is
+  panel_append down or behind, and the desk's DESK-LATE follows from 17:00: act on that, as in "The paper desk".
 - `ls_live: next list <week> LATE`: the Tuesday close passed without the list, as the desk's DESK-LATE and missed week
-  have it. The next daily refresh writes it, the week is held from that close on the page and in Telegram, each name
-  marked listed late, and the paper desk holds nothing that week. Act on the DESK-LATE line before it, as in "The
-  paper desk".
+  have it. The next daily refresh once Monday's bars are on file writes it (the line says when it still waits for
+  them), the week is held from that close on the page and in Telegram, each name marked listed late, and the paper
+  desk holds nothing that week. Act on the DESK-LATE line before it, as in "The paper desk".
 - `ls_live: paper desk, week <week>: ...` and the next list's line: what the desk holds of the list. Where the two
   could differ, the ledger (results/ls_ledger.csv) is what this page, the basket and the position alerts count, and the
   frozen file (results/desk_targets/<week>.json) is the paper book; the desk takes the board's list name for name
@@ -433,7 +436,9 @@ test the rule failed. Percent only, never a size. It reads files on the box and 
   close. A name's entry is its data/panel_xs close, here and in Telegram (or the entry Telegram took first this week,
   where the panel's changed since); the price the desk booked is shown beside it (`paper.entry`), and is used only when
   the panel has no close. `PROBLEM the paper desk froze other names ...`, or an entry more than 0.5% off the desk's
-  booked one, should never happen: post the line.
+  booked one, should never happen: post the line. `The paper desk's book had not started by this week` is the open
+  week of a desk with no list frozen yet (switched on after that week's entry close): as its own key, it counts no
+  week missed before its first list.
 Never add a dollar amount, a position size or a balance to this key: the dashboard repository is public.
 
 ## The long history store

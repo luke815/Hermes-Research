@@ -454,9 +454,9 @@ class BoardKey(unittest.TestCase):
             with mock.patch.object(board, "datetime", type("At", (datetime,), {"now": staticmethod(lambda tz=None: when)})):
                 payload, printed = self.run_board()
             last = printed.strip().splitlines()[-1]
-            waits = ls_live.board_waits(payload["universe_names"],
-                                        ls_live.funding(payload, ls_live.ia.panel_files(self.panel))[1], "2026-12-14",
-                                        ls_live.appended(state), when.timestamp())
+            files = ls_live.ia.panel_files(self.panel)
+            waits = ls_live.board_waits(payload["universe_names"], ls_live.last_days(payload, files), "2026-12-14",
+                                        ls_live.appended(state), when.timestamp(), ls_live.panel_day(files, "BTC"))
             self.assertEqual((waits["funded"], waits["of"], waits["ready"]),
                              (filled, 10, not last.startswith("LEDGER-WAIT")), (filled, last))
             if not waits["ready"]:
@@ -465,6 +465,33 @@ class BoardKey(unittest.TestCase):
                 self.assertIn("from 16:00 UTC on Tue 15 Dec", last)
         with open(self.ledger) as fh:
             self.assertTrue([r for r in csv.DictReader(fh) if r["week"] == "2026-12-14"])
+        # Monday's bars not stored (panel_append down), or half of them: from 16:00 on as well no run writes the week, as
+        # the board ranks the panel's last whole Monday, 2026-12-07; the page says that it waits for them, not that the
+        # next run writes it (the 2026-12-18 review)
+        when = datetime.fromisoformat("2026-12-15T19:10:00+00:00")
+        whole = {name: pd.read_csv(os.path.join(self.panel, name)) for name in os.listdir(self.panel)}  # to 2026-12-14
+        alts = sorted(n for n in whole if "BTC" not in n)
+        with open(self.ledger) as fh:
+            fields = csv.DictReader(fh).fieldnames
+        with open(state, "w") as fh:
+            json.dump({"day": "2026-12-13", "done": True}, fh)
+        for stored, want in ((0, {"on_file": False, "names": 0, "of": 12, "btc": False}),
+                             (6, {"on_file": False, "names": 6, "of": 12, "btc": True})):
+            with open(self.ledger, "w", newline="") as fh:
+                csv.DictWriter(fh, fieldnames=fields).writeheader()  # the week of 2026-12-14 not written
+            for name, frame in whole.items():
+                keep = "2026-12-14" if ("BTC" in name and stored) or name in alts[:stored] else "2026-12-13"
+                frame[frame["date"] <= keep].to_csv(os.path.join(self.panel, name), index=False)
+            with mock.patch.object(board, "datetime", type("At", (datetime,), {"now": staticmethod(lambda tz=None: when)})):
+                payload, printed = self.run_board()
+            self.assertEqual(payload["ledger"]["week"], "2026-12-07", stored)
+            with open(self.ledger) as fh:
+                self.assertFalse([r for r in csv.DictReader(fh) if r["week"] == "2026-12-14"], stored)
+            files = ls_live.ia.panel_files(self.panel)
+            waits = ls_live.board_waits(payload["universe_names"], ls_live.last_days(payload, files), "2026-12-14",
+                                        ls_live.appended(state), when.timestamp(), ls_live.panel_day(files, "BTC"))
+            self.assertEqual((waits["bars"], waits["ready"]), (want, False), stored)
+            self.assertTrue(waits["text"].startswith("waits for 2026-12-14's daily bars on data/panel_xs"), stored)
 
     def funding(self, symbol, day, value):
         """Set one day's funding_rate in the panel file of symbol; returns what was there."""
