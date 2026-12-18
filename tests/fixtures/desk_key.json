@@ -6,7 +6,7 @@
    "as_of": null,
    "written_at": "2026-12-21T06:36:00Z",
    "status": "waiting",
-   "status_text": "No book yet. The first list is sized on Tuesday morning and entered at Tuesday's close.",
+   "status_text": "No book yet. The first list is sized on Tuesday once Monday's bars and funding are in, and entered at that day's close, 24:00 UTC.",
    "epoch": 1,
    "rule": "ALT_LS",
    "week": null,

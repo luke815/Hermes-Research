@@ -832,8 +832,8 @@ def look(weeks, mean, t):
 
 
 # ---------------------------------------------------------------- what the page shows
-WAITING = "No book yet. The first list is sized on Tuesday morning and entered at Tuesday's close."
-BETWEEN = "No book. The next list is sized on Tuesday morning and entered at Tuesday's close."
+WAITING = "No book yet. The first list is sized on Tuesday once Monday's bars and funding are in, and entered at that day's close, 24:00 UTC."
+BETWEEN = "No book. The next list is sized on Tuesday once Monday's bars and funding are in, and entered at that day's close, 24:00 UTC."
 HEADLINES = {"failed_history": "This rule failed its history test.", "not_proven": "This rule is not proven.",
              "on_trial": "This rule passed its history test and is on trial.",
              "confirmed": "This rule passed its live test."}  # of its history test, headline() says what there is to say
