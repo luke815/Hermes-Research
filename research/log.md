@@ -1,3 +1,7 @@
+## 2026-12-18, N11 breadth comparison clears
+
+results/2026-12-18_n11_internals.json: as_of 2026-12-17 against hosted panel_end 2026-12-17, universe_n 877 against 872 live Binance names, breadth_names.above_50d 877. stop false. The 2026-12-13 stop does not hold: the panel_xs hole is filled.
+
 
 ## 2026-12-18, N10 basis no longer lagged
 
