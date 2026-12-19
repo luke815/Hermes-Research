@@ -1,3 +1,7 @@
+## 2026-12-19, readings
+
+N8: results/2026-12-19_n8_ledger_weeks.json counts 1 filled week of 4. L11: results/2026-12-19_l11_coverage.json counts 81 of 539 dead names from 2021, earliest 2021-08-07. X1: results/2026-12-19_x1_sweep_retired.json shows sweep_xs disabled and not alive. L2: results/2026-12-19_l2_status.json shows both families closed, option missing 12893, liquidation missing 11057. Q4: results/2026-12-19_q4_oi_pc.json shows last bars 2023-03-23 and 2023-09-21. B1: results/2026-12-19_b1_inputs.json shows 5 of 5 files stale, oldest 44 days.
+
 ## 2026-12-18, N11 breadth comparison clears
 
 results/2026-12-18_n11_internals.json: as_of 2026-12-17 against hosted panel_end 2026-12-17, universe_n 877 against 872 live Binance names, breadth_names.above_50d 877. stop false. The 2026-12-13 stop does not hold: the panel_xs hole is filled.
