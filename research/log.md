@@ -1,3 +1,7 @@
+## 2026-12-19, B2 book inputs still stale
+
+B2: results/2026-12-19_b2_inputs.json shows data/raw/top100_daily.json and data/book_universe.json both 44 days old, past the 2-day limit. No registered daemon refreshes them.
+
 ## 2026-12-19, readings
 
 N8: results/2026-12-19_n8_ledger_weeks.json counts 1 filled week of 4. L11: results/2026-12-19_l11_coverage.json counts 81 of 539 dead names from 2021, earliest 2021-08-07. X1: results/2026-12-19_x1_sweep_retired.json shows sweep_xs disabled and not alive. L2: results/2026-12-19_l2_status.json shows both families closed, option missing 12893, liquidation missing 11057. Q4: results/2026-12-19_q4_oi_pc.json shows last bars 2023-03-23 and 2023-09-21. B1: results/2026-12-19_b1_inputs.json shows 5 of 5 files stale, oldest 44 days.
