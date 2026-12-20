@@ -1,0 +1,55 @@
+{
+ "file": "data/panel_xs/binance_CAKEUSDT.csv",
+ "manifest": "ops/manifests/data__panel_xs.json",
+ "manifest_taken_at": "2026-11-20T03:19:28Z",
+ "manifest_entry": {
+  "bytes": 73423,
+  "mtime": 1797734318,
+  "sha256": "c1c40c4a69a65590960e7449cd436c81787d1a3613aeed52e51357e97adff156"
+ },
+ "now_bytes": 73423,
+ "now_sha256": "c1c40c4a69a65590960e7449cd436c81787d1a3613aeed52e51357e97adff156",
+ "rows": 1144,
+ "span": [
+  "2023-11-02",
+  "2026-12-19"
+ ],
+ "bytes_delta": 0,
+ "shrunk": false,
+ "rewritten": false,
+ "panel_xs_removed": 0,
+ "panel_xs_shrunk": 0,
+ "owner_decision_on_line": false,
+ "provenance": {
+  "script": "scripts/n0d_cake.py",
+  "script_blob": "cbe48d78cd83e618c57bf067d2863474d8c370db",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/n0d_cake.py"
+  ],
+  "commit": "f405e86a26580626fcd3dde2e4095e658a89abbd",
+  "written_at": "2026-12-20T20:03:11Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel_xs/binance_CAKEUSDT.csv",
+    "kind": "file",
+    "bytes": 73423,
+    "mtime_ns": 1797734318168158255,
+    "sha256": "c1c40c4a69a65590960e7449cd436c81787d1a3613aeed52e51357e97adff156"
+   },
+   {
+    "path": "ops/manifests/data__panel_xs.json",
+    "kind": "file",
+    "bytes": 360699,
+    "mtime_ns": 1797745704994533606,
+    "sha256": "d70028628baf10b236a2056daa146d3fd04743064352bb8ec1e8da122fe1884d"
+   }
+  ],
+  "payload_sha256": "602465694bccf07a9cbd0a66f41ed22d97a7c4c972f524706e3b57ad79a181da"
+ }
+}
