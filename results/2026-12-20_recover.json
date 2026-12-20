@@ -374,9 +374,19 @@
    "exit": 0,
    "attempts": 1,
    "gave_up": false
+  },
+  {
+   "step": "push:dashboard",
+   "ok": true,
+   "detail": "   1bb5299..f8bb29b  HEAD -> main"
+  },
+  {
+   "step": "push:research",
+   "ok": true,
+   "detail": "   d2e3288..7c0e6f8  HEAD -> main"
   }
  ],
- "written_utc": "2026-12-20T06:43:12Z",
+ "written_utc": "2026-12-20T06:43:16Z",
  "provenance": {
   "script": "scripts/recover.py",
   "script_blob": "89100f95b333af3328097d3b30f236ef73389c00",
@@ -394,8 +404,8 @@
    "--lock-wait",
    "30"
   ],
-  "commit": "d2e32889e85d83a22da23a659cc0a53c2bb964ca",
-  "written_at": "2026-12-20T06:43:12Z",
+  "commit": "7c0e6f82fca64b730d9177cb4a098a4965dad2a4",
+  "written_at": "2026-12-20T06:43:16Z",
   "host": "83d1e6df706928",
   "python": "3.14.9",
   "inputs": [
@@ -414,6 +424,6 @@
     "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
    }
   ],
-  "payload_sha256": "18ab4b6486e0e4288411e012eb13632dfac8c8c15763dad86f064a02db8ad246"
+  "payload_sha256": "34abc33146dcbc52a18f1030de8aa956b02406ba7cff0912f3ee2d3fdd4ffc4d"
  }
 }
