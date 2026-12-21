@@ -1,0 +1,43 @@
+{
+ "rows": 17,
+ "weeks_listed": [
+  "2026-12-07",
+  "2026-12-14"
+ ],
+ "weeks_filled": [
+  "2026-12-07"
+ ],
+ "weeks_open": [
+  "2026-12-14"
+ ],
+ "late_rows": 1,
+ "need": 4,
+ "filled_n": 1,
+ "short_by": 3,
+ "ready": false,
+ "provenance": {
+  "script": "scripts/n8_ledger_weeks.py",
+  "script_blob": "5dc244fd87f30188f7d9a6b2237e59d2c412ff9d",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/n8_ledger_weeks.py"
+  ],
+  "commit": "341886e3b2caa2506365edaa79117021d67cdaa6",
+  "written_at": "2026-12-21T08:02:00Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "results/ls_ledger.csv",
+    "kind": "file",
+    "bytes": 971,
+    "mtime_ns": 1797835374989540865,
+    "sha256": "d6b93f57e32259681626939385f69ca58a26c7ede8d135cc7d989417eab84f23"
+   }
+  ],
+  "payload_sha256": "2fcaa1751c10c24633a7dc8ef6a8c00839f1e6ca927ec4fd60ceea0874274707"
+ }
+}

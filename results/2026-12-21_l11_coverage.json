@@ -1,0 +1,72 @@
+{
+ "item": "L11",
+ "today": "2026-12-21",
+ "dead_names": 559,
+ "panel_files": 489,
+ "missing_file": 70,
+ "earliest_first_bar": "2021-08-07",
+ "funding_rate": {
+  "names_with_values": 489,
+  "names_from_2021": 81,
+  "earliest": "2021-08-07"
+ },
+ "oi_usd": {
+  "names_with_values": 489,
+  "names_from_2021": 81,
+  "earliest": "2021-08-07"
+ },
+ "basis": {
+  "names_with_values": 489,
+  "names_from_2021": 81,
+  "earliest": "2021-08-07"
+ },
+ "all_three_from_2021": 81,
+ "provenance": {
+  "script": "scripts/l11_coverage.py",
+  "script_blob": "26322023180e77fa0d46ddf2078e4a51ddd38ac0",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/l11_coverage.py"
+  ],
+  "commit": "341886e3b2caa2506365edaa79117021d67cdaa6",
+  "written_at": "2026-12-21T08:03:14Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel_xs_laevitas",
+    "kind": "dir",
+    "files": 5538,
+    "bytes": 195559713,
+    "listing_sha256": "6b1e83b42c8ff75671d546aebdf7a3693e1a5c4d91a019d93d805423aa638d0b",
+    "content_sha256": "aed277784735db57653d2d2c79818bd504c25fbe7f08aca0e3b9f24d5f7ca7f0",
+    "content_partial": false
+   },
+   {
+    "path": "data/binance_span.csv",
+    "kind": "file",
+    "bytes": 32549,
+    "mtime_ns": 1797826378239824238,
+    "sha256": "c91b4e4ef17d492f72f0ac9b0a5ae355abb106e22d36c02f23b87d65ac9b1658"
+   },
+   {
+    "path": "data/bybit_span.csv",
+    "kind": "file",
+    "bytes": 43360,
+    "mtime_ns": 1793667702310385708,
+    "sha256": "9bc6e367cc4ebad9801e8148448b43b23915cd26320a9a05ed9ce18303a864b1"
+   },
+   {
+    "path": "data/okx_span.csv",
+    "kind": "file",
+    "bytes": 22783,
+    "mtime_ns": 1793690415827637318,
+    "sha256": "42464e2b570709e15c8f2f66e4fae9a4179dd7ed780c8241359ba29313f4a96a"
+   }
+  ],
+  "payload_sha256": "1f565b86b3ea692ce881be8af6e0191892bc2ae39c66771a64e8af2d0e66b24e"
+ }
+}

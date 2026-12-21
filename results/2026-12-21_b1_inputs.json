@@ -1,0 +1,92 @@
+{
+ "item": "B1",
+ "today": "2026-12-21",
+ "limit_days": 2,
+ "files": [
+  {
+   "path": "data/raw/top100_daily.json",
+   "exists": true,
+   "mtime": "2026-11-05T12:11:21Z",
+   "age_days": 46
+  },
+  {
+   "path": "data/book_universe.json",
+   "exists": true,
+   "mtime": "2026-11-05T11:09:27Z",
+   "age_days": 46
+  },
+  {
+   "path": "data/betas.json",
+   "exists": true,
+   "mtime": "2026-11-05T11:05:45Z",
+   "age_days": 46
+  },
+  {
+   "path": "data/sectors.json",
+   "exists": true,
+   "mtime": "2026-11-05T12:15:34Z",
+   "age_days": 46
+  },
+  {
+   "path": "data/universe_top150.json",
+   "exists": true,
+   "mtime": "2026-11-05T11:05:49Z",
+   "age_days": 46
+  }
+ ],
+ "stale": 5,
+ "current": false,
+ "provenance": {
+  "script": "scripts/b1_inputs.py",
+  "script_blob": "e7daa9060da784e0e3b9bc8b0ce5a7e88b8d5c8f",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/b1_inputs.py"
+  ],
+  "commit": "341886e3b2caa2506365edaa79117021d67cdaa6",
+  "written_at": "2026-12-21T08:04:12Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/raw/top100_daily.json",
+    "kind": "file",
+    "bytes": 2213940,
+    "mtime_ns": 1793880681734728686,
+    "sha256": "e0d0b695955818b954fcf344e803af7b98014728a30236c66b63024eaad54f4d"
+   },
+   {
+    "path": "data/book_universe.json",
+    "kind": "file",
+    "bytes": 29808,
+    "mtime_ns": 1793876967921888614,
+    "sha256": "49c59b9231ddc0a5a4288c40ae9fa3246595df45c0932d821425a1a68da1251a"
+   },
+   {
+    "path": "data/betas.json",
+    "kind": "file",
+    "bytes": 8151,
+    "mtime_ns": 1793876745798061362,
+    "sha256": "9b7dd9a01c4d5e76a670c13c5f712805baada16957f8db56d7cad54b9accf694"
+   },
+   {
+    "path": "data/sectors.json",
+    "kind": "file",
+    "bytes": 70938,
+    "mtime_ns": 1793880934758054100,
+    "sha256": "e3c7b3a7dab66289dee1b1c4298ed75ed77cca2ab5d81c1aaa1dec6d7dcdbed5"
+   },
+   {
+    "path": "data/universe_top150.json",
+    "kind": "file",
+    "bytes": 10086,
+    "mtime_ns": 1793876749411753086,
+    "sha256": "a3dcf66e7399254800b28f2e58740ecd78fe4bd4a3eb589ba19a10cffa59c229"
+   }
+  ],
+  "payload_sha256": "6fa8bffb2d78a37449b09f3b5e12b9aefef5a554946aadeba1aafc3b0b9e56a4"
+ }
+}
