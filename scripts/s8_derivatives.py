@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from regime_tester.derivatives import DERIVATIVES_META  # noqa: E402
+from regime_tester.derivatives import DERIVATIVES_META, market_measures  # noqa: E402
 from regime_tester.indicators import LIBRARY_VERSION, META  # noqa: E402
 from regime_tester.results_io import write_result  # noqa: E402
 import s2_enumerate  # noqa: E402
@@ -101,6 +101,7 @@ def record():
     counts, columns = measure_counts()
     facts = s2_enumerate.panel_facts()
     enumerated = cells_for(facts)
+    held = {name[:-4] for name in market_measures().columns if name.endswith(("_btc", "_eth"))}
     return {
         "item": "S8",
         "library_version": LIBRARY_VERSION,
@@ -110,7 +111,7 @@ def record():
         "assets": list(ASSETS),
         "cells_after": enumerated,
         "duplicate_ids": enumerated["duplicate_ids"],
-        "absent": absent_from(set()),
+        "absent": absent_from(held),
         "verdict": "recorded, not admitted",
     }
 
