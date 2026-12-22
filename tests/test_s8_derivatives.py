@@ -25,6 +25,9 @@ class S8Recount(unittest.TestCase):
         self.assertEqual(columns["options"], 30)
         self.assertEqual(columns["derivatives"], 22)
         self.assertEqual(sum(columns.values()), 52)
+        self.assertEqual(s8_derivatives.ABSENT, ("basis_tenor_curve", "butterfly", "put_call_ratio",
+                                                 "sol", "hyperliquid_aggregate"))
+        self.assertTrue(all(name not in META for name in s8_derivatives.ABSENT))
         short = dict(META)
         dropped = next(name for name in META if name.endswith("_btc") and META[name][0] == "options")
         del short[dropped]

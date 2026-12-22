@@ -18,6 +18,11 @@ import s2_enumerate  # noqa: E402
 
 FAMILIES = ("options", "derivatives")
 ASSETS = ("btc", "eth")
+# Named by the S8 spec and absent from the library: the tenor basis curve is
+# shorter than every minimum history, no butterfly series is served, the
+# put-call ratio needs an endpoint that returns a server error, SOL is not in
+# the store, and the Hyperliquid aggregate has no series on disk.
+ABSENT = ("basis_tenor_curve", "butterfly", "put_call_ratio", "sol", "hyperliquid_aggregate")
 
 
 def family_of(meta):
@@ -95,6 +100,7 @@ def record():
         "assets": list(ASSETS),
         "cells_after": enumerated,
         "duplicate_ids": enumerated["duplicate_ids"],
+        "absent": [name for name in ABSENT if name not in DERIVATIVES_META],
         "verdict": "recorded, not admitted",
     }
 
