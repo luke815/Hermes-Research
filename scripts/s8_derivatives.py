@@ -29,6 +29,16 @@ def family_of(meta):
     return meta[0]
 
 
+def absent_from(store):
+    """The spec's named series that the library does not build from the store.
+
+    store is the set of measure names market_measures() produced. A name in
+    ABSENT is absent by definition; a library measure missing from the store is
+    absent too, and the caller records both rather than filling either.
+    """
+    return sorted(set(ABSENT) | (set(DERIVATIVES_META) - set(store)))
+
+
 def measure_counts():
     """Measures per family, and the per-asset columns the library builds.
 
@@ -100,7 +110,7 @@ def record():
         "assets": list(ASSETS),
         "cells_after": enumerated,
         "duplicate_ids": enumerated["duplicate_ids"],
-        "absent": [name for name in ABSENT if name not in DERIVATIVES_META],
+        "absent": absent_from(set()),
         "verdict": "recorded, not admitted",
     }
 
