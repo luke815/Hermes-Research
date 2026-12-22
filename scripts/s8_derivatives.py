@@ -41,37 +41,44 @@ def measure_counts():
 
 
 def cells_for(facts):
-    """Re-enumerate and keep the per-asset columns the library builds.
+    """Re-enumerate, counting only the per-asset columns the library builds.
 
     The enumerator walks every META key, including the unsuffixed copy of each
-    market measure, and those copies are not columns. It counts by family, so
-    the built columns are that family's count times the share of its keys that
-    are columns. The share is exact: two suffixes for three keys.
+    market measure. Those copies have no coverage, so they are skipped for a
+    different reason than the columns, and a share of the family total would
+    count them. Each built column is counted on its own.
     """
-    counted = s2_enumerate.enumerate_cells(facts)
-    built = [name for name in META if name.endswith(tuple(f"_{asset}" for asset in ASSETS))
-             and family_of(META[name]) in FAMILIES]
-    by_family = {}
-    for family in FAMILIES:
-        names = [name for name in built if family_of(META[name]) == family]
-        keys = [name for name, meta in META.items() if family_of(meta) == family]
-        full = counted["by_family"].get(family, {"cells": 0, "testable": 0, "skipped": 0})
-        if not keys or full["cells"] % len(keys) != 0:
-            raise RuntimeError(f"{family}: the enumerator count is not a whole number of measures")
-        if len(names) * 3 != len(keys) * 2:
-            raise RuntimeError(f"{family}: expected two suffixed columns per measure, got {len(names)} of {len(keys)}")
-        per_measure = full["cells"] // len(keys)
-        cells = per_measure * len(names)
-        testable = full["testable"] // len(keys) * len(names)
-        by_family[family] = {"cells": cells, "testable": testable, "skipped": cells - testable,
-                             "columns": len(names)}
+    by_family = {family: {"cells": 0, "testable": 0, "skipped": 0, "columns": 0} for family in FAMILIES}
+    seen = []
+    for name, meta in META.items():
+        family, inputs, min_history, kind = meta
+        if family not in FAMILIES or not name.endswith(tuple(f"_{asset}" for asset in ASSETS)):
+            continue
+        seen.append(name)
+        by_family[family]["columns"] += 1
+        for transform in s2_enumerate.TRANSFORMS:
+            for threshold in s2_enumerate.THRESHOLDS:
+                direction = "below" if threshold <= 20 else "above"
+                for timeframe in s2_enumerate.TIMEFRAMES:
+                    for target in s2_enumerate.targets_for(timeframe):
+                        for universe in s2_enumerate.UNIVERSES:
+                            for conditioning in s2_enumerate.CONDITIONING:
+                                cell = s2_enumerate.make(
+                                    name, family, inputs, min_history, kind, transform,
+                                    direction, threshold, target, universe, conditioning,
+                                    timeframe, facts)
+                                by_family[family]["cells"] += 1
+                                slot = "skipped" if cell["status"] == "skipped" else "testable"
+                                by_family[family][slot] += 1
+    if len(seen) != len(set(seen)):
+        raise RuntimeError("a built column is counted twice")
     return {
-        "measures_enumerated": len(built),
+        "measures_enumerated": len(seen),
         "cells": sum(row["cells"] for row in by_family.values()),
         "testable": sum(row["testable"] for row in by_family.values()),
         "skipped": sum(row["skipped"] for row in by_family.values()),
         "by_family": by_family,
-        "duplicate_ids": len(built) - len(set(built)),
+        "duplicate_ids": len(seen) - len(set(seen)),
     }
 
 
