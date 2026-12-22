@@ -102,6 +102,9 @@ def record():
     facts = s2_enumerate.panel_facts()
     enumerated = cells_for(facts)
     held = {name[:-4] for name in market_measures().columns if name.endswith(("_btc", "_eth"))}
+    missing = absent_from(held)
+    if not missing:
+        raise RuntimeError("the store holds every named series, which the spec says it does not")
     return {
         "item": "S8",
         "library_version": LIBRARY_VERSION,
@@ -111,7 +114,7 @@ def record():
         "assets": list(ASSETS),
         "cells_after": enumerated,
         "duplicate_ids": enumerated["duplicate_ids"],
-        "absent": absent_from(held),
+        "absent": missing,
         "verdict": "recorded, not admitted",
     }
 
