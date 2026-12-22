@@ -41,31 +41,30 @@ def measure_counts():
 
 
 def cells_for(facts):
-    """Re-enumerate and keep only the per-asset columns the library builds.
+    """Re-enumerate and keep the per-asset columns the library builds.
 
     The enumerator walks every META key, including the unsuffixed copy of each
-    market measure. Those copies are not columns, so they are not cells. Every
-    key produces the same number of cells, so the built count is that number
-    times the columns.
+    market measure, and those copies are not columns. It counts by family, so
+    the built columns are that family's count times the share of its keys that
+    are columns. The share is exact: two suffixes for three keys.
     """
     counted = s2_enumerate.enumerate_cells(facts)
-    if counted["cells"] % len(META) != 0:
-        raise RuntimeError("the enumerator no longer gives every measure the same cell count")
-    per_measure = counted["cells"] // len(META)
     built = [name for name in META if name.endswith(tuple(f"_{asset}" for asset in ASSETS))
              and family_of(META[name]) in FAMILIES]
     by_family = {}
     for family in FAMILIES:
         names = [name for name in built if family_of(META[name]) == family]
-        cells = per_measure * len(names)
+        keys = [name for name, meta in META.items() if family_of(meta) == family]
         full = counted["by_family"].get(family, {"cells": 0, "testable": 0, "skipped": 0})
-        keys = sum(1 for name, meta in META.items() if family_of(meta) == family)
-        if full["cells"] != per_measure * keys:
-            raise RuntimeError(f"{family} cell count does not match the per-measure count")
-        share = len(names) / keys if keys else 0
-        testable = full["testable"] * len(names) // keys
-        by_family[family] = {"cells": cells, "testable": testable,
-                             "skipped": cells - testable, "columns": len(names)}
+        if not keys or full["cells"] % len(keys) != 0:
+            raise RuntimeError(f"{family}: the enumerator count is not a whole number of measures")
+        if len(names) * 3 != len(keys) * 2:
+            raise RuntimeError(f"{family}: expected two suffixed columns per measure, got {len(names)} of {len(keys)}")
+        per_measure = full["cells"] // len(keys)
+        cells = per_measure * len(names)
+        testable = full["testable"] // len(keys) * len(names)
+        by_family[family] = {"cells": cells, "testable": testable, "skipped": cells - testable,
+                             "columns": len(names)}
     return {
         "measures_enumerated": len(built),
         "cells": sum(row["cells"] for row in by_family.values()),
@@ -73,7 +72,6 @@ def cells_for(facts):
         "skipped": sum(row["skipped"] for row in by_family.values()),
         "by_family": by_family,
         "duplicate_ids": len(built) - len(set(built)),
-        "per_measure": per_measure,
     }
 
 
