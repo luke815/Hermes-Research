@@ -1,0 +1,43 @@
+{
+ "item": "Q4",
+ "btc": {
+  "files": 15,
+  "nonempty": 7,
+  "empty": 8,
+  "last_bar": "2023-03-23"
+ },
+ "eth": {
+  "files": 13,
+  "nonempty": 6,
+  "empty": 7,
+  "last_bar": "2023-09-21"
+ },
+ "after_2025_06": false,
+ "provenance": {
+  "script": "scripts/q4_oi_pc.py",
+  "script_blob": "b9525e92e1abfd5baa49f140ed43781203a1b4f6",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/q4_oi_pc.py"
+  ],
+  "commit": "61b86fc9158dd4e057f4e7798c23fc97170447db",
+  "written_at": "2026-12-22T08:01:47Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/laevitas/market",
+    "kind": "dir",
+    "files": 320,
+    "bytes": 11570327,
+    "listing_sha256": "f25955605c2176b3a40de4a1e25854abf6d190f760a7adfa59fd245374851a55",
+    "content_sha256": "664aebb2183f711c40df36ccf6c822c99654838bc366b5ad54bf8ed189c85fea",
+    "content_partial": false
+   }
+  ],
+  "payload_sha256": "0dd7ae9e1d82b9385f92da7f4d45aef11b7f22583c8ed3b3627781f740e4a6d7"
+ }
+}

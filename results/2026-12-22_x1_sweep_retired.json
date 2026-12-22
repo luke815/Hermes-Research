@@ -1,0 +1,59 @@
+{
+ "item": "X1",
+ "name": "sweep_xs",
+ "in_disabled": true,
+ "in_alive": false,
+ "disabled": [
+  "sweep_xs"
+ ],
+ "alive": [
+  "delisted_pull",
+  "funding_sum",
+  "high_low",
+  "laevitas_pull",
+  "liq_daily_sum",
+  "liq_history",
+  "listed_pull",
+  "live",
+  "market_backfill",
+  "okx_funding_sum",
+  "panel_append",
+  "scheduler",
+  "supervisor"
+ ],
+ "blocked_on_retirement": true,
+ "provenance": {
+  "script": "scripts/x1_sweep_retired.py",
+  "script_blob": "c03dee0ffbcf58da88260d9d4fa2ad8c0f6c50b6",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/x1_sweep_retired.py"
+  ],
+  "commit": "61b86fc9158dd4e057f4e7798c23fc97170447db",
+  "written_at": "2026-12-22T08:01:46Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "ops/daemons.log",
+    "kind": "file",
+    "bytes": 27235,
+    "mtime_ns": 1797924919384476824,
+    "sha256": "4200d0d7f981b8592d10095646c9974e964635c3ea0e642edb088357ad2a7503"
+   },
+   {
+    "path": "ops/disabled",
+    "kind": "dir",
+    "files": 3,
+    "bytes": 591,
+    "listing_sha256": "9ba6af37a69653fbe3a5dd4201bf81f9b04da1051c1405d9542efcc811fa7e4b",
+    "content_sha256": "e0c15dedd7a7544c4c612873971a54943ca637a7e56ea035999bc966b8066384",
+    "content_partial": false
+   }
+  ],
+  "payload_sha256": "4c3a71b89b8eea4be1454b51aff42b0e91b6b899b065e34ee5a556747fa88616"
+ }
+}

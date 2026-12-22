@@ -1,0 +1,86 @@
+{
+ "item": "L2",
+ "today": "2026-12-22",
+ "perpetual_closed": false,
+ "future_closed": false,
+ "maturities_listed": 240,
+ "maturities_walked": 240,
+ "maturities_unwalked": 0,
+ "options": {
+  "listed": 16602,
+  "files": 3709,
+  "missing": 12893
+ },
+ "liquidations": {
+  "listed": 11061,
+  "files": 4,
+  "missing": 11057
+ },
+ "puller": {
+  "pid": 532,
+  "phase": "working",
+  "cycles": 79,
+  "remaining": 1397,
+  "ts": "2026-12-22T08:01:51Z"
+ },
+ "provenance": {
+  "script": "scripts/l2_status.py",
+  "script_blob": "0d724a478dfadde0c930a91711e6d6ede6499872",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "scripts/l2_status.py"
+  ],
+  "commit": "61b86fc9158dd4e057f4e7798c23fc97170447db",
+  "written_at": "2026-12-22T08:01:52Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/laevitas/family_closed.json",
+    "kind": "file",
+    "bytes": 155,
+    "mtime_ns": 1797885530075525162,
+    "sha256": "e7e70545ce8768d931a4aaa460d7173490fc8c536d62a2d75a7f8e9129977cbd"
+   },
+   {
+    "path": "data/laevitas/catalog_v1.json",
+    "kind": "file",
+    "bytes": 260568,
+    "mtime_ns": 1794827672432500801,
+    "sha256": "d00eb632b51daefd31806d0ac0a93d267aa027afe7ba825a165b81db1d279f0b"
+   },
+   {
+    "path": "data/laevitas/option_maturities.json",
+    "kind": "file",
+    "bytes": 7132,
+    "mtime_ns": 1794885448914113337,
+    "sha256": "1c9141a3f5c1d6e63c9a0fca322e208ea9a5ab5e9434a4f32f6e5c50f42e4f0a"
+   },
+   {
+    "path": "data/laevitas/option_contracts.json",
+    "kind": "file",
+    "bytes": 1970787,
+    "mtime_ns": 1794885448914113337,
+    "sha256": "cda3ce0df0d8ec7bbc5f1afecbf2c24f3325a6b62914e38be585c61b47749ea9"
+   },
+   {
+    "path": "data/laevitas/instruments.json",
+    "kind": "file",
+    "bytes": 638181,
+    "mtime_ns": 1794841455561721216,
+    "sha256": "a7c79ef95f84b625944465c1fec71bf0572d12efb3246ecb14632bb73ca5af35"
+   },
+   {
+    "path": "ops/laevitas_pull_heartbeat",
+    "kind": "file",
+    "bytes": 374,
+    "mtime_ns": 1797926511727184379,
+    "sha256": "0d1cd48037db2b80c271b9e2fb41ff11046ba8326fc440a84e91121e985141f4"
+   }
+  ],
+  "payload_sha256": "3f24cd233914fa4c365f706597bc370e73b28db0e561200b5623f8277100eb14"
+ }
+}
