@@ -29,6 +29,11 @@ def family_of(meta):
     return meta[0]
 
 
+def held_measures(frame):
+    """Measure names the store built, stripped of the asset suffix."""
+    return {name[:-4] for name in frame.columns if name.endswith(("_btc", "_eth"))}
+
+
 def absent_from(store):
     """The spec's named series that the library does not build from the store.
 
@@ -101,7 +106,7 @@ def record():
     counts, columns = measure_counts()
     facts = s2_enumerate.panel_facts()
     enumerated = cells_for(facts)
-    held = {name[:-4] for name in market_measures().columns if name.endswith(("_btc", "_eth"))}
+    held = held_measures(market_measures())
     missing = absent_from(held)
     if not missing:
         raise RuntimeError("the store holds every named series, which the spec says it does not")

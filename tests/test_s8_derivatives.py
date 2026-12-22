@@ -33,6 +33,9 @@ class S8Recount(unittest.TestCase):
         self.assertIn("basis_tenor_curve", missing)
         self.assertNotIn("dvol_level", missing)
         self.assertIn("atm_iv_7", missing)
+        self.assertEqual(s8_derivatives.held_measures(
+            __import__("pandas").DataFrame(columns=["dvol_level_btc", "dvol_level_eth", "close"])),
+            {"dvol_level"})
         short = dict(META)
         dropped = next(name for name in META if name.endswith("_btc") and META[name][0] == "options")
         del short[dropped]
