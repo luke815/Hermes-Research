@@ -1,0 +1,315 @@
+{
+ "mode": "refresh",
+ "interpreter": "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+ "jobs_python": "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+ "jobs_python_tier": 1,
+ "launch_env": {
+  "pythonpath_set": false,
+  "pythonuserbase": "/opt/data/.local",
+  "pythonuserbase_added": true,
+  "home": "/opt/data",
+  "enable_user_site": true,
+  "venv": false,
+  "relaunched_from": null
+ },
+ "panel_end": "2026-12-21",
+ "steps": [
+  {
+   "step": "interpreter",
+   "ok": true,
+   "detail": "jobs: /opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3 (tier 1: a fresh shell); this run: /opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "jobs_python": "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "tier": 1
+  },
+  {
+   "step": "disk",
+   "ok": true,
+   "detail": "/opt/data 22% used, 19.4G free; largest: data 4.5G, data/laevitas 1.2G, data/panel_xs_cache 0.9G, dashboard 0.3G, data/raw 0.2G, data/panel_xs_laevitas_fixed2 0.2G, data/panel_xs_laevitas 0.2G, data/panel_xs_laevitas.prev-20261121T221758Z 0.2G",
+   "used_pct": 21.8,
+   "largest": [
+    [
+     "/opt/data/workspace/regime-tester/data",
+     4457015970
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/laevitas",
+     1231999189
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_cache",
+     906079908
+    ],
+    [
+     "/opt/data/workspace/regime-tester/dashboard",
+     329900755
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/raw",
+     243168740
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed2",
+     198875225
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas",
+     195559713
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261121T221758Z",
+     195441301
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed",
+     195417443
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261121T210441Z",
+     195417443
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas_fixed3",
+     195412716
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261121T042846Z",
+     194597289
+    ],
+    [
+     "/opt/data/workspace/regime-tester/data/panel_xs_laevitas.prev-20261119T130750Z",
+     177607406
+    ],
+    [
+     "/opt/data/workspace/regime-tester/ops",
+     159448974
+    ],
+    [
+     "/opt/data/workspace/regime-tester/ops/logs",
+     147085170
+    ]
+   ]
+  },
+  {
+   "step": "keys",
+   "ok": true,
+   "detail": "GITHUB_TOKEN present, COINALYZE_API_KEY present, LAEVITAS_API_KEY present",
+   "keys": {
+    "GITHUB_TOKEN": "present",
+    "COINALYZE_API_KEY": "present",
+    "LAEVITAS_API_KEY": "present"
+   }
+  },
+  {
+   "step": "git:research",
+   "ok": true,
+   "detail": "no empty loose object"
+  },
+  {
+   "step": "git:dashboard",
+   "ok": true,
+   "detail": "1 empty loose object(s); repair: OK   quarantine:dashboard   1 object(s) to ops/git_quarantine/dashboard/20261222T073537Z: ab/9cc856421001b05ed2879657ada42ab609ee35 | OK   fetch:dashboard        origin/main fetched in full | OK   repair:dashboard       fsck clean; core.fsync=committed"
+  },
+  {
+   "step": "registry",
+   "ok": true,
+   "detail": "14 daemons registered; default holds 14"
+  },
+  {
+   "step": "supervise",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): supervise: checked 14, dead [], started [], skipped disabled ['sweep_xs']",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "daemons",
+   "ok": true,
+   "detail": "13 alive; dead: none",
+   "alive": [
+    "delisted_pull",
+    "funding_sum",
+    "high_low",
+    "laevitas_pull",
+    "liq_daily_sum",
+    "liq_history",
+    "listed_pull",
+    "live",
+    "market_backfill",
+    "okx_funding_sum",
+    "panel_append",
+    "scheduler",
+    "supervisor"
+   ],
+   "dead": [],
+   "held": [],
+   "blocked": {}
+  },
+  {
+   "step": "coinalyze",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): SUMMARY coinalyze status=current behind={} requests=43 symbol_calls=360 | funding-rate-history: no bar for 2026-12-21 from the vendor for LYNUSDT_PERP.A (other series have it); not counted behind | open-interest-history: no bar for 2026-12-21 from the vendor for LYNUSDT_PERP.A (other series have it); not counted behind",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "laevitas",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): SUMMARY laevitas daily: basis_btc current 2026-12-21, basis_eth current 2026-12-21, oiw_funding_btc current 2026-12-21, oiw_funding_eth current 2026-12-21, rv_btc current 2026-12-21, rv_eth current 2026-12-21 | {\"date\": \"2026-12-22\", \"gaps\": {}, \"wrote\": null}",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "panel",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): today 2026-12-22  panel ends 2026-12-21  age 1 days  inputs end: btc_price 2026-12-21, btc_funding 2026-12-21, btc_oi 2026-12-21",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "panel_end",
+   "ok": true,
+   "detail": "panel ends 2026-12-21 (was 2026-12-20)",
+   "panel_end": "2026-12-21"
+  },
+  {
+   "step": "heat",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): ledger_forecast -0.02151 | ledger_price 45026.7 | prior_date 2026-12-11 prior_forecast -0.03615 realized -0.04078",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "ledger",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): appended 2026-12-21,-0.0969,-0.02151,45026.7,2026-12-11,-0.03615,, | rows 2498",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "data_json",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/data.json bytes 3624160 panel_end 2026-12-21 series 122 dates 2527",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "derivatives_key",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): wrote /opt/data/workspace/regime-tester/dashboard/keys/derivatives.json as_of=2026-12-21 built=2026-12-22 series={'BTC': 26, 'ETH': 26}",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "heat_stats",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): cold 30d  train      mean=-22.1953 hit=0.0 n=2 | cold 30d  validation mean=None hit=None n=0 | cold 30d  test       mean=-23.1363 hit=0.0 n=1",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "macro",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): SUMMARY macro_pull stale=none failed=none age: DTWEXBGS 2bd (12-18, weekly), DFII10 2bd (12-18), WALCL 4bd (12-16, weekly), SP500 2bd (12-18), NASDAQCOM 1bd (12-21), VIXCLS 2bd (12-18), DGS10 2bd (12-18), usdt 0bd (12-22), usdc 0bd (12-22) | macro_pull: DGS10 269803 bytes in 0 s, last print 2026-12-18 | {\"written\": [\"macro_dxy\", \"macro_real10\", \"macro_fed_bs\", \"macro_spx\", \"m",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "ls_board",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): \"result\": \"results/2026-12-22_ls_board.json\", | \"unstamped_reason\": null | }",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "internals",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): newest day 2026-12-21 has 382 closes; as_of is 2026-12-20 | internals as_of 2026-12-20 names 841 above_50d 0.2152",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "risk",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): {\"results\": \"results/2026-12-22_risk_daily.json\", \"as_of\": \"2026-12-21\", \"state\": \"risk_off_trend_down\", \"dial\": 0.142, \"vol_scalar\": 0.7102, \"days_in_state\": 40, \"rules_fired\": [\"below the 200-day by 34.5 percent\", \"weekly band below\"], \"paper\": {\"since\": \"2026-11-20\", \"return\": -0.0354, \"hold_return\": -0.1628, \"through\": \"2026-12-21\"}, \"unavailable\": 17, \"stale\": []}",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "desk",
+   "ok": true,
+   "detail": "exit 75, 1 attempt(s): WAIT Monday's bar (2026-12-21) is not complete on file: 245 contracts have it, and up to 514 had one | DESK not started: waiting, rule ALT_LS",
+   "exit": 75,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "ls_live",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): SUMMARY ls_live 2026-12-22T07:49:26Z: wrote dashboard/keys/ls_live.json; push not asked | ls_live: funding of the board's 61 names (board_universe): 61 within 3 days of 2026-12-21, 0 older, 0 none; newest 2026-12-20, oldest 2026-12-20 | ls_live: next list 2026-12-21 not written yet, waits for 2026-12-21's daily bars on data/panel_xs (29 of the 61 names have one, BTC has; ops/",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  },
+  {
+   "step": "assemble",
+   "ok": true,
+   "detail": "exit 0, 1 attempt(s): keys ['candidates', 'cycle', 'derivatives', 'desk', 'extremes', 'heat_stats', 'internals', 'ls2', 'ls_board', 'ls_live', 'pair_inputs', 'pairs_board', 'q1', 'risk', 'sweep', 'universe_rank']",
+   "exit": 0,
+   "attempts": 1,
+   "gave_up": false
+  }
+ ],
+ "written_utc": "2026-12-22T07:49:33Z",
+ "provenance": {
+  "script": "scripts/recover.py",
+  "script_blob": "89100f95b333af3328097d3b30f236ef73389c00",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [
+   "--refresh",
+   "--lock-wait",
+   "30"
+  ],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "/opt/data/workspace/regime-tester/scripts/recover.py",
+   "--refresh",
+   "--lock-wait",
+   "30"
+  ],
+  "commit": "27246f4be1fc7f91d455dd77c3c5c6e6c836c7a3",
+  "written_at": "2026-12-22T07:49:33Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel.csv",
+    "kind": "file",
+    "bytes": 419516,
+    "mtime_ns": 1797925671890100724,
+    "sha256": "ccb517f198c7faa54694b29ea4848823ad9bc6e8a1c756be10a132a961d91135"
+   },
+   {
+    "path": "ops/daemons.json",
+    "kind": "file",
+    "bytes": 1145,
+    "mtime_ns": 1796665084872401770,
+    "sha256": "46ce98315470ab3e8dd3c1bf3388cdbf14e3864b6ee4ad313bfcbd504eb6b1ea"
+   }
+  ],
+  "payload_sha256": "e8fa8ebc69844bf00e3ab0aea565d923e70ab9ffea77b843d14ebb69b02bcd01"
+ }
+}
