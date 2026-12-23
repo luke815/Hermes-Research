@@ -1409,3 +1409,4 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-23 B2: results/2026-12-23_b2_inputs.json stale 2 of 2.
 2026-12-23 B3: results/2026-12-23_b3_inputs.json stale 3 of 3.
 2026-12-23 B4: results/2026-12-23_b4_inputs.json stale 2 of 2, strategy_present true.
+2026-12-23 B5: results/2026-12-23_b5_inputs.json hourly last bar 2026-12-23, stale 92 of 100, book rows 2.
