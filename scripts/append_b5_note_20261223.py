@@ -44,9 +44,8 @@ def main():
                 f"{payload['hourly_last_bar']}, stale {payload['hourly_stale_files']} of "
                 f"{payload['hourly_files']}, book rows {payload['book_rows']}.\n")
     log = open(LOG).read()
-    if log_line in log:
-        raise SystemExit("log line already present")
-    open(LOG, "a").write(log_line)
+    if log_line not in log:
+        open(LOG, "a").write(log_line)
     print("appended", TODAY, "stale", payload["hourly_stale_files"])
 
 

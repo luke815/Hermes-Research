@@ -41,9 +41,8 @@ def main():
                 f"{payload['stale']} of {len(payload['files'])}, strategy_present "
                 f"{str(payload['strategy_present']).lower()}.\n")
     log = open(LOG).read()
-    if log_line in log:
-        raise SystemExit("log line already present")
-    open(LOG, "a").write(log_line)
+    if log_line not in log:
+        open(LOG, "a").write(log_line)
     print("appended", TODAY, "stale", payload["stale"])
 
 
