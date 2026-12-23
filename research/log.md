@@ -1401,3 +1401,4 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-23 N0d: the file is no longer smaller than its manifest entry (results/2026-12-23_n0d_cake.json, bytes_delta 0); the owner's decision is still absent.
 2026-12-23 N8: results/2026-12-23_n8_ledger_weeks.json filled_n 2 of 4; the count moved from 1 because 2026-12-14 filled in the ledger.
 2026-12-23 L11: results/2026-12-23_l11_coverage.json counts 579 dead names against 559 on 2026-12-22; panel files unchanged at 489. The rise is data/binance_span.csv, written today.
+2026-12-23 X1: results/2026-12-23_x1_sweep_retired.json shows sweep_xs in_disabled true and in_alive false.
