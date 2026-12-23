@@ -1403,3 +1403,4 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-23 L11: results/2026-12-23_l11_coverage.json counts 579 dead names against 559 on 2026-12-22; panel files unchanged at 489. The rise is data/binance_span.csv, written today.
 2026-12-23 X1: results/2026-12-23_x1_sweep_retired.json shows sweep_xs in_disabled true and in_alive false.
 2026-12-23 L2: results/2026-12-23_l2_status.json option missing 12893, liquidation missing 11057, remaining 16601.
+2026-12-23 D3: results/2026-12-23_d3_hourly.json shows hourly_pkl false and laevitas_dir false.
