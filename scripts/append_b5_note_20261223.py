@@ -36,7 +36,7 @@ def main():
         raise SystemExit(f"results file is not from {TODAY}")
     text = open(BACKLOG).read()
     start = text.index("- B5. ")
-    end = text.index("\n- ", start + 1)
+    end = text.index("\n- R", start + 1)
     if f"Rechecked {TODAY}:" in text[start:end]:
         raise SystemExit("B5 note already present")
     open(BACKLOG, "w").write(text[:end] + note(payload) + text[end:])
