@@ -116,6 +116,28 @@ def effect(flag, target, start, end):
     return row
 
 
+PERIOD_NAMES = ("train", "validation", "test")
+
+
+def report_gaps(cell):
+    """What the Done-when clause asks for that this cell does not show.
+
+    Each period has to be named with its episode count. The test period is
+    2026, and the 2020-2025 window is reported beside it, so a cell that folds
+    2026 into that window, or that omits the window, does not meet the clause.
+    """
+    periods = cell.get("periods") or {}
+    gaps = [name for name in PERIOD_NAMES
+            if "episodes" not in (periods.get(name) or {})]
+    reported = cell.get("reported_2020_2025") or {}
+    if "episodes" not in reported:
+        gaps.append("2020-2025 window missing")
+    end = reported.get("end")
+    if end is not None and str(end) >= "2026":
+        gaps.append("2026 inside reported window")
+    return gaps
+
+
 def verdict_of(periods, counts):
     """The pre-registered bar, applied to validation and test.
 
