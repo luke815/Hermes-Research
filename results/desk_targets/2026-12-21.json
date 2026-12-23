@@ -1,0 +1,399 @@
+{
+ "schema": 1,
+ "week": "2026-12-21",
+ "entry_date": "2026-12-22",
+ "exit_date": "2026-12-29",
+ "frozen_at": "2026-12-22T08:51:28Z",
+ "epoch": 1,
+ "rule": "ALT_LS",
+ "verdict": null,
+ "config": {
+  "enabled": true,
+  "epoch": 1,
+  "first_rule": "ALT_LS",
+  "side_pct": 10,
+  "brake_pct": 10
+ },
+ "listed": 8,
+ "positions": [
+  {
+   "symbol": "POWER",
+   "contract": "POWERUSDT",
+   "side": "long",
+   "reason": "Up 192% against BTC in 30 days, 2nd strongest of 65.",
+   "weight_pct": 1.25,
+   "beta": 0.742168054325212,
+   "gamma": 1.4184730808338915,
+   "s": 0.09113831508534989
+  },
+  {
+   "symbol": "INIT",
+   "contract": "INITUSDT",
+   "side": "long",
+   "reason": "Up 133% against BTC in 30 days, 4th strongest of 65.",
+   "weight_pct": 1.25,
+   "beta": 0.8682918878036376,
+   "gamma": 1.09255261075044,
+   "s": 0.10788612838072255
+  },
+  {
+   "symbol": "RIVER",
+   "contract": "RIVERUSDT",
+   "side": "long",
+   "reason": "Up 101% against BTC in 30 days, 5th strongest of 65.",
+   "weight_pct": 1.25,
+   "beta": 1.1131914063499972,
+   "gamma": 1.538162685166717,
+   "s": 0.06848415133195034
+  },
+  {
+   "symbol": "STRK",
+   "contract": "STRKUSDT",
+   "side": "long",
+   "reason": "Up 87% against BTC in 30 days, 6th strongest of 65.",
+   "weight_pct": 1.25,
+   "beta": 0.23016696945806792,
+   "gamma": 2.637746398630928,
+   "s": 0.08179698109376742
+  },
+  {
+   "symbol": "XPL",
+   "contract": "XPLUSDT",
+   "side": "short",
+   "reason": "Down 23% against BTC in 30 days, 5th weakest of 65.",
+   "weight_pct": -1.25,
+   "beta": 1.0789712182153224,
+   "gamma": 1.2839813301977556,
+   "s": 0.04550453084999678
+  },
+  {
+   "symbol": "BULLA",
+   "contract": "BULLAUSDT",
+   "side": "short",
+   "reason": "Down 44% against BTC in 30 days, 4th weakest of 65.",
+   "weight_pct": -1.25,
+   "beta": 1.0143998130952259,
+   "gamma": 0.4334765221646783,
+   "s": 0.1271584075230836
+  },
+  {
+   "symbol": "AKE",
+   "contract": "AKEUSDT",
+   "side": "short",
+   "reason": "Down 68% against BTC in 30 days, 2nd weakest of 65.",
+   "weight_pct": -1.25,
+   "beta": 0.6127012210792664,
+   "gamma": 0.8240559245659099,
+   "s": 0.1456189920272523
+  },
+  {
+   "symbol": "EVAA",
+   "contract": "EVAAUSDT",
+   "side": "short",
+   "reason": "Down 68% against BTC in 30 days, weakest of 65.",
+   "weight_pct": -1.25,
+   "beta": 1.0762219886670668,
+   "gamma": 0.6746125017964174,
+   "s": 0.14727748788751596
+  }
+ ],
+ "hedge_pct": 1.0355949038999581,
+ "dropped": [],
+ "lost": [],
+ "tradeable": {
+  "1000PEPEUSDT": {
+   "beta": 0.9172411320546245,
+   "adv": 226343785.3741465
+  },
+  "1000SHIBUSDT": {
+   "beta": 0.8456088582887815,
+   "adv": 19964188.4881595
+  },
+  "AAVEUSDT": {
+   "beta": 1.0025624949307346,
+   "adv": 68561080.6315
+  },
+  "ADAUSDT": {
+   "beta": 0.9076171951774322,
+   "adv": 104803051.85804999
+  },
+  "AKEUSDT": {
+   "beta": 0.6127012210792664,
+   "adv": 43339413.70673375
+  },
+  "ALGOUSDT": {
+   "beta": 0.07468219705262152,
+   "adv": 33724676.405486
+  },
+  "APTUSDT": {
+   "beta": 1.0373548253470557,
+   "adv": 18936892.802725
+  },
+  "ARBUSDT": {
+   "beta": 0.8900825704569875,
+   "adv": 39841304.7074375
+  },
+  "ASTERUSDT": {
+   "beta": 0.860838986161711,
+   "adv": 22023481.783749998
+  },
+  "AVAXUSDT": {
+   "beta": 0.899428079085107,
+   "adv": 61502027.164000005
+  },
+  "BCHUSDT": {
+   "beta": 0.9448469665644044,
+   "adv": 51043728.62434
+  },
+  "BLESSUSDT": {
+   "beta": 0.5503690673483341,
+   "adv": 52130962.871378005
+  },
+  "BNBUSDT": {
+   "beta": 0.9112847291673577,
+   "adv": 230275502.34495002
+  },
+  "BTWUSDT": {
+   "beta": 0.07506911200944019,
+   "adv": 158541337.37085
+  },
+  "BULLAUSDT": {
+   "beta": 1.0143998130952259,
+   "adv": 28443357.320834503
+  },
+  "CRVUSDT": {
+   "beta": 0.9641605677319268,
+   "adv": 15058274.555824999
+  },
+  "DOGEUSDT": {
+   "beta": 0.9759192926817345,
+   "adv": 257496385.38377
+  },
+  "DOTUSDT": {
+   "beta": 0.9279428144075407,
+   "adv": 30496059.61395
+  },
+  "ENAUSDT": {
+   "beta": 1.0132274114750754,
+   "adv": 142508305.02198
+  },
+  "ETCUSDT": {
+   "beta": 0.9501453199046264,
+   "adv": 15404423.027630001
+  },
+  "EVAAUSDT": {
+   "beta": 1.0762219886670668,
+   "adv": 284057452.85026
+  },
+  "FETUSDT": {
+   "beta": 0.93145436470133,
+   "adv": 30452541.23105
+  },
+  "FIGHTUSDT": {
+   "beta": 0.7557662363426554,
+   "adv": 79089908.5672
+  },
+  "FILUSDT": {
+   "beta": 1.0041595708341693,
+   "adv": 52419918.89818
+  },
+  "HBARUSDT": {
+   "beta": 0.6221525726475217,
+   "adv": 21978426.33975
+  },
+  "HYPEUSDT": {
+   "beta": 0.7108586016363855,
+   "adv": 530684333.4005799
+  },
+  "ICNTUSDT": {
+   "beta": 0.986131282748134,
+   "adv": 18292599.195749998
+  },
+  "ICPUSDT": {
+   "beta": 0.9545359592818148,
+   "adv": 16508591.76
+  },
+  "IDOLUSDT": {
+   "beta": 0.6434494755172488,
+   "adv": 19380201.771787003
+  },
+  "INITUSDT": {
+   "beta": 0.8682918878036376,
+   "adv": 60497194.747105
+  },
+  "INJUSDT": {
+   "beta": 0.9725372169407435,
+   "adv": 43174404.701749995
+  },
+  "LINKUSDT": {
+   "beta": 0.8656865097053275,
+   "adv": 99632343.100885
+  },
+  "LITUSDT": {
+   "beta": 0.8664349323843115,
+   "adv": 38131756.01315
+  },
+  "LTCUSDT": {
+   "beta": 0.8975098582366997,
+   "adv": 64119123.07743
+  },
+  "MMTUSDT": {
+   "beta": 0.8838867669570291,
+   "adv": 40933122.3792
+  },
+  "MONUSDT": {
+   "beta": 0.897087387818749,
+   "adv": 18224304.256974
+  },
+  "NEARUSDT": {
+   "beta": 0.8892989212181952,
+   "adv": 262301557.95999998
+  },
+  "ONDOUSDT": {
+   "beta": 1.0108205822184346,
+   "adv": 31349144.740895
+  },
+  "OPUSDT": {
+   "beta": 0.871099730102856,
+   "adv": 19875855.228749
+  },
+  "OUSDT": {
+   "beta": 0.009600037080068125,
+   "adv": 18728993.47445
+  },
+  "PENGUUSDT": {
+   "beta": 0.9755720434249663,
+   "adv": 17137147.623297
+  },
+  "PIEVERSEUSDT": {
+   "beta": 0.44648140934727654,
+   "adv": 44194400.219349995
+  },
+  "POWERUSDT": {
+   "beta": 0.742168054325212,
+   "adv": 52877508.749135
+  },
+  "PUMPUSDT": {
+   "beta": 1.150454220653249,
+   "adv": 53611165.125064
+  },
+  "QNTUSDT": {
+   "beta": 1.0231817199274669,
+   "adv": 25338521.992
+  },
+  "RIVERUSDT": {
+   "beta": 1.1131914063499972,
+   "adv": 87553048.043175
+  },
+  "SKYAIUSDT": {
+   "beta": 1.498114170983454,
+   "adv": 17570295.992215
+  },
+  "SOLUSDT": {
+   "beta": 0.9374593230747189,
+   "adv": 1241699020.4155998
+  },
+  "STRKUSDT": {
+   "beta": 0.23016696945806792,
+   "adv": 107401386.11955
+  },
+  "SUIUSDT": {
+   "beta": 0.9549179095614988,
+   "adv": 102418464.2893
+  },
+  "TAOUSDT": {
+   "beta": 0.9994764529790361,
+   "adv": 71453265.97600001
+  },
+  "TIAUSDT": {
+   "beta": 1.0880619198940613,
+   "adv": 19113839.9353
+  },
+  "TRUMPUSDT": {
+   "beta": 0.6646184788306937,
+   "adv": 67407267.00037551
+  },
+  "TRXUSDT": {
+   "beta": 0.4580420430937226,
+   "adv": 33959011.05568
+  },
+  "UNIUSDT": {
+   "beta": 1.1074746413945944,
+   "adv": 96855062.53999999
+  },
+  "USELESSUSDT": {
+   "beta": 1.409040644729025,
+   "adv": 17017259.326895
+  },
+  "VVVUSDT": {
+   "beta": 0.8138772460863803,
+   "adv": 43588130.472425
+  },
+  "WLDUSDT": {
+   "beta": 1.1015190164095912,
+   "adv": 76791893.85925001
+  },
+  "WLFIUSDT": {
+   "beta": 1.0426359476364029,
+   "adv": 33104662.592889998
+  },
+  "XLMUSDT": {
+   "beta": 0.7347629361287207,
+   "adv": 31667781.093829997
+  },
+  "XMRUSDT": {
+   "beta": 1.1202966032381492,
+   "adv": 54023658.684565
+  },
+  "XPLUSDT": {
+   "beta": 1.0789712182153224,
+   "adv": 21367368.232189998
+  },
+  "XRPUSDT": {
+   "beta": 0.9003877961811454,
+   "adv": 472909022.15760005
+  },
+  "ZECUSDT": {
+   "beta": 0.6318877078625657,
+   "adv": 1376580852.0817251
+  },
+  "ZROUSDT": {
+   "beta": 1.1734382310610054,
+   "adv": 24071244.365934998
+  }
+ },
+ "provenance": {
+  "script": "scripts/desk_run.py",
+  "script_blob": "bdc9d588f621d7586b9e0c1bd39721bd4ef46887",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/.venv/bin/python3",
+   "scripts/desk_run.py"
+  ],
+  "commit": "4b5b3837aece8dd51437e932a222455b1d2df3c9",
+  "written_at": "2026-12-22T08:51:28Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel_xs",
+    "kind": "dir",
+    "files": 2568,
+    "bytes": 66298860,
+    "listing_sha256": "1166e2de938650f9027e1f6595c742ac3ddf5ee6d2fe413f487d6f6ceeaae98a",
+    "content_sha256": "ce9486cae9269295479170bddf6d0cce185410f674205fc4509be0306163977e",
+    "content_partial": false
+   },
+   {
+    "path": "results/ls_ledger.csv",
+    "kind": "file",
+    "bytes": 1460,
+    "mtime_ns": 1797929487934069506,
+    "sha256": "34413cf4558d863539e5e4dab1730764aedf0f73e00ba63d7b4abf53b0dbe8ef"
+   }
+  ],
+  "payload_sha256": "15c50b1e246ed1a87773d41621e9b71614601bfe577c051444a6b5474756da38"
+ }
+}

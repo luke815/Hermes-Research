@@ -1,0 +1,296 @@
+{
+ "date": "2026-12-23",
+ "filled": {
+  "rr_btc": [
+   "2026-12-22"
+  ],
+  "rr_eth": [
+   "2026-12-22"
+  ],
+  "skew_btc": [
+   "2026-12-22"
+  ],
+  "skew_eth": [
+   "2026-12-22"
+  ],
+  "atm_iv_btc": [
+   "2026-12-22"
+  ],
+  "atm_iv_eth": [
+   "2026-12-22"
+  ],
+  "dvol_btc": [
+   "2026-12-22"
+  ],
+  "dvol_eth": [
+   "2026-12-22"
+  ],
+  "iv_rv_btc": [
+   "2026-12-22"
+  ],
+  "iv_rv_eth": [
+   "2026-12-22"
+  ]
+ },
+ "refilled": [
+  "atm_iv_btc",
+  "atm_iv_eth",
+  "dvol_btc",
+  "dvol_eth",
+  "iv_rv_btc",
+  "iv_rv_eth",
+  "rr_btc",
+  "rr_eth",
+  "skew_btc",
+  "skew_eth"
+ ],
+ "daily": {
+  "basis_btc": {
+   "window": [
+    "2026-12-07",
+    "2026-12-22"
+   ],
+   "saved_last": "2026-12-21",
+   "overlap": 15,
+   "agree": 15,
+   "rows": 1,
+   "last": "2026-12-22",
+   "new": 1,
+   "restated": [],
+   "filled": [],
+   "kept": []
+  },
+  "basis_eth": {
+   "window": [
+    "2026-12-07",
+    "2026-12-22"
+   ],
+   "saved_last": "2026-12-21",
+   "overlap": 15,
+   "agree": 15,
+   "rows": 1,
+   "last": "2026-12-22",
+   "new": 1,
+   "restated": [],
+   "filled": [],
+   "kept": []
+  },
+  "oiw_funding_btc": {
+   "window": [
+    "2026-12-07",
+    "2026-12-22"
+   ],
+   "saved_last": "2026-12-21",
+   "overlap": 15,
+   "agree": 15,
+   "rows": 1,
+   "last": "2026-12-22",
+   "new": 1,
+   "restated": [],
+   "filled": [],
+   "kept": []
+  },
+  "oiw_funding_eth": {
+   "window": [
+    "2026-12-07",
+    "2026-12-22"
+   ],
+   "saved_last": "2026-12-21",
+   "overlap": 15,
+   "agree": 15,
+   "rows": 1,
+   "last": "2026-12-22",
+   "new": 1,
+   "restated": [],
+   "filled": [],
+   "kept": []
+  },
+  "rv_btc": {
+   "window": [
+    "2026-12-07",
+    "2026-12-22"
+   ],
+   "saved_last": "2026-12-21",
+   "overlap": 15,
+   "agree": 15,
+   "rows": 1,
+   "last": "2026-12-22",
+   "new": 1,
+   "restated": [],
+   "filled": [],
+   "kept": []
+  },
+  "rv_eth": {
+   "window": [
+    "2026-12-07",
+    "2026-12-22"
+   ],
+   "saved_last": "2026-12-21",
+   "overlap": 15,
+   "agree": 15,
+   "rows": 1,
+   "last": "2026-12-22",
+   "new": 1,
+   "restated": [],
+   "filled": [],
+   "kept": []
+  }
+ },
+ "runs": [
+  {
+   "at": "05:41:42Z",
+   "exit": 0,
+   "filled": {
+    "rr_btc": [
+     "2026-12-22"
+    ],
+    "rr_eth": [
+     "2026-12-22"
+    ],
+    "skew_btc": [
+     "2026-12-22"
+    ],
+    "skew_eth": [
+     "2026-12-22"
+    ],
+    "atm_iv_btc": [
+     "2026-12-22"
+    ],
+    "atm_iv_eth": [
+     "2026-12-22"
+    ],
+    "dvol_btc": [
+     "2026-12-22"
+    ],
+    "dvol_eth": [
+     "2026-12-22"
+    ],
+    "iv_rv_btc": [
+     "2026-12-22"
+    ],
+    "iv_rv_eth": [
+     "2026-12-22"
+    ]
+   },
+   "daily": {
+    "basis_btc": {
+     "window": [
+      "2026-12-07",
+      "2026-12-22"
+     ],
+     "saved_last": "2026-12-21",
+     "overlap": 15,
+     "agree": 15,
+     "rows": 1,
+     "last": "2026-12-22",
+     "new": 1,
+     "restated": [],
+     "filled": [],
+     "kept": []
+    },
+    "basis_eth": {
+     "window": [
+      "2026-12-07",
+      "2026-12-22"
+     ],
+     "saved_last": "2026-12-21",
+     "overlap": 15,
+     "agree": 15,
+     "rows": 1,
+     "last": "2026-12-22",
+     "new": 1,
+     "restated": [],
+     "filled": [],
+     "kept": []
+    },
+    "oiw_funding_btc": {
+     "window": [
+      "2026-12-07",
+      "2026-12-22"
+     ],
+     "saved_last": "2026-12-21",
+     "overlap": 15,
+     "agree": 15,
+     "rows": 1,
+     "last": "2026-12-22",
+     "new": 1,
+     "restated": [],
+     "filled": [],
+     "kept": []
+    },
+    "oiw_funding_eth": {
+     "window": [
+      "2026-12-07",
+      "2026-12-22"
+     ],
+     "saved_last": "2026-12-21",
+     "overlap": 15,
+     "agree": 15,
+     "rows": 1,
+     "last": "2026-12-22",
+     "new": 1,
+     "restated": [],
+     "filled": [],
+     "kept": []
+    },
+    "rv_btc": {
+     "window": [
+      "2026-12-07",
+      "2026-12-22"
+     ],
+     "saved_last": "2026-12-21",
+     "overlap": 15,
+     "agree": 15,
+     "rows": 1,
+     "last": "2026-12-22",
+     "new": 1,
+     "restated": [],
+     "filled": [],
+     "kept": []
+    },
+    "rv_eth": {
+     "window": [
+      "2026-12-07",
+      "2026-12-22"
+     ],
+     "saved_last": "2026-12-21",
+     "overlap": 15,
+     "agree": 15,
+     "rows": 1,
+     "last": "2026-12-22",
+     "new": 1,
+     "restated": [],
+     "filled": [],
+     "kept": []
+    }
+   }
+  }
+ ],
+ "provenance": {
+  "script": "scripts/laevitas_refresh.py",
+  "script_blob": "a5bf505f970b27902f5a52cf17150965c3af5e57",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [],
+  "orig_argv": [
+   "/opt/hermes/.venv/bin/python3",
+   "scripts/laevitas_refresh.py"
+  ],
+  "commit": "bc53016a6819440aace08223ed6bd543932f91fa",
+  "written_at": "2026-12-23T05:41:42Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/raw",
+    "kind": "dir",
+    "files": 519,
+    "bytes": 243233958,
+    "listing_sha256": "6f7e175bcfd9f439389e1b97e1eaa9c425a0ad0e94fd39a736e819af582d60fd",
+    "content_sha256": "9537004bc409e427f8660b55ec393203a9a8e417e73bca2ab9b9efca33f42f61",
+    "content_partial": true
+   }
+  ],
+  "payload_sha256": "e8d61dd6de1e9734098f3f1ed90c9ffc6d35fec024d8058bbada592b2ce8e97d"
+ }
+}
