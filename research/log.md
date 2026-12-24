@@ -1416,3 +1416,4 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-24 X1: results/2026-12-24_x1_sweep_retired.json shows sweep_xs in_disabled true and in_alive false.
 2026-12-24 L2: results/2026-12-24_l2_status.json option missing 12893, liquidation missing 11057, remaining 16601; unchanged from 2026-12-23, pid changed from 22299 to 3795.
 2026-12-24 D3: results/2026-12-24_d3_hourly.json shows hourly_pkl false and laevitas_dir false.
+2026-12-24 Q4: results/2026-12-24_q4_oi_pc.json last bars 2023-03-23 and 2023-09-21.
