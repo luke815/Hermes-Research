@@ -1411,3 +1411,4 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-23 B4: results/2026-12-23_b4_inputs.json stale 2 of 2, strategy_present true.
 2026-12-23 B5: results/2026-12-23_b5_inputs.json hourly last bar 2026-12-23, stale 92 of 100, book rows 2.
 2026-12-24 N0d: the file is no longer smaller than its manifest entry (results/2026-12-24_n0d_cake.json, bytes_delta 0); the owner's decision is still absent.
+2026-12-24 N8: results/2026-12-24_n8_ledger_weeks.json filled_n 2 of 4; unchanged from the 2026-12-23 reading.
