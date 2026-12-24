@@ -1423,3 +1423,4 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-24 B3: results/2026-12-24_b3_inputs.json stale 3 of 3.
 2026-12-24 B4: results/2026-12-24_b4_inputs.json stale 2 of 2, strategy_present true.
 2026-12-24 B5: results/2026-12-24_b5_inputs.json hourly last bar 2026-12-24, stale 92 of 100, book rows 2.
+2026-12-24 G21 G22 G23 G24: the verdicts of 2026-11-22 are now in the form the audit reads (results/2026-11-22_g21_bb_pct.json, results/2026-11-22_g22_bb_width.json, results/2026-11-22_g23_td_setup.json, results/2026-11-22_g24_roc_12.json).
