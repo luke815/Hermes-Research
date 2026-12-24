@@ -1419,3 +1419,7 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-24 Q4: results/2026-12-24_q4_oi_pc.json last bars 2023-03-23 and 2023-09-21.
 2026-12-24 Q5 Q6: the rejected verdict of 2026-11-21 is now in the form the audit reads (results/2026-11-21_q5_crowded_shorts.json, results/2026-11-21_q6_xs_momentum.json).
 2026-12-24 B1: results/2026-12-24_b1_inputs.json stale 5 of 5.
+2026-12-24 B2: results/2026-12-24_b2_inputs.json stale 2 of 2.
+2026-12-24 B3: results/2026-12-24_b3_inputs.json stale 3 of 3.
+2026-12-24 B4: results/2026-12-24_b4_inputs.json stale 2 of 2, strategy_present true.
+2026-12-24 B5: results/2026-12-24_b5_inputs.json hourly last bar 2026-12-24, stale 92 of 100, book rows 2.
