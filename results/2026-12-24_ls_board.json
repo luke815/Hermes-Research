@@ -1,0 +1,428 @@
+{
+ "as_of": "2026-12-23",
+ "universe": 60,
+ "mode": "xs",
+ "universe_names": [
+  "1000PEPE",
+  "1000SHIB",
+  "AAVE",
+  "ADA",
+  "AKE",
+  "ALGO",
+  "APT",
+  "ARB",
+  "ASTER",
+  "AVAX",
+  "BCH",
+  "BLESS",
+  "BNB",
+  "DOGE",
+  "DOT",
+  "EDEN",
+  "ENA",
+  "ETC",
+  "EVAA",
+  "FET",
+  "FIL",
+  "HBAR",
+  "HYPE",
+  "ICNT",
+  "ICP",
+  "INIT",
+  "INJ",
+  "LINK",
+  "LIT",
+  "LTC",
+  "MMT",
+  "MON",
+  "NEAR",
+  "ONDO",
+  "OP",
+  "PENGU",
+  "PIEVERSE",
+  "POWER",
+  "PUMP",
+  "QNT",
+  "RIVER",
+  "SKYAI",
+  "SOL",
+  "STRK",
+  "SUI",
+  "TAO",
+  "TIA",
+  "TRUMP",
+  "TRX",
+  "UNI",
+  "USELESS",
+  "VVV",
+  "WLD",
+  "WLFI",
+  "XLM",
+  "XMR",
+  "XPL",
+  "XRP",
+  "ZEC",
+  "ZRO"
+ ],
+ "liquidity_floor": "point in time: 30-day median volume_usd >= $15M and oi_usd >= $20M where present, on each date; no name in the universe has oi_usd on 2026-12-23, so the floor is volume only on that date",
+ "funding_units": "xs daily sum of settlements as a fraction (median 0.000300)",
+ "dated_readings": "fund_bps_day and oi_chg30 read funding and OI carried forward at most 2 days, because they land on the panel after the close; fund_date and oi_date name the day each reading is from, and an older value is not shown. fund_date stays when the newest funding reading is older: fund_pct uses it only when it is at most 3 days old, and fund_note says why fund_pct is null ('funding stale since <fund_date>'); oi_chg30 is OI on oi_date over OI 30 days before it",
+ "rule": "top decile by 30-day return vs BTC with funding percentile < 0.8 = long; bottom decile with funding percentile > 0.2 = short; the percentile reads a funding reading at most 3 days old, a name without one is not filtered (from 2026-12-17); entered the close after the Monday close, equal weight, held 7 days; 30 bps round trip per name plus funding carry",
+ "rule_changes": [
+  {
+   "date": "2026-12-17",
+   "rule": "max_age_3d",
+   "text": "fund_pct reads only a funding reading dated at most 3 days before the list's date (owner decision 2026-12-17). Before, it ranked the last funding value on file however old it was: the 2026-12-17 audit found fund_pct the same for every name on the 2026-12-07, 2026-12-14 and 2026-12-16 lists, because nothing had extended the funding column since 2026-11-20. A name without a fresh reading has fund_pct null and is not excluded; its row says why (fund_note). From the next week's basket on; earlier weeks keep their lists (fund_rule empty in results/ls_ledger.csv) and their history rows.",
+   "first_week": "2026-12-21",
+   "first_week_listed": true,
+   "fresh_funding": {
+    "as_of": "2026-12-23",
+    "names": 60,
+    "universe": 60
+   }
+  }
+ ],
+ "funding_fresh": {
+  "max_age_days": 3,
+  "as_of": "2026-12-23",
+  "universe": 60,
+  "fresh": 60,
+  "stale": 0,
+  "none": 0,
+  "newest_stale": null,
+  "unfiltered": {
+   "longs": [],
+   "shorts": []
+  },
+  "old_reading_would_exclude": {
+   "longs": [],
+   "shorts": []
+  }
+ },
+ "prereg": "research/outside/ALT_LS_PREREG.md",
+ "longs": [
+  {
+   "symbol": "POWER",
+   "rs30": 200.0,
+   "rs7": 15.9,
+   "fund_pct": 0.55,
+   "fund_bps_day": 10.89,
+   "fund_date": "2026-12-23",
+   "fund_note": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "SKYAI",
+   "rs30": 168.65,
+   "rs7": 70.4,
+   "fund_pct": 0.57,
+   "fund_bps_day": 5.35,
+   "fund_date": "2026-12-23",
+   "fund_note": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "RIVER",
+   "rs30": 119.38,
+   "rs7": 30.27,
+   "fund_pct": 0.45,
+   "fund_bps_day": 3.93,
+   "fund_date": "2026-12-23",
+   "fund_note": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "STRK",
+   "rs30": 96.57,
+   "rs7": 34.53,
+   "fund_pct": 0.26,
+   "fund_bps_day": -1.4,
+   "fund_date": "2026-12-23",
+   "fund_note": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "USELESS",
+   "rs30": 74.26,
+   "rs7": 29.61,
+   "fund_pct": 0.67,
+   "fund_bps_day": 3.0,
+   "fund_date": "2026-12-23",
+   "fund_note": null,
+   "oi_chg30": null,
+   "oi_date": null
+  }
+ ],
+ "shorts": [
+  {
+   "symbol": "ONDO",
+   "rs30": -20.91,
+   "rs7": -25.78,
+   "fund_pct": 0.38,
+   "fund_bps_day": 0.1,
+   "fund_date": "2026-12-23",
+   "fund_note": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "XPL",
+   "rs30": -22.23,
+   "rs7": 1.3,
+   "fund_pct": 1.0,
+   "fund_bps_day": 3.0,
+   "fund_date": "2026-12-23",
+   "fund_note": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "ZRO",
+   "rs30": -23.25,
+   "rs7": -13.27,
+   "fund_pct": 0.45,
+   "fund_bps_day": 1.86,
+   "fund_date": "2026-12-23",
+   "fund_note": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "AKE",
+   "rs30": -61.24,
+   "rs7": -23.85,
+   "fund_pct": 0.66,
+   "fund_bps_day": 9.92,
+   "fund_date": "2026-12-23",
+   "fund_note": null,
+   "oi_chg30": null,
+   "oi_date": null
+  },
+  {
+   "symbol": "EVAA",
+   "rs30": -61.6,
+   "rs7": -15.11,
+   "fund_pct": 0.25,
+   "fund_bps_day": 3.0,
+   "fund_date": "2026-12-23",
+   "fund_note": null,
+   "oi_chg30": null,
+   "oi_date": null
+  }
+ ],
+ "decile_size": 6,
+ "excluded": {
+  "longs_crowded": [
+   "INIT"
+  ],
+  "shorts_washed": [
+   "WLFI"
+  ],
+  "funding_unfiltered": {
+   "longs": [],
+   "shorts": []
+  }
+ },
+ "history": {
+  "weeks": 167,
+  "first_week": "2023-10-09",
+  "last_week": "2026-12-14",
+  "periods": {
+   "train": {
+    "weeks": 38,
+    "spread_mean": -0.0024988678532113008,
+    "spread_t": -0.21695627117046362,
+    "spread_hit": 0.5526315789473685,
+    "long_mean": 0.003172060268007596,
+    "long_hit": 0.47368421052631576,
+    "short_mean": -0.005670928121218899,
+    "short_hit": 0.5526315789473685,
+    "spread_raw_mean": -0.000804282725045017,
+    "spread_raw_t": -0.06907181891105846,
+    "worst_week": -0.16358838892238406,
+    "best_week": 0.20544360940920509,
+    "universe_mean": -0.0010882659374428783,
+    "universe_hit_below_zero": 0.5789473684210527,
+    "short_vs_universe": -0.004067857021783147,
+    "long_vs_universe": 0.007568989168571847
+   },
+   "validation": {
+    "weeks": 79,
+    "spread_mean": 0.0019455298453256197,
+    "spread_t": 0.1770675050118783,
+    "spread_hit": 0.5316455696202531,
+    "long_mean": -0.016594081953292712,
+    "long_hit": 0.26582278481012656,
+    "short_mean": 0.018539611798618332,
+    "short_hit": 0.6708860759493671,
+    "spread_raw_mean": 0.003483322628449411,
+    "spread_raw_t": 0.31121544826175285,
+    "worst_week": -0.26445849117955295,
+    "best_week": 0.4339223762714334,
+    "universe_mean": -0.010498635038168324,
+    "universe_hit_below_zero": 0.620253164556962,
+    "short_vs_universe": 0.011120810104595237,
+    "long_vs_universe": -0.0031752802592696153
+   },
+   "test": {
+    "weeks": 50,
+    "spread_mean": 0.021191954736430877,
+    "spread_t": 0.5745476095739294,
+    "spread_hit": 0.5306122448979592,
+    "long_mean": 0.0021768916764479335,
+    "long_hit": 0.42,
+    "short_mean": 0.017910527728180768,
+    "short_hit": 0.7551020408163265,
+    "spread_raw_mean": 0.0013220727291873473,
+    "spread_raw_t": 0.05735502866069764,
+    "worst_week": -0.4279569835697427,
+    "best_week": 1.4235908880317958,
+    "universe_mean": -0.007139595888602703,
+    "universe_hit_below_zero": 0.68,
+    "short_vs_universe": 0.015838111851578813,
+    "long_vs_universe": 0.00980109936552086
+   }
+  },
+  "fund_rule": "each Monday uses the funding filter in force that week: the reading of any age up to 2026-12-17, a reading at most 3 days old after it (owner decision 2026-12-17: past weeks unchanged, so they read the funding on file at the decision, and a day that had none counts as no carry); a name without a reading the week's rule accepts is not filtered that week",
+  "agreement": "mixed",
+  "cut_every_week": {
+   "text": "the same weeks with the 3-day funding cut on every Monday; the baskets differ only in the weeks named",
+   "weeks_changed": 4,
+   "changed_weeks": [
+    "2026-11-23",
+    "2026-11-30",
+    "2026-12-07",
+    "2026-12-14"
+   ],
+   "periods": {
+    "train": {
+     "weeks": 38,
+     "weeks_changed": 0,
+     "spread_mean": -0.0024988678532113008,
+     "spread_t": -0.21695627117046362,
+     "long_mean": 0.003172060268007596,
+     "short_mean": -0.005670928121218899
+    },
+    "validation": {
+     "weeks": 79,
+     "weeks_changed": 0,
+     "spread_mean": 0.0019455298453256197,
+     "spread_t": 0.1770675050118783,
+     "long_mean": -0.016594081953292712,
+     "short_mean": 0.018539611798618332
+    },
+    "test": {
+     "weeks": 50,
+     "weeks_changed": 4,
+     "spread_mean": 0.005788420806416118,
+     "spread_t": 0.22372379090695083,
+     "long_mean": -0.009585954244342608,
+     "short_mean": 0.014509897798972684
+    }
+   }
+  },
+  "past_funding": {
+   "filled_cells_hidden": 13759,
+   "error": null
+  }
+ },
+ "ledger": {
+  "rows": 25,
+  "filled": 16,
+  "weeks_filled": 2,
+  "long": {
+   "n": 8,
+   "mean_rel": 0.202125,
+   "hit": 0.625
+  },
+  "short": {
+   "n": 8,
+   "mean_rel": 0.046400000000000004,
+   "hit": 0.625
+  },
+  "first_week": "2026-12-07",
+  "next_fill_close": "2026-12-29",
+  "late": [
+   {
+    "week": "2026-12-14",
+    "side": "long",
+    "symbol": "RIVER",
+    "listed_at": null
+   }
+  ],
+  "fund_rule": {
+   "column": "fund_rule",
+   "current": "max_age_3d",
+   "first_week": "2026-12-21",
+   "first_week_listed": true,
+   "by_rule": {
+    "any_age": {
+     "weeks_listed": 2,
+     "weeks_filled": 2,
+     "long": {
+      "n": 8,
+      "mean_rel": 0.202125,
+      "hit": 0.625
+     },
+     "short": {
+      "n": 8,
+      "mean_rel": 0.046400000000000004,
+      "hit": 0.625
+     }
+    },
+    "max_age_3d": {
+     "weeks_listed": 1,
+     "weeks_filled": 0,
+     "long": {
+      "n": 0,
+      "mean_rel": null,
+      "hit": null
+     },
+     "short": {
+      "n": 0,
+      "mean_rel": null,
+      "hit": null
+     }
+    }
+   }
+  },
+  "week": "2026-12-21"
+ },
+ "note": "A ranking with its measured record, not a signal. The history is the rule applied every Monday since the first week with a year of data, each week with the funding filter in force that week (history.cut_every_week has every week with the 3-day cut); the ledger is the live record from the first week this script ran, split by fund_rule at the cut.",
+ "provenance": {
+  "script": "scripts/alt_ls_board.py",
+  "script_blob": "4c3642b0117fc90e48f4e0716bdb6b7fd7740fe2",
+  "script_tracked": true,
+  "script_dirty": false,
+  "argv": [
+   "--mode",
+   "xs"
+  ],
+  "orig_argv": [
+   "/opt/hermes/tools/python-3.14.9+20261021-linux-x64/bin/python3",
+   "/opt/data/workspace/regime-tester/scripts/alt_ls_board.py",
+   "--mode",
+   "xs"
+  ],
+  "commit": "f4209aca64022b473677ec8e4a2fe7979b4dda4e",
+  "written_at": "2026-12-24T06:37:28Z",
+  "host": "83d1e6df706928",
+  "python": "3.14.9",
+  "inputs": [
+   {
+    "path": "data/panel_xs",
+    "kind": "dir",
+    "files": 2568,
+    "bytes": 66428597,
+    "listing_sha256": "10bc1b3b5ca99857415056a106ff9cb15c0e1e2ed313c34bee56e355e6f46b3c",
+    "content_sha256": "2765b9d91838f98aa026106b7b1dbce9303fae9700bdcac55f04af68315a6103",
+    "content_partial": false
+   }
+  ],
+  "payload_sha256": "34814f3dbb406b2fea45d115cc1fa5e50c1d14ed6d6942eb408178a2ceefdf7f"
+ }
+}
