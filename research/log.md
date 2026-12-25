@@ -1432,3 +1432,7 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-25 D3: results/2026-12-25_d3_hourly.json shows hourly_pkl false and laevitas_dir false.
 2026-12-25 Q4: results/2026-12-25_q4_oi_pc.json last bars 2023-03-23 and 2023-09-21.
 2026-12-25 B1: results/2026-12-25_b1_inputs.json stale 5 of 5.
+2026-12-25 B2: results/2026-12-25_b2_inputs.json stale 2 of 2.
+2026-12-25 B3: results/2026-12-25_b3_inputs.json stale 3 of 3.
+2026-12-25 B4: results/2026-12-25_b4_inputs.json stale 2 of 2, strategy_present true.
+2026-12-25 B5: results/2026-12-25_b5_inputs.json hourly last bar 2026-12-25 (was 2026-12-24), stale 92 of 100, book rows 2.
