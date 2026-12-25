@@ -1426,3 +1426,4 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-24 G21 G22 G23 G24: the verdicts of 2026-11-22 are now in the form the audit reads (results/2026-11-22_g21_bb_pct.json, results/2026-11-22_g22_bb_width.json, results/2026-11-22_g23_td_setup.json, results/2026-11-22_g24_roc_12.json).
 2026-12-25 N0d: the file is no longer smaller than its manifest entry (results/2026-12-25_n0d_cake.json, bytes_delta 0); the owner's decision is still absent.
 2026-12-25 N8: results/2026-12-25_n8_ledger_weeks.json filled_n 2 of 4; unchanged from the 2026-12-24 reading.
+2026-12-25 L11: results/2026-12-25_l11_coverage.json counts 619 dead names against 599 on 2026-12-24; panel files unchanged at 489. The rise is data/binance_span.csv, written today.
