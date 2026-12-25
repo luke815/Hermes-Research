@@ -1428,3 +1428,4 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-25 N8: results/2026-12-25_n8_ledger_weeks.json filled_n 2 of 4; unchanged from the 2026-12-24 reading.
 2026-12-25 L11: results/2026-12-25_l11_coverage.json counts 619 dead names against 599 on 2026-12-24; panel files unchanged at 489. The rise is data/binance_span.csv, written today.
 2026-12-25 X1: results/2026-12-25_x1_sweep_retired.json shows sweep_xs in_disabled true and in_alive false.
+2026-12-25 L2: results/2026-12-25_l2_status.json option missing 12893, liquidation missing 11057, remaining 16601; missing counts unchanged from 2026-12-24, remaining moved from 16601.
