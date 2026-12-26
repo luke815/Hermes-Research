@@ -1436,3 +1436,15 @@ W38 keeps its sign in both halves and in all three periods, and it is the same s
 2026-12-25 B3: results/2026-12-25_b3_inputs.json stale 3 of 3.
 2026-12-25 B4: results/2026-12-25_b4_inputs.json stale 2 of 2, strategy_present true.
 2026-12-25 B5: results/2026-12-25_b5_inputs.json hourly last bar 2026-12-25 (was 2026-12-24), stale 92 of 100, book rows 2.
+2026-12-26 N0d: results/2026-12-26_n0d_cake.json bytes_delta 0, rows 1150 against 1149 on 2026-12-25; the owner's decision is still absent.
+2026-12-26 N8: results/2026-12-26_n8_ledger_weeks.json filled_n 2 of 4; unchanged from the 2026-12-25 reading.
+2026-12-26 L11: results/2026-12-26_l11_coverage.json counts 639 dead names against 619 on 2026-12-25; panel files 490 against 489; all three from 2021 unchanged at 81. The rise is data/binance_span.csv, written today.
+2026-12-26 X1: results/2026-12-26_x1_sweep_retired.json shows sweep_xs in_disabled true and in_alive false.
+2026-12-26 L2: results/2026-12-26_l2_status.json option missing 12893, liquidation missing 11057, remaining 237; missing counts unchanged from 2026-12-25, remaining moved from 16601.
+2026-12-26 D3: results/2026-12-26_d3_hourly.json shows hourly_pkl false and laevitas_dir false.
+2026-12-26 Q4: results/2026-12-26_q4_oi_pc.json last bars 2023-03-23 and 2023-09-21.
+2026-12-26 B1: results/2026-12-26_b1_inputs.json stale 5 of 5.
+2026-12-26 B2: results/2026-12-26_b2_inputs.json stale 2 of 2.
+2026-12-26 B3: results/2026-12-26_b3_inputs.json stale 3 of 3.
+2026-12-26 B4: results/2026-12-26_b4_inputs.json stale 2 of 2, strategy_present true.
+2026-12-26 B5: results/2026-12-26_b5_inputs.json hourly last bar 2026-12-26 (was 2026-12-25), stale 92 of 100, book rows 2.
